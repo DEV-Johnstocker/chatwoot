@@ -8,7 +8,7 @@
 # Every ${VAR} comes from the Dokploy environment tab; nothing secret lives here.
 
 x-chatwoot: &chatwoot
-  image: chatwoot/chatwoot:v4.19.1
+  image: chatwoot/chatwoot:v4.20.1
   restart: unless-stopped
   volumes:
     - storage_data:/app/storage
