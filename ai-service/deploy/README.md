@@ -29,6 +29,9 @@ both apps use Supabase.
 Traefik (managed by Dokploy) serves `https://pronto.johnstockeraistudio.com`:
 
 - `/webhooks/chatwoot` → `ai-service:8080` (the Agent Bot webhook URL).
+- `/webhooks/messenger` → `ai-service:8080` (the Meta app's Messenger callback;
+  ai-service checks the signature and forwards to Chatwoot's `/bot`, see
+  `ad-tracking.contract.md`). Added 2026-12-08.
 - everything else → `rails:3000`.
 
 These domain rules live in the Dokploy UI, not in git. If you change them,
@@ -37,7 +40,10 @@ update this section in the same PR.
 The old host `chat.johnstockeraistudio.com` (the address before the Pronto
 rename on 2026-11-09) is proxied by Cloudflare and a zone redirect rule sends
 every request to the same path on `pronto.` with a 308. The Messenger
-callback in the Meta app is `https://pronto.johnstockeraistudio.com/bot`.
+callback in the Meta app is `https://pronto.johnstockeraistudio.com/webhooks/messenger`
+(since 2026-12-08; before that `/bot`). Moving it back to `/bot` is the
+rollback for ad tracking. The same Meta app and Page also feed STAGING, so
+pointing the callback at STAGING takes Messenger away from PRODUCTION.
 Keep the DNS records under `chat.`: Resend's sending records for
 `alerts@chat.johnstockeraistudio.com` live there. The two Dokploy domains for
 `chat.` are left in place, so removing the redirect rule and un-proxying the
