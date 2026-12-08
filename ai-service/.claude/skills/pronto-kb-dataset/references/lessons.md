@@ -235,3 +235,15 @@ hand-off for a student discount with no data).
 Review pictures on STAGING: Facebook refused them ("robots.txt"): the
 STAGING host's Cloudflare-managed robots.txt blocks meta-externalagent,
 which fetches Messenger attachments. Keep picture hosts open to that agent.
+
+2026-12-08, studio answer check (account 1, Haiku 5.5 via OpenRouter):
+STAGING on 2026-11-23 sent an English planning note to a Thai customer
+("Let me reply in Thai only, customer wrote Thai.") after a "ตอบว่า:" draft,
+guessed the main product for "อันนี้ยังมีอยู่ไหมครับ", and joined two
+questions with "และ". Fix: the bot now removes draft labels and English
+working notes from replies to Thai customers (keeping the final answer), and
+the reply rules ask about a bare "this one" and allow one question about one
+thing. LOCAL, 3 runs each on the same data: develop passed 14, 11, 14 of 15
+("unclear this one" failed every run); the fix passed 14, 15, 15 ("unclear
+this one" passed every run; the one miss was a judge flip on an unchanged
+hand-off reply).
