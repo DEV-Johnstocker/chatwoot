@@ -73,7 +73,7 @@ func TestPolicy_SellsBeforeAskingAndUsesEmojiSparingly(t *testing.T) {
 		"at most two questions about the customer's own situation",
 		"never end a reply with nothing for the customer to do",
 		"A thank-you gets a short thanks back plus one soft next step",
-		"while you do not know what they make or need, one short question about their situation",
+		"while you do not know what they need, one short question about their situation",
 		"Emoji: at most one, at the end",
 		"Never use one on prices, payment, refunds",
 		"no business facts, no question, no handoff",
@@ -136,9 +136,9 @@ func TestPolicy_OwnerRatingsRound6(t *testing.T) {
 		"Never write that you do not know",
 		"ไม่ทราบ, ยังไม่มีข้อมูล, ยังไม่แน่ใจ, ขอเช็กให้ชัวร์",
 		"the first time a customer asks about or for a refund, do not hand off",
-		"never offer to cut a sample from their own footage unless the customer asks for one",
-		"knowing what they make, or saying they are interested, is not a buying signal",
-		"always give the course link and the coupon in a close",
+		"never offer a free sample or trial unless the customer asks for one",
+		"knowing what they need, or saying they are interested, is not a buying signal",
+		"always give the buy link and any current code in a close",
 	} {
 		if !strings.Contains(p, want) {
 			t.Errorf("policy is missing %q", want)
@@ -159,5 +159,23 @@ func TestPolicy_TestQuestionGetsANextStep(t *testing.T) {
 	}
 	if strings.Contains(p, "a test question or a") || strings.Contains(p, "gets a few friendly words only") {
 		t.Error("the old 'test question gets no step' wording must be gone")
+	}
+}
+
+// The shared rules serve every business, so they name no product, industry or
+// one business's way of selling; those live in each business profile.
+// Issue: DEV-Johnstocker/chatwoot#1 (platform phase 1: business-neutral bot)
+func TestPolicy_NamesNoProductOrIndustry(t *testing.T) {
+	// Arrange
+	p := policyPrompt(time.Date(2026, 12, 9, 3, 0, 0, 0, time.UTC))
+
+	// Act + Assert
+	for _, banned := range []string{
+		"John Auto Cut", "n8n", "AutoCut", "video editing", "clip", "footage", "course", "lesson",
+		"computer", "AI tool", "AI app", "what they make", "installed", "คอร์ส", "คลิป",
+	} {
+		if strings.Contains(strings.ToLower(p), strings.ToLower(banned)) {
+			t.Errorf("shared policy still names one business: %q", banned)
+		}
 	}
 }

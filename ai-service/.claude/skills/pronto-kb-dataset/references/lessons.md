@@ -247,3 +247,22 @@ thing. LOCAL, 3 runs each on the same data: develop passed 14, 11, 14 of 15
 ("unclear this one" failed every run); the fix passed 14, 15, 15 ("unclear
 this one" passed every run; the one miss was a judge flip on an unchanged
 hand-off reply).
+
+2026-12-09, business-neutral reply rules (platform phase 1, LOCAL, Haiku 5.5
+via OpenRouter): the shared rules in `internal/bot/policy.go` no longer name
+AI Studio's product, course, clips, computers or AI tools. Two of those
+lines moved into the account 1 profile rules ("ตอบเองได้" list): general
+video, computer and AI-tool questions answered from common sense, and the
+benefit for the customer's kind of clip plus the examples link. Studio
+answer check, 3 runs each on the same data: develop 15, 12, 14 of 15; the
+neutral rules 15, 15, 15. Lesson: wording near the "this one" rule matters.
+Shortening 'a general "interested in the course"' to a bare "interested"
+made the bot treat "สนใจอันนี้" as general interest and guess the main
+product (that case alone: develop 9 of 9, the bare word 6 of 9, "interested
+in what you sell" 11 of 12). Keep the phrase specific. Any account that
+relied on the old shared wording needs those lines in its own profile
+before this ships. First real-estate trial (made-up agency, 6 cases): price,
+rent terms, viewing hand-off and an unknown listing were right; it stacked
+three questions in one message once despite the profile's one-at-a-time
+rule, and it hands off a loan-approval question rather than answering
+"no promise" (safe; the case expected an answer).
