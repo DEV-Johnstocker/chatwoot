@@ -130,6 +130,18 @@ callback at `https://<staging host>/webhooks/messenger`):
   check passed through to Chatwoot); Page subscribed to `messaging_referrals`.
   Opening the Page's chat with `?ref=adtest1` saved one row (`SHORTLINK`,
   `adtest1`). Found: a standalone referral's timestamp is in seconds; fixed.
+- 2026-12-08, PRODUCTION: deployed f843c8a936 (schema v26, v27) after a
+  backup; `MESSENGER_APP_SECRET` copied from Chatwoot's stored app secret
+  (never displayed) and `CHATWOOT_MESSENGER_URL=http://rails:3000/bot` set;
+  route `/webhooks/messenger` added (unsigned and bad-signature POST → 401);
+  account 1 `ad` label and the three attributes created; Meta callback moved
+  to `https://pronto.johnstockeraistudio.com/webhooks/messenger` (verify
+  passed through to `/bot`). Opening the Page chat with `?ref=adtest1` saved
+  one `SHORTLINK` row; a message in that chat reached Chatwoot and the bot
+  replied, and `chat_customers` linked the chat. No label, as designed (link,
+  not ad). Test row deleted. Found: the Meta app and Page are shared with
+  STAGING, and the callback had stayed on STAGING since the 2026-11-23 test
+  (no Messenger traffic on either side since 2026-11-21).
 - Chatwoot's own `/bot` accepts any verify token
   (`config/initializers/facebook_messenger.rb` `valid_verify_token?` ignores
   its argument); the pass-through only narrows what is echoed.
