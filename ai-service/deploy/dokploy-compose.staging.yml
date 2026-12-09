@@ -20,7 +20,7 @@
 # Every ${VAR} comes from the staging app's Dokploy environment tab.
 
 x-chatwoot: &chatwoot
-  image: chatwoot/chatwoot:v4.19.1
+  image: chatwoot/chatwoot:v4.20.2
   restart: unless-stopped
   mem_limit: 768m
   cpus: 0.75
