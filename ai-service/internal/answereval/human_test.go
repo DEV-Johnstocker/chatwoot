@@ -197,6 +197,22 @@ func TestRunHandoffOKAcceptsEitherWay(t *testing.T) {
 	}
 }
 
+func TestRunHandoffOKPassesASilentHandoff(t *testing.T) {
+	// Arrange: a keyword handoff has no text of its own; the fixed hand-off
+	// message goes to the customer instead, so there is nothing to grade.
+	split := func(r string) (string, bool) { return strings.TrimPrefix(r, "[[H]]"), strings.HasPrefix(r, "[[H]]") }
+	c := Case{Name: "asks for staff", AccountID: 1, Expect: ExpectAnswer, HandoffOK: true, Turns: []string{"ขอคุยกับเจ้าหน้าที่"}}
+	j := &fixedJudge{verdict: Verdict{Pass: false, Reason: "empty reply"}}
+
+	// Act
+	rep := Run(context.Background(), Runner{Answerer: &scriptedAnswerer{replies: []string{"[[H]]"}}, Handoff: keyword("แอดมิน"), Judge: j, Split: split}, []Case{c})
+
+	// Assert
+	if !rep.Results[0].Pass || j.calls != 0 {
+		t.Fatalf("result = %+v, judge calls = %d; want a pass without the judge", rep.Results[0], j.calls)
+	}
+}
+
 func TestRunSetsTheCaseClock(t *testing.T) {
 	// Arrange
 	var got []time.Time

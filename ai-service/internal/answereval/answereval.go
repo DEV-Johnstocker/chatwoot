@@ -320,6 +320,12 @@ func (r Runner) runCase(ctx context.Context, c Case) Result {
 			return res
 		}
 	}
+	// With HandoffOK, a keyword handoff (no text of its own; the customer
+	// gets the fixed hand-off message) is accepted with nothing to grade.
+	if c.HandoffOK && res.Handoff && strings.TrimSpace(res.Reply) == "" {
+		res.Pass = true
+		return res
+	}
 	fails := append(checkRules(c, res.Reply), checkStyle(c, res.Reply)...)
 	if len(fails) > 0 {
 		res.Reason = strings.Join(fails, "; ")

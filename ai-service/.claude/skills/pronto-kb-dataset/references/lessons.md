@@ -6,6 +6,28 @@ customer chats ("real-49"), 3 runs each, on a local copy of the database,
 judged by answer-eval plus a "closer" sales judge. Pass counts are means over
 the 3 runs.
 
+## 2026-12-09: first real-estate client, set up from its sheet (LOCAL)
+
+Tested: a land-plot business's extracted sheet (24 knowledge rows, 62
+customer wordings) on a LOCAL account, model Haiku via OpenRouter.
+
+| Setup | Pass |
+|---|---|
+| Hand-merged 15 FAQs, no prices in the profile, strict cases | 60/68 |
+| Same, prices from the sheet in "about" | 66/74 |
+| Raw sheet through `client_check.sh`, loose generated cases + 12 hand cases | 70/74 |
+| Same, with the hand-off fix below | 72/74 (faithful 69/69) |
+
+Owner decisions: the sheet is ready data (no confirmation round with the
+client, never contact people in it); where rows conflict, use the latest
+dated figure and drop expired promotions; plot availability always goes to
+staff. At this stage keep tests loose: a reply that agrees with the row, or
+hands off, passes. Rule: price lists go in the profile "about" (as for the
+first business), the raw sheet goes in as FAQs without hand-merging.
+
+Found and fixed: with `handoff_ok`, a keyword hand-off (empty reply, fixed
+message) was sent to the judge and failed as "empty".
+
 ## 2026-11-12: after-promotion price rule (k11, on top of h11)
 
 Changed: one profile rule. "Price after 30 Nov" moved from "hand off, admin
