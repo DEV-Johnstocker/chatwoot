@@ -106,7 +106,7 @@ def fork_relative_path(file_path):
     if not root:
         return None
     remote = run_git(root, "remote", "get-url", "origin") or ""
-    if FORK_REMOTE.lower() not in remote.lower():
+    if not is_fork_remote(remote):
         return None
     root = os.path.realpath(root)
     target = os.path.realpath(os.path.abspath(file_path))
@@ -118,7 +118,16 @@ def fork_relative_path(file_path):
 def in_fork(directory):
     root = run_git(directory, "rev-parse", "--show-toplevel")
     remote = run_git(root, "remote", "get-url", "origin") if root else ""
-    return bool(remote) and FORK_REMOTE.lower() in remote.lower()
+    return is_fork_remote(remote)
+
+
+def is_fork_remote(remote):
+    """True only for the fork itself (https or ssh, with or without .git)."""
+    name = (remote or "").strip().lower().rstrip("/")
+    if name.endswith(".git"):
+        name = name[: -len(".git")]
+    fork = FORK_REMOTE.lower()
+    return name.endswith("/" + fork) or name.endswith(":" + fork)
 
 
 def is_enterprise(rel):
