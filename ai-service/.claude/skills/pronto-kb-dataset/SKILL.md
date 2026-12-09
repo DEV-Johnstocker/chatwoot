@@ -131,7 +131,34 @@ Tests: `python3 -m unittest discover -s .claude/skills/pronto-kb-dataset/scripts
 
 Every sync and every approved profile change reaches real customers at once.
 
-## 6. Keep this skill current
+## 6. Set up a new client (LOCAL)
+
+Clients hand over an extracted knowledge sheet: a knowledge tab
+(`knowledge_id`, `category`, `question`, `answer`, `status`) and a
+question-variations tab (`variation_id`, `knowledge_id`,
+`question_variation`). Treat it as ready data; don't contact the people named
+in it.
+
+1. Make a client folder **outside this public repository** (the private
+   workspace's `clients/<name>/`): `client.json` (`name`,
+   `local_account_id`, `forbid`), `sheet/` with both tabs exported as CSV,
+   `profile.json` written by hand (§1: core facts and prices in "about",
+   behaviour in "rules"), and optional `cases-extra.json` for behaviour that
+   matters (screening, hand-offs, prices).
+2. Run `scripts/client_check.sh <client-folder>`. It turns the sheet into
+   `kb.json`, an importer-ready `feed.csv` (with the `id` column) and one
+   loose test case per customer wording, seeds the LOCAL account and runs
+   answer-eval. Results land in `<client-folder>/build/`.
+3. Fix the profile or the sheet, not the cases. Generated cases are loose on
+   purpose: a reply passes when it agrees with the row, need not repeat every
+   detail, and may hand off. Tighten a case by hand only for behaviour the
+   owner cares about.
+
+`scripts/client_setup.py` alone does step 2's conversion; retired rows
+(status Outdated, Rejected, Archived) and empty answers are skipped and
+reported.
+
+## 7. Keep this skill current
 
 This skill is expected to change. When a test, an owner decision or an
 importer change teaches something new:
