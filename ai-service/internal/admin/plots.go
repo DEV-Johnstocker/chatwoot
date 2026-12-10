@@ -454,6 +454,13 @@ func (h *Handler) plotSetStatus(w http.ResponseWriter, r *http.Request, acct int
 
 func (h *Handler) plotPropose(w http.ResponseWriter, r *http.Request, acct int64, f plotFilter) {
 	lang := langOf(r)
+	if actor(r) == sharedActor {
+		// Both sides of a price change need a named person: a proposal made
+		// with the shared password could be confirmed by the same person
+		// signed in with their email.
+		h.plotsFailed(w, r, f, tr(lang, "Price changes need someone signed in with their own email, not the shared admin password."), nil)
+		return
+	}
 	rawPlot, rawPrice, note := r.FormValue("plot"), r.FormValue("price"), strings.TrimSpace(r.FormValue("note"))
 	id, err := strconv.ParseInt(rawPlot, 10, 64)
 	if err != nil || id < 1 {
@@ -492,7 +499,7 @@ func (h *Handler) plotDecide(w http.ResponseWriter, r *http.Request, acct int64,
 	if action == "confirm" && actor(r) == sharedActor {
 		// The shared password names no person, so it cannot be the second
 		// person: someone could propose with their email and confirm with it.
-		h.plotsFailed(w, r, f, tr(langOf(r), "A price change can only be confirmed by someone signed in with their own email, not with the shared admin password."), nil)
+		h.plotsFailed(w, r, f, tr(langOf(r), "Price changes need someone signed in with their own email, not the shared admin password."), nil)
 		return
 	}
 	if action == "confirm" {

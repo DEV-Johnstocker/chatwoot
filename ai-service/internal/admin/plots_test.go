@@ -330,7 +330,7 @@ func TestPlots_ProposeParsesBahtAndKeepsCurrentPrice(t *testing.T) {
 	mux := plotsEnv(t, fp)
 
 	// Act
-	rec := serve(mux, plotPost(url.Values{"action": {"propose"}, "account": {"3"}, "project": {"1"}, "plot": {"10"}, "price": {"1,050,000"}, "note": {"new road"}}))
+	rec := serve(mux, as(plotPost(url.Values{"action": {"propose"}, "account": {"3"}, "project": {"1"}, "plot": {"10"}, "price": {"1,050,000"}, "note": {"new road"}}), "staff@example.com"))
 
 	// Assert
 	if rec.Code != http.StatusSeeOther || len(fp.proposals) != 1 || fp.proposals[0].NewPrice != 1050000 || fp.plots[0].PriceBaht != 990000 {
@@ -350,7 +350,7 @@ func TestPlots_ProposeBadPriceKeepsTypedValue(t *testing.T) {
 	mux := plotsEnv(t, fp)
 
 	// Act
-	rec := serve(mux, plotPost(url.Values{"action": {"propose"}, "account": {"3"}, "project": {"1"}, "plot": {"10"}, "price": {"1.2 ล้าน"}}))
+	rec := serve(mux, as(plotPost(url.Values{"action": {"propose"}, "account": {"3"}, "project": {"1"}, "plot": {"10"}, "price": {"1.2 ล้าน"}}), "staff@example.com"))
 
 	// Assert
 	body := rec.Body.String()
@@ -394,7 +394,7 @@ func TestPlots_SharedPasswordCannotConfirm(t *testing.T) {
 	page := serve(mux, gapGet("/admin/plots?account=3&project=1")).Body.String()
 
 	// Assert
-	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "not with the shared admin password") {
+	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "not the shared admin password") {
 		t.Fatalf("code %d", rec.Code)
 	}
 	if fp.plots[0].PriceBaht != 990000 || fp.proposals[0].Status != plots.ProposalPending || len(fp.writes) != 0 {
@@ -563,5 +563,63 @@ func TestPlots_Formatting(t *testing.T) {
 	}
 	if priceChange(1000000, 950000) != "-฿50,000 (-5.0%)" || priceChange(0, 5) != "+฿5" {
 		t.Fatalf("change %q", priceChange(1000000, 950000))
+	}
+}
+
+func TestPlots_SharedPasswordCannotProposeThenConfirmAsEmail(t *testing.T) {
+	// Arrange: the bypass the reviewer found: propose with the shared
+	// password, then confirm as an email user.
+	fp := samplePlots()
+	mux := plotsEnv(t, fp)
+
+	// Act
+	propose := serve(mux, plotPost(url.Values{"action": {"propose"}, "account": {"3"}, "project": {"1"}, "plot": {"10"}, "price": {"1"}}))
+	page := serve(mux, gapGet("/admin/plots?account=3&project=1")).Body.String()
+
+	// Assert
+	if propose.Code != http.StatusUnprocessableEntity || len(fp.proposals) != 0 || fp.plots[0].PriceBaht != 990000 {
+		t.Fatalf("code %d proposals %d", propose.Code, len(fp.proposals))
+	}
+	if strings.Contains(page, `value="propose"`) || !strings.Contains(page, "Price changes need someone signed in") {
+		t.Fatal("price form still offered to the shared password")
+	}
+}
+
+func TestPlots_OversizedBodiesAreRefused(t *testing.T) {
+	big := strings.Repeat("9", maxPlotForm+1)
+	cases := map[string]*http.Request{
+		"body over the form limit": plotUploadPost(t, map[string]string{"action": "preview", "account": "3", "project": "1"}, "number,size,price\n"+big),
+		"carried csv over limit":   plotUploadPost(t, map[string]string{"action": "import", "account": "3", "project": "1", "csv": strings.Repeat("9", plots.MaxImportBytes+1)}, ""),
+	}
+	for name, r := range cases {
+		// Arrange
+		fp := samplePlots()
+		mux := plotsEnv(t, fp)
+
+		// Act
+		rec := serve(mux, r)
+
+		// Assert
+		if rec.Code != http.StatusUnprocessableEntity || len(fp.writes) != 0 || !strings.Contains(rec.Body.String(), "too large") {
+			t.Errorf("%s: code %d writes %v", name, rec.Code, fp.writes)
+		}
+	}
+}
+
+func TestPlots_CrossSiteUploadsAreRefused(t *testing.T) {
+	for _, action := range []string{"preview", "import"} {
+		// Arrange
+		fp := samplePlots()
+		mux := plotsEnv(t, fp)
+		r := plotUploadPost(t, map[string]string{"action": action, "account": "3", "project": "1", "csv": "number,size,price\nZ,50,1\n"}, "number,size,price\nZ,50,1\n")
+		r.Header.Set("Sec-Fetch-Site", "cross-site")
+
+		// Act
+		rec := serve(mux, r)
+
+		// Assert
+		if rec.Code != http.StatusForbidden || len(fp.writes) != 0 {
+			t.Errorf("%s: code %d writes %v", action, rec.Code, fp.writes)
+		}
 	}
 }

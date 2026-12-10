@@ -182,6 +182,7 @@
       <button type="submit" class="primary">{{T "Change status"}}</button>
       <p class="hint">{{T "Tick plots in the table, then choose the new status. The bot uses it from the next message, and the change is kept with your name."}}</p>
     </form>
+    {{if .SharedPass}}<p class="hint shared-note">{{T "Price changes need someone signed in with their own email, not the shared admin password."}}</p>{{end}}
     <table class="plots">
       <thead><tr>
         <th scope="col"><span class="visually-hidden">{{T "Select"}}</span></th>
@@ -202,7 +203,7 @@
           <td class="plot-status"><span class="plot-pill {{.Status}}">{{.StatusLabel}}</span></td>
           <td data-label="{{T "Last change"}}">{{.ChangedAt}}<span class="who">{{.ChangedBy}}</span></td>
           <td class="row-actions">
-            {{if not .Waiting}}
+            {{if and (not .Waiting) (not $.SharedPass)}}
             <details class="price-form"{{if .Open}} open{{end}}>
               <summary>{{T "Change price"}}<span class="visually-hidden">: {{T "Plot %s" .Number}}</span></summary>
               <form method="post" action="/admin/plots">
