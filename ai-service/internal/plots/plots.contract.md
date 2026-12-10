@@ -48,6 +48,9 @@ Stage 1 ships in three pull requests:
   password. Two changes made through the shared password have the same name,
   so one cannot confirm the other: the safe side. Client staff sign-in
   (`pronto_users`) is stage 2.
+- History is never deleted with a plot: no foreign key cascades, so a plot
+  or project with events, proposals or quotes cannot be deleted. A plot that
+  is gone is marked `not_for_sale`.
 - Prices are whole baht (`BIGINT`); sizes are square wah with two decimals
   (`NUMERIC(9,2)`).
 - `RecordQuote`/`Quotes` keep which plots and prices a conversation was
@@ -78,6 +81,16 @@ plot, invalid proposals, reject keeps the price, stale proposals, quotes per
 conversation and business.
 
 ## Evidence
+
+- 2026-12-10, migration review (ai-service-migration-reviewer): no blockers.
+  Fixed before the file froze: a v27→v28 upgrade test with Supabase's API
+  roles (`TestMigrate_V28AddsPlotTablesClosedToAPIRoles`: data kept, RLS on
+  all 5 tables, `anon`/`authenticated` shut out of tables and sequences,
+  another business's plot refused, a plot with history cannot be deleted),
+  an index on `price_proposals (account_id, plot_id)`, and no cascading
+  deletes. Removing `plots` from the REVOKE makes the new test fail.
+- 2026-12-10, read-only name check: PRODUCTION (Supabase) and STAGING
+  (`ai_service`) are at v27 and have none of the five table names.
 
 - 2026-12-10, LOCAL scratch database `ai_service_test`: 16 of 16 plots tests
   pass (13 against Postgres), knowledge tests pass with v28.

@@ -6,6 +6,9 @@
 -- plot_events, and conversation_plots records which plots and prices a chat
 -- was quoted. Prices are whole baht (BIGINT), never floating point. Every row
 -- carries the account id, and every query in internal/plots filters by it.
+-- Nothing cascades on delete: a plot with history, proposals or quotes cannot
+-- be deleted, so the record of who changed what is never lost with it. A
+-- plot that is gone is marked not_for_sale instead.
 -- Code older than v28 never reads these tables, so rolling it back is safe.
 -- Design: "Pronto Inbox + Plots & Prices", stage 1 (owner approved 2026-12-10).
 -- Issue: DEV-Johnstocker/chatwoot#1.
@@ -39,7 +42,7 @@ CREATE TABLE IF NOT EXISTS plots (
     CONSTRAINT plots_number UNIQUE (project_id, number),
     CONSTRAINT plots_account_id UNIQUE (account_id, id),
     CONSTRAINT plots_project FOREIGN KEY (account_id, project_id)
-        REFERENCES plot_projects (account_id, id) ON DELETE CASCADE
+        REFERENCES plot_projects (account_id, id)
 );
 
 CREATE INDEX IF NOT EXISTS plots_project ON plots (account_id, project_id, phase, number);
@@ -58,12 +61,13 @@ CREATE TABLE IF NOT EXISTS price_proposals (
     decided_by  TEXT        NOT NULL DEFAULT '',
     decided_at  TIMESTAMPTZ,
     CONSTRAINT price_proposals_plot FOREIGN KEY (account_id, plot_id)
-        REFERENCES plots (account_id, id) ON DELETE CASCADE
+        REFERENCES plots (account_id, id)
 );
 
 -- At most one open proposal per plot: a second one would race the first.
 CREATE UNIQUE INDEX IF NOT EXISTS price_proposals_one_open ON price_proposals (plot_id) WHERE status = 'pending';
 CREATE INDEX IF NOT EXISTS price_proposals_account ON price_proposals (account_id, status, proposed_at DESC);
+CREATE INDEX IF NOT EXISTS price_proposals_by_plot ON price_proposals (account_id, plot_id);
 
 CREATE TABLE IF NOT EXISTS plot_events (
     id          BIGSERIAL PRIMARY KEY,
@@ -75,7 +79,7 @@ CREATE TABLE IF NOT EXISTS plot_events (
     actor       TEXT        NOT NULL DEFAULT '',
     at          TIMESTAMPTZ NOT NULL DEFAULT now(),
     CONSTRAINT plot_events_plot FOREIGN KEY (account_id, plot_id)
-        REFERENCES plots (account_id, id) ON DELETE CASCADE
+        REFERENCES plots (account_id, id)
 );
 
 CREATE INDEX IF NOT EXISTS plot_events_plot ON plot_events (account_id, plot_id, at DESC, id DESC);
@@ -89,7 +93,7 @@ CREATE TABLE IF NOT EXISTS conversation_plots (
     quoted_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (account_id, conversation_id, plot_id),
     CONSTRAINT conversation_plots_plot FOREIGN KEY (account_id, plot_id)
-        REFERENCES plots (account_id, id) ON DELETE CASCADE
+        REFERENCES plots (account_id, id)
 );
 
 CREATE INDEX IF NOT EXISTS conversation_plots_plot ON conversation_plots (account_id, plot_id);

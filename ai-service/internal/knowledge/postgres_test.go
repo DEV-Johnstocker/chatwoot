@@ -1450,3 +1450,57 @@ func TestMigrate_V27AddsChatCustomersClosedAndIndexesReferralsByCustomer(t *test
 		t.Fatalf("valid link err=%v, empty psid err=%v (want nil, refused)", okLink, emptyPSID)
 	}
 }
+
+func TestMigrate_V28AddsPlotTablesClosedToAPIRoles(t *testing.T) {
+	// Arrange: a version-27 database with a saved chat customer, where
+	// Supabase's API roles get every new table.
+	db := openTestDB(t)
+	ctx := context.Background()
+	if _, err := db.Pool.Exec(ctx, `DO $$ BEGIN
+			IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN CREATE ROLE anon NOLOGIN; END IF;
+			IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN CREATE ROLE authenticated NOLOGIN; END IF;
+		END $$;
+		ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated;
+		ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO anon, authenticated;
+		DROP TABLE IF EXISTS conversation_plots, plot_events, price_proposals, plots, plot_projects;
+		TRUNCATE chat_customers;
+		INSERT INTO chat_customers (account_id, conversation_id, psid) VALUES (1, 10, 'P');
+		UPDATE kb_schema_version SET version = 27;`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = db.Pool.Exec(context.Background(), `ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM anon, authenticated;
+			ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON SEQUENCES FROM anon, authenticated;`)
+	})
+
+	// Act
+	err := db.Migrate(ctx)
+	var plotID int64
+	seedErr := db.Pool.QueryRow(ctx, `WITH pr AS (INSERT INTO plot_projects (account_id, name) VALUES (1, 'P') RETURNING id)
+		INSERT INTO plots (account_id, project_id, number, size_sq_wah, price_baht) SELECT 1, id, '1', 100, 390000 FROM pr RETURNING id`).Scan(&plotID)
+	_, eventErr := db.Pool.Exec(ctx, `INSERT INTO plot_events (account_id, plot_id, kind) VALUES (1, $1, 'added')`, plotID)
+	_, otherBusiness := db.Pool.Exec(ctx, `INSERT INTO plot_events (account_id, plot_id, kind) VALUES (2, $1, 'added')`, plotID)
+	_, deleteWithHistory := db.Pool.Exec(ctx, `DELETE FROM plots WHERE id = $1`, plotID)
+
+	// Assert
+	if err != nil {
+		t.Fatal(err)
+	}
+	var version, customers, rlsOn int
+	var open bool
+	if err := db.Pool.QueryRow(ctx, `SELECT (SELECT version FROM kb_schema_version),
+		(SELECT count(*) FROM chat_customers),
+		(SELECT count(*) FROM pg_class WHERE relrowsecurity AND relname IN ('plot_projects', 'plots', 'price_proposals', 'plot_events', 'conversation_plots')),
+		EXISTS (SELECT 1 FROM pg_roles r, unnest(ARRAY['plot_projects', 'plots', 'price_proposals', 'plot_events', 'conversation_plots']) tbl
+			WHERE r.rolname IN ('anon', 'authenticated') AND has_table_privilege(r.rolname, tbl, 'SELECT,INSERT,UPDATE,DELETE'))
+		OR EXISTS (SELECT 1 FROM pg_roles r, unnest(ARRAY['plot_projects_id_seq', 'plots_id_seq', 'price_proposals_id_seq', 'plot_events_id_seq']) sq
+			WHERE r.rolname IN ('anon', 'authenticated') AND has_sequence_privilege(r.rolname, sq, 'USAGE,SELECT,UPDATE'))`).Scan(&version, &customers, &rlsOn, &open); err != nil {
+		t.Fatal(err)
+	}
+	if version != SchemaVersion || customers != 1 || rlsOn != 5 || open {
+		t.Fatalf("version=%d customers=%d tables with rls=%d open to api roles=%v", version, customers, rlsOn, open)
+	}
+	if seedErr != nil || eventErr != nil || otherBusiness == nil || deleteWithHistory == nil {
+		t.Fatalf("seed=%v event=%v other business=%v (want refused) delete with history=%v (want refused)", seedErr, eventErr, otherBusiness, deleteWithHistory)
+	}
+}
