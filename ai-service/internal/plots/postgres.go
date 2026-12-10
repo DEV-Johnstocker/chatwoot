@@ -392,3 +392,73 @@ func (p *Postgres) Quotes(ctx context.Context, acct, conversationID int64) ([]Qu
 		return q, err
 	})
 }
+
+// ImportResult says what an import did.
+type ImportResult struct {
+	Added    int // new plots
+	Existing int // plot numbers the project already had: left as they are
+}
+
+// Import adds a project's plots in one go (the first load from the client's
+// file). A plot number the project already has (ignoring case) is left as it
+// is: an import never changes a saved price or status, so prices still change
+// only through a confirmed proposal. All rows go in, or none.
+func (p *Postgres) Import(ctx context.Context, acct, projectID int64, list []Plot, actor string) (ImportResult, error) {
+	if err := checkActor(actor); err != nil {
+		return ImportResult{}, err
+	}
+	if len(list) > MaxImportRows {
+		return ImportResult{}, ErrCSVTooMany
+	}
+	for i := range list {
+		list[i].ProjectID = projectID
+		list[i].Number = strings.TrimSpace(list[i].Number)
+		list[i].Phase = strings.TrimSpace(list[i].Phase)
+		if err := validatePlot(list[i]); err != nil {
+			return ImportResult{}, err
+		}
+	}
+	var res ImportResult
+	err := p.inTx(ctx, func(tx pgx.Tx) error {
+		// Locks the project row: two imports into one project run one after the other.
+		var have int
+		err := tx.QueryRow(ctx, `
+			SELECT (SELECT count(*) FROM plots WHERE account_id = $1 AND project_id = $2)
+			FROM plot_projects WHERE account_id = $1 AND id = $2 FOR UPDATE`, acct, projectID).Scan(&have)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		for _, pl := range list {
+			var id int64
+			err := tx.QueryRow(ctx, `
+				INSERT INTO plots (account_id, project_id, number, phase, size_sq_wah, price_baht, status, updated_by)
+				SELECT $1, $2, $3, $4, $5, $6, $7, $8
+				WHERE NOT EXISTS (SELECT 1 FROM plots WHERE account_id = $1 AND project_id = $2 AND lower(number) = lower($3))
+				ON CONFLICT (project_id, number) DO NOTHING
+				RETURNING id`,
+				acct, projectID, pl.Number, pl.Phase, pl.SizeSqWah, pl.PriceBaht, string(pl.Status), actor).Scan(&id)
+			if errors.Is(err, pgx.ErrNoRows) {
+				res.Existing++
+				continue
+			}
+			if err != nil {
+				return mapErr(err)
+			}
+			if err := event(ctx, tx, acct, id, EventAdded, "", strconv.FormatInt(pl.PriceBaht, 10)+" "+string(pl.Status), actor); err != nil {
+				return err
+			}
+			res.Added++
+		}
+		if have+res.Added > listLimit {
+			return invalid("a project can have at most %d plots", listLimit)
+		}
+		return nil
+	})
+	if err != nil {
+		return ImportResult{}, err
+	}
+	return res, nil
+}

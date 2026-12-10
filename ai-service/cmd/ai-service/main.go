@@ -42,6 +42,7 @@ import (
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/pdftext"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/pending"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/places"
+	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/plots"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/profile"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/ratings"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/recentchat"
@@ -291,6 +292,7 @@ func run() error {
 			Alerts: monitor, AlertSettings: alertSettings, SlackConfigured: cfg.Alerts.SlackWebhookURL != "",
 			Spend: adminSpend(profiles, spendMonitor),
 			Leads: adminLeads(leadStore),
+			Plots: adminPlots(profiles),
 			Ads:   adminAds(adStore),
 			Nudge: nudgeSettings, NudgeReady: reader != nil,
 		}).Routes(mux)
@@ -836,6 +838,15 @@ func botLeads(s *leads.Postgres) bot.LeadRecorder {
 		return nil
 	}
 	return s
+}
+
+// adminPlots keeps a nil store a nil interface, which turns the Plots &
+// prices page off (no database).
+func adminPlots(profiles *profile.Postgres) admin.PlotBook {
+	if profiles == nil {
+		return nil
+	}
+	return &plots.Postgres{Pool: profiles.Pool}
 }
 
 func adminLeads(s *leads.Postgres) admin.LeadList {

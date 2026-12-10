@@ -20,7 +20,7 @@ const (
 // account shows every business, and providers are shared.
 var accountPagePath = map[string]string{
 	"home": "/admin", "hours": "/admin/hours", "test": "/admin/test", "nudge": "/admin/nudge",
-	"business": "/admin/business", "knowledge": "/admin/knowledge", "promos": "/admin/promotions", "images": "/admin/images",
+	"business": "/admin/business", "knowledge": "/admin/knowledge", "promos": "/admin/promotions", "plots": "/admin/plots", "images": "/admin/images",
 	"replies": "/admin/replies", "gaps": "/admin/gaps", "approvals": "/admin/approvals",
 	"sales": "/admin/sales", "leads": "/admin/leads", "comments": "/admin/comments",
 	"alerts": "/admin/alerts", "connections": "/admin/connections", "history": "/admin/history",

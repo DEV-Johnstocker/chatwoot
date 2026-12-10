@@ -319,3 +319,101 @@ func TestPostgres_QuotesAreKeptPerConversation(t *testing.T) {
 		t.Fatalf("mine %+v theirs %+v", mine, theirs)
 	}
 }
+
+func TestPostgres_ImportAddsNewPlotsAndKeepsExistingOnes(t *testing.T) {
+	db := openDB(t)
+	// Arrange: the project already has 116-01 at 390,000 available.
+	ctx := context.Background()
+	old := seed(t, db, acctA)
+	list := []Plot{
+		{Number: "116-01", Phase: "116", SizeSqWah: 100, PriceBaht: 1, Status: StatusSold}, // already there
+		{Number: " 116-02 ", Phase: "116", SizeSqWah: 80, PriceBaht: 320000, Status: StatusAvailable},
+		{Number: "116-03", Phase: "116", SizeSqWah: 90.25, PriceBaht: 350000, Status: StatusReserved},
+	}
+
+	// Act
+	res, err := db.Import(ctx, acctA, old.ProjectID, list, staff)
+
+	// Assert
+	if err != nil || res.Added != 2 || res.Existing != 1 {
+		t.Fatalf("res %+v err %v", res, err)
+	}
+	kept, _ := db.Plot(ctx, acctA, old.ID)
+	if kept.PriceBaht != 390000 || kept.Status != StatusAvailable || kept.Version != 1 {
+		t.Fatalf("existing plot changed: %+v", kept)
+	}
+	all, _ := db.Plots(ctx, acctA, old.ProjectID)
+	if len(all) != 3 || all[1].Number != "116-02" || all[2].SizeSqWah != 90.25 || all[2].Status != StatusReserved || all[2].UpdatedBy != staff {
+		t.Fatalf("plots %+v", all)
+	}
+	ev, _ := db.Events(ctx, acctA, all[1].ID, 10)
+	if len(ev) != 1 || ev[0].Kind != EventAdded {
+		t.Fatalf("events %+v", ev)
+	}
+}
+
+func TestPostgres_ImportMatchesExistingNumbersIgnoringCase(t *testing.T) {
+	db := openDB(t)
+	// Arrange
+	ctx := context.Background()
+	pr, _ := db.AddProject(ctx, acctA, "Case Hill", "")
+	if _, err := db.AddPlot(ctx, acctA, Plot{ProjectID: pr.ID, Number: "a-1", SizeSqWah: 50, PriceBaht: 1, Status: StatusAvailable}, staff); err != nil {
+		t.Fatal(err)
+	}
+
+	// Act
+	res, err := db.Import(ctx, acctA, pr.ID, []Plot{{Number: "A-1", SizeSqWah: 50, PriceBaht: 2, Status: StatusAvailable}}, staff)
+
+	// Assert
+	if err != nil || res.Added != 0 || res.Existing != 1 {
+		t.Fatalf("res %+v err %v", res, err)
+	}
+}
+
+func TestPostgres_ImportIntoAnotherBusinessProjectChangesNothing(t *testing.T) {
+	db := openDB(t)
+	// Arrange: account B's project.
+	ctx := context.Background()
+	theirs := seed(t, db, acctB)
+
+	// Act
+	_, err := db.Import(ctx, acctA, theirs.ProjectID, []Plot{{Number: "X-1", SizeSqWah: 50, PriceBaht: 1, Status: StatusAvailable}}, staff)
+
+	// Assert
+	all, _ := db.Plots(ctx, acctB, theirs.ProjectID)
+	if !errors.Is(err, ErrNotFound) || len(all) != 1 {
+		t.Fatalf("err %v plots %d", err, len(all))
+	}
+}
+
+func TestPostgres_ImportIsAllOrNothing(t *testing.T) {
+	db := openDB(t)
+	// Arrange: the second plot is invalid.
+	ctx := context.Background()
+	pr, _ := db.AddProject(ctx, acctA, "Bad File Hill", "")
+	list := []Plot{{Number: "1", SizeSqWah: 50, PriceBaht: 1, Status: StatusAvailable}, {Number: "2", SizeSqWah: 0, PriceBaht: 1, Status: StatusAvailable}}
+
+	// Act
+	_, err := db.Import(ctx, acctA, pr.ID, list, staff)
+
+	// Assert
+	all, _ := db.Plots(ctx, acctA, pr.ID)
+	if !errors.Is(err, ErrInvalid) || len(all) != 0 {
+		t.Fatalf("err %v plots %d", err, len(all))
+	}
+}
+
+func TestPostgres_ImportNeedsAnActor(t *testing.T) {
+	db := openDB(t)
+	// Arrange
+	ctx := context.Background()
+	pr, _ := db.AddProject(ctx, acctA, "Nobody Hill", "")
+
+	// Act
+	_, err := db.Import(ctx, acctA, pr.ID, []Plot{{Number: "1", SizeSqWah: 50, PriceBaht: 1, Status: StatusAvailable}}, "  ")
+
+	// Assert
+	if !errors.Is(err, ErrInvalid) {
+		t.Fatalf("err %v", err)
+	}
+}
