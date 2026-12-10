@@ -204,7 +204,7 @@ func plotDone(lang string, q url.Values) string {
 func (h *Handler) loadPlots(r *http.Request, acct int64, f plotFilter) plotsData {
 	lang := langOf(r)
 	me := actor(r)
-	data := plotsData{Enabled: h.Plots != nil, AccountID: acct, Me: me, SharedPass: me == "admin password"}
+	data := plotsData{Enabled: h.Plots != nil, AccountID: acct, Me: me, SharedPass: me == sharedActor}
 	for _, st := range plots.Statuses {
 		data.Statuses = append(data.Statuses, plotStatusOption{Value: st, Label: tr(lang, plotStatusLabel(st))})
 	}
@@ -489,6 +489,12 @@ func (h *Handler) plotDecide(w http.ResponseWriter, r *http.Request, acct int64,
 		return
 	}
 	action := r.FormValue("action")
+	if action == "confirm" && actor(r) == sharedActor {
+		// The shared password names no person, so it cannot be the second
+		// person: someone could propose with their email and confirm with it.
+		h.plotsFailed(w, r, f, tr(langOf(r), "A price change can only be confirmed by someone signed in with their own email, not with the shared admin password."), nil)
+		return
+	}
 	if action == "confirm" {
 		err = h.Plots.Confirm(r.Context(), acct, id, actor(r))
 	} else {

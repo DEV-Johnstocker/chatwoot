@@ -337,7 +337,7 @@ func TestPlots_ProposeParsesBahtAndKeepsCurrentPrice(t *testing.T) {
 		t.Fatalf("code %d proposals %+v", rec.Code, fp.proposals)
 	}
 	page := serve(mux, gapGet("/admin/plots?account=3&project=1")).Body.String()
-	for _, want := range []string{"Price changes waiting", "฿1,050,000 waiting", "฿60,000 (&#43;6.1%)", "new road", "disabled", "shared admin password"} {
+	for _, want := range []string{"Price changes waiting", "฿1,050,000 waiting", "฿60,000 (&#43;6.1%)", "new road", "disabled", "not the shared admin password"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("page lacks %q", want)
 		}
@@ -359,14 +359,19 @@ func TestPlots_ProposeBadPriceKeepsTypedValue(t *testing.T) {
 	}
 }
 
+// as signs the request in as a named person (what a Cloudflare Access sign-in sets).
+func as(r *http.Request, who string) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), actorKey{}, who))
+}
+
 func TestPlots_ConfirmOwnProposalIsRefusedAndPriceStays(t *testing.T) {
-	// Arrange: the shared password proposed it; the shared password confirms.
+	// Arrange: owner@ proposed it; the same person confirms.
 	fp := samplePlots()
-	fp.proposals = []plots.Proposal{{ID: 1, AccountID: 3, PlotID: 10, PlotNumber: "115-01", OldPrice: 990000, NewPrice: 1, ProposedBy: "admin password", Status: plots.ProposalPending}}
+	fp.proposals = []plots.Proposal{{ID: 1, AccountID: 3, PlotID: 10, PlotNumber: "115-01", OldPrice: 990000, NewPrice: 1, ProposedBy: "owner@example.com", Status: plots.ProposalPending}}
 	mux := plotsEnv(t, fp)
 
 	// Act
-	rec := serve(mux, plotPost(url.Values{"action": {"confirm"}, "account": {"3"}, "project": {"1"}, "proposal": {"1"}}))
+	rec := serve(mux, as(plotPost(url.Values{"action": {"confirm"}, "account": {"3"}, "project": {"1"}, "proposal": {"1"}}), "OWNER@example.com"))
 
 	// Assert
 	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "someone else must confirm it") {
@@ -377,6 +382,44 @@ func TestPlots_ConfirmOwnProposalIsRefusedAndPriceStays(t *testing.T) {
 	}
 }
 
+func TestPlots_SharedPasswordCannotConfirm(t *testing.T) {
+	// Arrange: owner@ proposed with their email; the shared password would
+	// otherwise count as a different person and let them confirm their own change.
+	fp := samplePlots()
+	fp.proposals = []plots.Proposal{{ID: 1, AccountID: 3, PlotID: 10, PlotNumber: "115-01", OldPrice: 990000, NewPrice: 1, ProposedBy: "owner@example.com", Status: plots.ProposalPending}}
+	mux := plotsEnv(t, fp)
+
+	// Act
+	rec := serve(mux, plotPost(url.Values{"action": {"confirm"}, "account": {"3"}, "project": {"1"}, "proposal": {"1"}}))
+	page := serve(mux, gapGet("/admin/plots?account=3&project=1")).Body.String()
+
+	// Assert
+	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "not with the shared admin password") {
+		t.Fatalf("code %d", rec.Code)
+	}
+	if fp.plots[0].PriceBaht != 990000 || fp.proposals[0].Status != plots.ProposalPending || len(fp.writes) != 0 {
+		t.Fatal("shared-password confirm changed something")
+	}
+	if !strings.Contains(page, `class="primary" disabled`) {
+		t.Fatal("Confirm button not disabled for the shared password")
+	}
+}
+
+func TestPlots_SharedPasswordCanStillReject(t *testing.T) {
+	// Arrange
+	fp := samplePlots()
+	fp.proposals = []plots.Proposal{{ID: 1, AccountID: 3, PlotID: 10, PlotNumber: "115-01", OldPrice: 990000, NewPrice: 1, ProposedBy: "owner@example.com", Status: plots.ProposalPending}}
+	mux := plotsEnv(t, fp)
+
+	// Act
+	rec := serve(mux, plotPost(url.Values{"action": {"reject"}, "account": {"3"}, "project": {"1"}, "proposal": {"1"}}))
+
+	// Assert: rejecting keeps the old price, so it needs no second person.
+	if rec.Code != http.StatusSeeOther || fp.proposals[0].Status != plots.ProposalRejected || fp.plots[0].PriceBaht != 990000 {
+		t.Fatalf("code %d status %s", rec.Code, fp.proposals[0].Status)
+	}
+}
+
 func TestPlots_ConfirmBySomeoneElseChangesPrice(t *testing.T) {
 	// Arrange
 	fp := samplePlots()
@@ -384,7 +427,7 @@ func TestPlots_ConfirmBySomeoneElseChangesPrice(t *testing.T) {
 	mux := plotsEnv(t, fp)
 
 	// Act
-	rec := serve(mux, plotPost(url.Values{"action": {"confirm"}, "account": {"3"}, "project": {"1"}, "proposal": {"1"}}))
+	rec := serve(mux, as(plotPost(url.Values{"action": {"confirm"}, "account": {"3"}, "project": {"1"}, "proposal": {"1"}}), "owner@example.com"))
 
 	// Assert
 	if rec.Code != http.StatusSeeOther || !strings.Contains(rec.Header().Get("Location"), "done=confirmed") || fp.plots[0].PriceBaht != 1000000 {
@@ -399,7 +442,7 @@ func TestPlots_DecideAnotherBusinessProposalChangesNothing(t *testing.T) {
 	mux := plotsEnv(t, fp)
 
 	// Act
-	rec := serve(mux, plotPost(url.Values{"action": {"confirm"}, "account": {"3"}, "project": {"1"}, "proposal": {"1"}}))
+	rec := serve(mux, as(plotPost(url.Values{"action": {"confirm"}, "account": {"3"}, "project": {"1"}, "proposal": {"1"}}), "owner@example.com"))
 
 	// Assert
 	if rec.Code != http.StatusUnprocessableEntity || fp.plots[3].PriceBaht != 500000 || fp.proposals[0].Status != plots.ProposalPending {

@@ -148,11 +148,11 @@
         <form method="post" action="/admin/plots">
           {{template "plot-view-fields" $}}
           <input type="hidden" name="proposal" value="{{.ID}}">
-          <button type="submit" name="action" value="confirm" class="primary"{{if .Mine}} disabled aria-describedby="mine-{{.ID}}"{{end}}>{{T "Confirm"}}<span class="visually-hidden">: {{T "Plot %s" .Number}}</span></button>
+          <button type="submit" name="action" value="confirm" class="primary"{{if or .Mine $.SharedPass}} disabled aria-describedby="mine-{{.ID}}"{{end}}>{{T "Confirm"}}<span class="visually-hidden">: {{T "Plot %s" .Number}}</span></button>
           <button type="submit" name="action" value="reject">{{if .Mine}}{{T "Withdraw"}}{{else}}{{T "Reject"}}{{end}}<span class="visually-hidden">: {{T "Plot %s" .Number}}</span></button>
         </form>
       </div>
-      {{if .Mine}}<p class="hint" id="mine-{{.ID}}">{{if $.SharedPass}}{{T "You are signed in with the shared admin password, so a change proposed with it needs someone signed in with their own email to confirm."}}{{else}}{{T "You proposed this; someone else must confirm it."}}{{end}}</p>{{end}}
+      {{if $.SharedPass}}<p class="hint" id="mine-{{.ID}}">{{T "Confirming needs someone signed in with their own email (Cloudflare Access), not the shared admin password."}}</p>{{else if .Mine}}<p class="hint" id="mine-{{.ID}}">{{T "You proposed this; someone else must confirm it."}}</p>{{end}}
     </div>
     {{end}}
   </section>
