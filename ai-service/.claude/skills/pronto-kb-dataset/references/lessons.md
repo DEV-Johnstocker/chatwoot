@@ -288,3 +288,18 @@ rent terms, viewing hand-off and an unknown listing were right; it stacked
 three questions in one message once despite the profile's one-at-a-time
 rule, and it hands off a loan-approval question rather than answering
 "no promise" (safe; the case expected an answer).
+
+2026-12-11, live inventory in the prompt (LOCAL, eval model, land-plot
+client with an 11-plot sample list made from its profile prices): the bot
+now reads Inventory & prices before each reply. Six plot questions (a
+reserved plot, a sold plot, one plot's price, open plots in a phase, an
+unlisted plot, a cash budget): 2 of 6 without the list, 5 of 6 with it.
+Without it, the bot twice offered a plot that was reserved or sold; with it,
+never. The remaining miss was two questions in one message. The client's 74
+existing cases: 69 without, 70 with. Lessons: (1) item status and exact
+prices belong in the inventory, not the profile or the sheet, once a
+business keeps a list; (2) a profile rule "availability always goes to
+staff" now clashes with the list (one judge fail), so change that rule when
+a business starts keeping its list; (3) English self-check notes at the end
+of a Thai reply went from 0 to 3 in about 90 replies with the longer prompt,
+and the note filter misses that shape; watch for it in answer checks.
