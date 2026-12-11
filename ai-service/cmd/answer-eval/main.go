@@ -29,6 +29,7 @@ import (
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/config"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/handoff"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/images"
+	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/inventory"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/knowledge"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/llm"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/memory"
@@ -47,6 +48,7 @@ func run() error {
 	casesPath := flag.String("cases", "/data/answers.json", "JSON file with test conversations")
 	judgeModel := flag.String("judge-model", "", "model for the judge on the primary provider (default: the bot's model)")
 	noRewrite := flag.Bool("no-rewrite", false, "search without the Thai/English query rewrite (to compare)")
+	noInventory := flag.Bool("no-inventory", false, "answer without the live inventory (to compare)")
 	minPass := flag.Float64("min-pass", 0, "exit 1 if the pass rate (0-1) is below this")
 	verbose := flag.Bool("v", false, "print every reply, not only failing ones")
 	jsonOut := flag.String("json", "", "also write every full reply and verdict to this JSON file")
@@ -136,6 +138,10 @@ func run() error {
 		Location:       cfg.Location,
 		Logger:         quiet,
 	}
+	stock := &inventory.Postgres{Pool: pg.Pool}
+	if !*noInventory {
+		opts.Inventory = stock
+	}
 	// A case may set the bot's clock (promotions that ended, deadlines).
 	var caseNow time.Time
 	opts.Now = func() time.Time {
@@ -180,6 +186,17 @@ func run() error {
 				}
 			}
 			return profile.Prompt("", p)
+		},
+		// The judge sees the whole list in both runs, so -no-inventory is
+		// graded against the same truth.
+		Inventory: func(ctx context.Context, acct int64) string {
+			cat, err := stock.Catalog(ctx, acct)
+			if err != nil {
+				// The judge would grade price replies without the truth.
+				fmt.Fprintf(os.Stderr, "warning: inventory not read for account %d, judge grades without it: %v\n", acct, err)
+				return ""
+			}
+			return inventory.ListAll(cat)
 		},
 	}, cases)
 	rep.Verbose = *verbose

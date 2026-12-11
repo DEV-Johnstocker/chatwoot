@@ -6,6 +6,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/inventory"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/numtext"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/profile"
 )
@@ -43,6 +44,8 @@ type guard struct {
 	plain map[string]bool
 	// typing is the owner's "human-like typing time" switch (Features.Typing).
 	typing bool
+	// stock is the inventory written out for this reply (inventory.go).
+	stock []inventory.Item
 }
 
 func newGuard(p profile.Profile) guard {

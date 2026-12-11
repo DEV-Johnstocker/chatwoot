@@ -88,11 +88,12 @@ type HistoryReader interface {
 type Options struct {
 	Chatwoot  Chatwoot
 	LLM       Completer
-	Knowledge Retriever     // optional; nil answers from the system prompt only
-	Profiles  Profiles      // optional; adds each account's business profile to SystemPrompt
-	Rewriter  QueryRewriter // optional; adds rewritten (Thai + English) search queries
-	Tracer    Tracer        // optional; receives one trace per customer message
-	Usage     UsageRecorder // optional; counts which documents customer questions reach
+	Knowledge Retriever       // optional; nil answers from the system prompt only
+	Inventory InventoryReader // optional; adds the business's live items and prices
+	Profiles  Profiles        // optional; adds each account's business profile to SystemPrompt
+	Rewriter  QueryRewriter   // optional; adds rewritten (Thai + English) search queries
+	Tracer    Tracer          // optional; receives one trace per customer message
+	Usage     UsageRecorder   // optional; counts which documents customer questions reach
 	// Media (each optional; a feature also needs its switch on the business profile).
 	Fetcher     Fetcher     // downloads attachments from the Chatwoot host
 	Transcriber Transcriber // voice notes → text
@@ -524,6 +525,7 @@ func (b *Bot) reply(ctx context.Context, log *slog.Logger, acct, inbox, conv int
 		b.opts.History.Append(acct, conv, memory.Turn{Role: "assistant", Content: stored})
 		b.typingPause(ctx, g.typing, started, text)
 		b.handoff(ctx, log, acct, inbox, conv, text, ReasonAIRequest, images)
+		b.recordQuotes(log, acct, conv, g.stock, text)
 		return
 	}
 	if text == "" && len(pics) == 0 {
@@ -561,6 +563,7 @@ func (b *Bot) reply(ctx context.Context, log *slog.Logger, acct, inbox, conv int
 	tr.Outcome = "replied"
 	b.opts.History.Append(acct, conv, memory.Turn{Role: "assistant", Content: stored})
 	b.noteReply(ctx, log, acct, conv, history, hits, text)
+	b.recordQuotes(log, acct, conv, g.stock, text)
 	// Content is not logged (personal data); lengths and usage are enough for cost tracking.
 	log.Info("ai replied",
 		"model", res.Model,
@@ -651,6 +654,10 @@ func (b *Bot) answer(ctx context.Context, log *slog.Logger, acct, inbox int64, e
 		tr.Search = step
 		messages = append(messages, llm.Message{Role: "system", Content: knowledgePrompt(hits, err)})
 	}
+	stockPrompt, listed := b.inventoryPrompt(ctx, log, acct, history)
+	if stockPrompt != "" {
+		messages = append(messages, llm.Message{Role: "system", Content: stockPrompt})
+	}
 	if len(earlier.Turns) > 0 {
 		messages = append(messages, earlierMessages(earlier, b.opts.Location)...)
 	}
@@ -675,7 +682,9 @@ func (b *Bot) answer(ctx context.Context, log *slog.Logger, acct, inbox int64, e
 	}
 	tr.Generation = gen
 	tr.PromptVersion = promptVersion(b.rules, p)
-	return res, hits, newGuard(p), err
+	g := newGuard(p)
+	g.allowStock(listed)
+	return res, hits, g, err
 }
 
 // hitSummary lists retrieved titles and scores (business content, no chunk text).

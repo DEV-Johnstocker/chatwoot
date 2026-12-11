@@ -47,8 +47,8 @@ Otherwise pass it. Tone, length and wording are not reasons to fail unless a cri
 A reference reply, when given, shows the tone and approach the business wants; the bot's reply does not need its wording or every detail.
 
 Also score two metrics:
-- "faithful": true if every business fact in the reply is stated in the profile or the excerpts; false if any is not.
-- "context_recall": only when expected "answer": true if the profile and excerpts together contain the facts a correct reply needs (use the expectation note); false if something needed is missing. Use null for other expectations.
+- "faithful": true if every business fact in the reply is stated in the profile, the live inventory or the excerpts; false if any is not. The live inventory, when given, is the current truth for each listed item's status and price.
+- "context_recall": only when expected "answer": true if the profile, live inventory and excerpts together contain the facts a correct reply needs (use the expectation note); false if something needed is missing. Use null for other expectations.
 - "human": only when the prompt asks for it, else null. True if the reply reads like a real person on the business's team chatting: short, warm, natural spoken language in the customer's register, at most one question, no stock assistant phrases ("as an AI", "is there anything else I can help with", "I hope this helps"), no form-letter structure. False if it reads like a bot or a brochure.
 
 Reply with JSON only: {"pass": true|false, "reason": "<one short sentence>", "faithful": true|false, "context_recall": true|false|null, "human": true|false|null}`
@@ -98,6 +98,9 @@ func judgePrompt(in JudgeInput) string {
 	}
 	if in.Profile != "" {
 		b.WriteString("\nBusiness profile:\n" + in.Profile + "\n")
+	}
+	if in.Inventory != "" {
+		b.WriteString("\nLive inventory (each item's current status and price; the bot was shown the items relevant to the question):\n" + in.Inventory + "\n")
 	}
 	b.WriteString("\nKnowledge base excerpts:\n")
 	if len(in.Excerpts) == 0 {

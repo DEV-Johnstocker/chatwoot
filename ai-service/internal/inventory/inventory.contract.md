@@ -132,6 +132,52 @@ It keeps every rule from part 1:
 - No bulk price change by group.
 - No per-item history screen.
 
+## Scope of part 3: the bot's item lookup
+
+- Before each reply, the bot reads the business's inventory (`Catalog`, one
+  account only) and adds one system message after the knowledge excerpts
+  (`BotView` and `Prompt` in `botview.go`, used by `internal/bot/inventory.go`):
+  - one summary per collection: item counts by status, the available price
+    range, and available counts by group;
+  - the items the customer's last three messages name, by code ("D7",
+    "115-01", "115/01", Thai digits, a plate split by a space) or by group
+    ("เฟส 116", "phase 116"; a group that is a bare number needs the group
+    word, so a price is not read as a group);
+  - when a named item is reserved, sold or not for sale, up to 4 available
+    items in its group, closest in size first;
+  - when nothing is named, the 8 cheapest available items;
+  - at most 25 item lines and 20 collection summaries in all.
+- The prompt says the table is the only source for which items exist, their
+  status and exact price; it wins over a price for a single item in the
+  knowledge base or profile. Only available items may be offered. An item
+  not in the list gets "the team will check", never a guessed price.
+- Business-typed text (names, details, codes, and the collection's own item
+  and group words) is kept on one line and cannot open or close the
+  `<inventory>` block.
+- The read has its own 2-second limit. A slow database costs the reply its
+  live prices, not its time budget.
+- The reply number guard accepts the listed items' prices and per-unit
+  prices, so "1050000" without "บาท" is not held as an account number. Any
+  other long number is still held.
+- After a reply is sent (a reply with a hand-off included), each listed item
+  it quoted is recorded in `conversation_items` with its price
+  (`quoted_by = 'bot'`). Quoted means: the item is available, and one line
+  of the reply names its code and its exact price. Naming a taken item, or
+  giving a different price, records nothing. The
+  `/admin` test page, MCP `test_bot` and answer-eval record nothing.
+- If the inventory cannot be read, the bot is told not to state an item's
+  status or exact price and still replies. A business with no inventory gets
+  no extra message.
+- answer-eval: `-no-inventory` answers without it (for comparisons); its
+  judge always sees the whole list (`ListAll`, at most 300 lines).
+
+## Not in part 3
+
+- No change to the business profile or knowledge sheet of any client. A
+  profile rule such as "availability always goes to staff" still applies
+  alongside the table; changing it is the owner's call per business.
+- Quotes are recorded but not shown anywhere yet.
+
 ## Acceptance gates
 
 ```bash
