@@ -203,10 +203,14 @@ const SharedActor = "admin password"
 // checkPerson is checkActor for price changes: the two-person rule needs
 // two named people.
 func checkPerson(actor string) error {
-	if strings.EqualFold(strings.TrimSpace(actor), SharedActor) {
+	if isShared(actor) {
 		return ErrNoPerson
 	}
 	return checkActor(actor)
+}
+
+func isShared(actor string) bool {
+	return strings.EqualFold(strings.TrimSpace(actor), SharedActor)
 }
 
 // cleanCollection trims and checks a collection before it is saved.

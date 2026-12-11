@@ -112,7 +112,7 @@
       <input type="hidden" name="collection" value="{{$.Collection.ID}}">
       <input type="hidden" name="filename" value="{{.FileName}}">
       <textarea name="csv" hidden>{{.CSV}}</textarea>
-      <button type="submit" class="primary">{{.Import}}</button>
+      {{if .Blocked}}<p class="hint shared-note">{{.Blocked}}</p>{{else}}<button type="submit" class="primary">{{.Import}}</button>{{end}}
       <a class="btn" href="/admin/inventory?account={{$.AccountID}}&amp;collection={{$.Collection.ID}}">{{T "Cancel"}}</a>
     </form>
     {{else}}
@@ -241,6 +241,7 @@
     <h2 id="imp-h">{{.W.ImportHead}}</h2>
     <p class="hint csv-cols">{{.W.CSVNeed}} {{.W.CSVOptional}}</p>
     <p class="hint csv-cols">{{.W.CSVDetails}} {{T "You see what will be added before anything is saved."}}</p>
+    {{if and .SharedPass (gt .Total 0)}}<p class="hint shared-note">{{T "With the shared admin password you can check a file here, but importing into a list that already has items needs a sign-in with your own email."}}</p>{{end}}
     <form method="post" action="/admin/inventory" enctype="multipart/form-data" class="row">
       <input type="hidden" name="action" value="preview">
       <input type="hidden" name="account" value="{{.AccountID}}">

@@ -500,6 +500,13 @@ func (p *Postgres) Import(ctx context.Context, acct, collectionID int64, list []
 		if err := tx.QueryRow(ctx, `SELECT count(*) FROM inventory_items WHERE account_id = $1 AND collection_id = $2`, acct, collectionID).Scan(&have); err != nil {
 			return err
 		}
+		// Owner decision 2026-12-11: adding to a list that already has
+		// items needs a named person. Otherwise the shared password could
+		// mark an item not for sale and import a look-alike code at a lower
+		// price with no second person involved.
+		if have > 0 && isShared(actor) {
+			return ErrNoPerson
+		}
 		for _, it := range list {
 			var id int64
 			err := tx.QueryRow(ctx, `

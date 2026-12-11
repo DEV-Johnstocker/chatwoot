@@ -165,6 +165,11 @@ func (f *fakeInventory) Import(_ context.Context, acct, project int64, list []in
 	if !ok {
 		return inventory.ImportResult{}, inventory.ErrNotFound
 	}
+	if strings.EqualFold(strings.TrimSpace(actor), inventory.SharedActor) {
+		if have, _ := f.Items(context.Background(), acct, project); len(have) > 0 {
+			return inventory.ImportResult{}, inventory.ErrNoPerson
+		}
+	}
 	f.imported = append(f.imported, list...)
 	f.writes, f.actors = append(f.writes, "import"), append(f.actors, actor)
 	return inventory.ImportResult{Added: len(list)}, nil
@@ -486,7 +491,7 @@ func TestInventory_CSVPreviewSavesNothingThenImportAdds(t *testing.T) {
 	fields := map[string]string{"action": "preview", "account": "3", "collection": "1"}
 
 	// Act
-	preview := serve(mux, invUploadPost(t, fields, csv))
+	preview := serve(mux, as(invUploadPost(t, fields, csv), "staff@example.com"))
 
 	// Assert: one new, one already there, one skipped; nothing saved.
 	body := preview.Body.String()
@@ -500,13 +505,13 @@ func TestInventory_CSVPreviewSavesNothingThenImportAdds(t *testing.T) {
 	}
 
 	// Act: the import step sends the carried text back.
-	rec := serve(mux, invUploadPost(t, map[string]string{"action": "import", "account": "3", "collection": "1", "csv": csv}, ""))
+	rec := serve(mux, as(invUploadPost(t, map[string]string{"action": "import", "account": "3", "collection": "1", "csv": csv}, ""), "staff@example.com"))
 
 	// Assert: the store gets the valid rows; it leaves existing numbers alone.
 	if rec.Code != http.StatusSeeOther || !strings.Contains(rec.Header().Get("Location"), "done=imported") {
 		t.Fatalf("import code %d", rec.Code)
 	}
-	if len(fp.imported) != 2 || fp.imported[1].Code != "117-01" || fp.imported[1].PriceBaht != 1100000 || fp.actors[0] != "admin password" {
+	if len(fp.imported) != 2 || fp.imported[1].Code != "117-01" || fp.imported[1].PriceBaht != 1100000 || fp.actors[0] != "staff@example.com" {
 		t.Fatalf("imported %+v", fp.imported)
 	}
 }
@@ -812,7 +817,7 @@ func TestInventory_CarCSVPreviewKeepsDetails(t *testing.T) {
 	csv := "รถ,รุ่น,เลขไมล์,ราคา,ปี,สี\nกข-9999,Jazz,\"30,000\",\"429,000\",2022,แดง\n"
 
 	// Act
-	rec := serve(mux, invUploadPost(t, map[string]string{"action": "preview", "account": "3", "collection": "3"}, csv))
+	rec := serve(mux, as(invUploadPost(t, map[string]string{"action": "preview", "account": "3", "collection": "3"}, csv), "staff@example.com"))
 
 	// Assert
 	body := rec.Body.String()
@@ -969,7 +974,7 @@ func TestInventory_CarriedCSVWithCRLFFitsTheLimit(t *testing.T) {
 	}
 
 	// Act
-	rec := serve(mux, invPost(url.Values{"action": {"import"}, "account": {"3"}, "collection": {"1"}, "csv": {crlf}, "filename": {"big.csv"}}))
+	rec := serve(mux, as(invPost(url.Values{"action": {"import"}, "account": {"3"}, "collection": {"1"}, "csv": {crlf}, "filename": {"big.csv"}}), "staff@example.com"))
 
 	// Assert
 	if rec.Code != http.StatusSeeOther || len(fi.imported) == 0 {
@@ -1006,5 +1011,35 @@ func TestInventory_TypeChoiceShowsTheWordsEachTypeBrings(t *testing.T) {
 		if !strings.Contains(page, want) {
 			t.Errorf("page lacks %q", want)
 		}
+	}
+}
+
+func TestInventory_SharedPasswordImportsOnlyIntoAnEmptyList(t *testing.T) {
+	// Arrange: collection 1 has items; collection 5 is empty.
+	fi := sampleInventory()
+	fi.collections = append(fi.collections, inventory.Collection{ID: 5, AccountID: 3, Name: "New phase", Kind: inventory.KindLand, SizeUnit: inventory.UnitSqWah})
+	mux := invEnv(t, fi)
+	csv := "plot,size,price\nA-01b,50,1\n"
+
+	// Act
+	page := serve(mux, gapGet("/admin/inventory?account=3&collection=1")).Body.String()
+	preview := serve(mux, invUploadPost(t, map[string]string{"action": "preview", "account": "3", "collection": "1"}, csv)).Body.String()
+	refused := serve(mux, invUploadPost(t, map[string]string{"action": "import", "account": "3", "collection": "1", "csv": csv}, ""))
+	refusedWrites := len(fi.writes)
+	empty := serve(mux, invUploadPost(t, map[string]string{"action": "import", "account": "3", "collection": "5", "csv": csv}, ""))
+	signed := serve(mux, as(invUploadPost(t, map[string]string{"action": "import", "account": "3", "collection": "1", "csv": csv}, ""), "staff@example.com"))
+
+	// Assert
+	if !strings.Contains(page, "importing into a list that already has items needs a sign-in") {
+		t.Error("import section does not warn the shared password")
+	}
+	if strings.Contains(preview, "Import 1 plots</button>") || !strings.Contains(preview, "needs someone signed in with their own email") {
+		t.Error("preview offers the import to the shared password")
+	}
+	if refused.Code != http.StatusUnprocessableEntity || refusedWrites != 0 || !strings.Contains(refused.Body.String(), "Adding plots to a list") {
+		t.Fatalf("refused: code %d writes %d", refused.Code, refusedWrites)
+	}
+	if empty.Code != http.StatusSeeOther || signed.Code != http.StatusSeeOther || len(fi.imported) != 2 {
+		t.Fatalf("empty %d signed %d imported %d", empty.Code, signed.Code, len(fi.imported))
 	}
 }

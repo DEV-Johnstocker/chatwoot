@@ -557,3 +557,29 @@ func TestPostgres_UpdateCollectionOfAnotherBusinessChangesNothing(t *testing.T) 
 		t.Fatalf("err %v before %+v after %+v", err, before, after)
 	}
 }
+
+func TestPostgres_SharedPasswordImportsOnlyIntoAnEmptyCollection(t *testing.T) {
+	db := openDB(t)
+	// Arrange: seed adds a collection with item 116-01; a second one is empty.
+	ctx := context.Background()
+	p := seed(t, db, acctA)
+	empty, err := db.AddCollection(ctx, acctA, Collection{Name: "Empty phase", Kind: KindLand, SizeUnit: UnitSqWah})
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := []Item{{Code: "116-01b", Size: 50, PriceBaht: 1, Status: StatusAvailable}}
+
+	// Act
+	_, refused := db.Import(ctx, acctA, p.CollectionID, row, SharedActor)
+	items, _ := db.Items(ctx, acctA, p.CollectionID)
+	first, emptyErr := db.Import(ctx, acctA, empty.ID, row, SharedActor)
+	named, namedErr := db.Import(ctx, acctA, p.CollectionID, row, staff)
+
+	// Assert
+	if !errors.Is(refused, ErrNoPerson) || len(items) != 1 {
+		t.Fatalf("shared into a list with items: err %v, items %d", refused, len(items))
+	}
+	if emptyErr != nil || first.Added != 1 || namedErr != nil || named.Added != 1 {
+		t.Fatalf("empty %+v %v, named %+v %v", first, emptyErr, named, namedErr)
+	}
+}

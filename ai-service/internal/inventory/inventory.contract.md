@@ -120,8 +120,9 @@ It keeps every rule from part 1:
 - **Price changes:**
   - Proposing and confirming both need a person signed in with their own
     Cloudflare Access email.
-  - The shared admin password can change status, reject a price change and
-    import a file.
+  - The shared admin password can change status, reject a price change, and
+    import a file into an empty collection. Importing into a collection that
+    already has items needs a named person (owner decision 2026-12-11).
 - Uploads are refused when they are over 576 KB, sent from another site, or
   sent without signing in.
 
@@ -165,7 +166,10 @@ TEST_DATABASE_URL=postgres://... go test -p 1 -count=1 ./...   # scratch databas
   - Added negative tests: business text escaped on the page and the preview,
     propose and reject on another business, reject of a decided change,
     malformed ids, and a store-level settings change by another business.
-- Open, for the owner before part 3: imports into a collection that already
-  has items add new items without a second person. With the shared password
-  someone could mark an item "not for sale" and import a look-alike code at a
-  lower price. Nothing reads inventory yet, so there is no live effect.
+- 2026-12-11, owner decision on the security review's open point: importing
+  into a collection that already has items needs a person signed in with
+  their own email. The shared admin password may only import into an empty
+  collection; it can still check a file. The store enforces it under the
+  collection lock (`TestPostgres_SharedPasswordImportsOnlyIntoAnEmptyCollection`)
+  and the page says so before the import step
+  (`TestInventory_SharedPasswordImportsOnlyIntoAnEmptyList`).

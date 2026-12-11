@@ -125,6 +125,7 @@ type invPreview struct {
 	Details   string // detail columns kept, joined
 	Ignored   string // columns left out, joined
 	Import    string // the import button: "Import 12 plots"
+	Blocked   string // why this person cannot import here; the button is hidden
 }
 
 // invWords is every phrase on the page that names things in the current
@@ -812,6 +813,9 @@ func (h *Handler) invPreview(w http.ResponseWriter, r *http.Request, acct int64,
 		pv.Problems = append(pv.Problems, previewProblem{Line: pb.Line, Code: pb.Code, Reason: rowProblem(lang, words, pb)})
 	}
 	pv.Import = tr(lang, "Import %d %s", len(pv.New), words.Item.Count(lang))
+	if len(existing) > 0 && data.SharedPass {
+		pv.Blocked = invError(lang, words, inventory.ErrNoPerson)
+	}
 	data.Preview = pv
 	h.renderPage(w, r, http.StatusOK, "inventory.html", data)
 }
@@ -904,6 +908,8 @@ func invError(lang string, w inventory.Words, err error) string {
 		return tr(lang, "The file is not UTF-8 text. In Excel choose “CSV UTF-8”; in Google Sheets use File → Download → CSV.")
 	case errors.Is(err, inventory.ErrCSVBroken):
 		return tr(lang, "The file could not be read as CSV. Save it again as CSV and try once more.")
+	case errors.Is(err, inventory.ErrNoPerson):
+		return tr(lang, "Adding %s to a list that already has some needs someone signed in with their own email (Cloudflare Access), not the shared admin password. The first import into an empty list is fine.", inEN(lang, w.Item.Plural(lang)))
 	case errors.Is(err, inventory.ErrOwnProposal):
 		return tr(lang, "You proposed this price change, so someone else must confirm it.")
 	case errors.Is(err, inventory.ErrOpenProposal):
