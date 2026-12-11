@@ -445,3 +445,24 @@ func TestValidateFilesNeedLastTurn(t *testing.T) {
 		t.Fatalf("Validate() = %v", err)
 	}
 }
+
+func TestRunGivesTheJudgeTheLiveInventory(t *testing.T) {
+	// Arrange
+	a := &scriptedAnswerer{replies: []string{"D7 ราคา 440,000 บาท ยังว่างค่ะ"}}
+	j := &fixedJudge{verdict: Verdict{Pass: true, Reason: "ok"}}
+	c := Case{Name: "plot", AccountID: 5, Turns: []string{"D7 เท่าไร"}, Expect: ExpectAnswer}
+	stock := func(_ context.Context, acct int64) string {
+		return fmt.Sprintf("- D7 · 440,000 baht · AVAILABLE (account %d)", acct)
+	}
+
+	// Act
+	Run(context.Background(), Runner{Answerer: a, Handoff: keyword("แอดมิน"), Judge: j, Inventory: stock}, []Case{c})
+
+	// Assert
+	if j.got.Inventory != "- D7 · 440,000 baht · AVAILABLE (account 5)" {
+		t.Fatalf("judge inventory = %q", j.got.Inventory)
+	}
+	if p := judgePrompt(j.got); !strings.Contains(p, "Live inventory") || !strings.Contains(p, "D7 · 440,000") {
+		t.Fatalf("judge prompt lacks the inventory:\n%s", p)
+	}
+}

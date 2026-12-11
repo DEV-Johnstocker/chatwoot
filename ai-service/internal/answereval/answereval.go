@@ -108,6 +108,8 @@ type JudgeInput struct {
 	Reply    string
 	Excerpts []string
 	Profile  string // the business profile the bot was given, if any
+	// Inventory is the business's live items and prices, if it keeps any.
+	Inventory string
 	// LastInput is the last message as the bot read it, when files came
 	// with it: typed text, the voice transcript and file notes.
 	LastInput string
@@ -136,6 +138,8 @@ type Runner struct {
 	Judge    Judge
 	// Profile returns the account's business profile text; optional.
 	Profile func(ctx context.Context, acct int64) string
+	// Inventory returns the account's live items and prices as text; optional.
+	Inventory func(ctx context.Context, acct int64) string
 	// Split removes the model's handoff marker and reports it; optional.
 	Split func(reply string) (string, bool)
 	// SetNow sets the bot's clock for the next case; the zero time means
@@ -338,6 +342,9 @@ func (r Runner) runCase(ctx context.Context, c Case) Result {
 	in := JudgeInput{Case: c, Reply: res.Reply, Excerpts: excerpts, LastInput: lastInput}
 	if r.Profile != nil {
 		in.Profile = r.Profile(ctx, c.AccountID)
+	}
+	if r.Inventory != nil {
+		in.Inventory = r.Inventory(ctx, c.AccountID)
 	}
 	v, err := r.Judge.Judge(ctx, in)
 	if err != nil {

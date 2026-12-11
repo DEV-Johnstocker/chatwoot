@@ -67,7 +67,8 @@ func TestBotView_CodeMentionsInManyForms(t *testing.T) {
 			v := BotView(landCatalog(), []string{text})
 
 			// Assert
-			if got := strings.Join(listedCodes(v), ","); got != "115-02" {
+			// 115-02 is reserved, so its phase's open plot comes with it.
+			if got := strings.Join(listedCodes(v), ","); got != "115-02,115-01" {
 				t.Fatalf("listed %q", got)
 			}
 			if !strings.Contains(v.Prompt, "115-02 · Phase 115 · 52.5 sq. wah · 1,050,000 baht (20,000 baht per sq. wah) · RESERVED") {
@@ -177,5 +178,44 @@ func TestMentions_TwoCharacterCodesNeedALetterAndADigit(t *testing.T) {
 	}
 	if Mentions("ผ่อน 12 งวด", "12") || Mentions("AB ok", "AB") || Mentions("แปลง D77", "D7") {
 		t.Fatal("a short word or number was read as a code")
+	}
+}
+
+func TestBotView_UnavailableItemBringsSameGroupAlternatives(t *testing.T) {
+	// Arrange: 115-02 is reserved; 115-01 is the open plot in its phase.
+	c := landCatalog()
+	c.Items = append(c.Items, Item{ID: 14, CollectionID: 1, Code: "115-03", Group: "115", Size: 200, PriceBaht: 2000000, Status: StatusSold})
+
+	// Act
+	v := BotView(c, []string{"115-02 ว่างไหม"})
+
+	// Assert: the named plot first, then only available plots of phase 115.
+	if got := strings.Join(listedCodes(v), ","); got != "115-02,115-01" {
+		t.Fatalf("listed %q", got)
+	}
+	if !strings.Contains(v.Prompt, "Available plots in the same phase:\n- 115-01") {
+		t.Fatalf("alternatives header missing:\n%s", v.Prompt)
+	}
+}
+
+func TestBotView_AvailableItemBringsNoAlternatives(t *testing.T) {
+	// Arrange, Act
+	v := BotView(landCatalog(), []string{"115-01 ราคา"})
+
+	// Assert
+	if got := strings.Join(listedCodes(v), ","); got != "115-01" {
+		t.Fatalf("listed %q", got)
+	}
+}
+
+func TestListAll_WritesEveryItem(t *testing.T) {
+	// Arrange, Act
+	text := ListAll(landCatalog())
+
+	// Assert
+	for _, code := range []string{"115-01", "115-02", "116-01", "116-02"} {
+		if !strings.Contains(text, "- "+code+" ·") {
+			t.Fatalf("%s missing:\n%s", code, text)
+		}
 	}
 }

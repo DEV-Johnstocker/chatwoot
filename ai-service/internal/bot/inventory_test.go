@@ -70,9 +70,9 @@ func TestProcess_InventoryGoesToTheModelAndQuotesAreRecorded(t *testing.T) {
 	if len(inv.asked) != 1 || inv.asked[0] != 1 {
 		t.Fatalf("catalog asked for %v", inv.asked)
 	}
-	// Only items the prompt listed and the reply named: 115-02 was listed and
-	// named; 115-01 was not listed (the customer named only 115-02).
-	if len(inv.quotes) != 1 || inv.quotes[0] != (quote{1, 7, 11, 1050000}) || inv.quoteBy[0] != "bot" {
+	// Each listed item the reply named: 115-02 (named by the customer) and
+	// 115-01 (listed as the open plot in its phase), at the listed prices.
+	if len(inv.quotes) != 2 || inv.quotes[0] != (quote{1, 7, 11, 1050000}) || inv.quotes[1] != (quote{1, 7, 10, 990000}) || inv.quoteBy[0] != "bot" {
 		t.Fatalf("quotes %+v by %v", inv.quotes, inv.quoteBy)
 	}
 	if !strings.Contains(cw.joined(), "msg:แปลง 115-02") {
@@ -138,6 +138,22 @@ func TestProcess_BusinessWithoutInventoryGetsNoBlock(t *testing.T) {
 	// Assert: the shared prompt and the customer only, as without inventory.
 	if len(l.got) != 2 || strings.Contains(systemText(l.got), "inventory") {
 		t.Fatalf("messages %+v", l.got)
+	}
+}
+
+func TestProcess_UnlistedItemNamedInReplyIsNotRecorded(t *testing.T) {
+	// Arrange: the customer names 115-01 (available, so no alternatives);
+	// the reply also names 115-02, which the prompt did not list.
+	cw, l := &fakeChatwoot{}, &fakeLLM{reply: "115-01 ราคา 990,000 บาทค่ะ ส่วน 115-02 ขอเช็กให้นะคะ"}
+	inv := hillStock()
+	b := stockBot(cw, l, inv)
+
+	// Act
+	b.Process(context.Background(), customerMsg("115-01 เท่าไร"))
+
+	// Assert
+	if len(inv.quotes) != 1 || inv.quotes[0].item != 10 {
+		t.Fatalf("quotes %+v", inv.quotes)
 	}
 }
 

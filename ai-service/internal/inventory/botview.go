@@ -6,6 +6,7 @@ package inventory
 
 import (
 	"fmt"
+	"math"
 	"regexp"
 	"sort"
 	"strings"
@@ -23,6 +24,8 @@ const (
 	maxNamedLines     = 25 // items the customer named, or in a group they named
 	maxAvailableLines = 8  // cheapest available items when nothing was named
 	maxGroupsListed   = 12 // groups with available items, per collection
+	maxAlternatives   = 4  // open items offered instead of a taken one
+	maxAllLines       = 300
 )
 
 // View is the bot's inventory block for one message.
@@ -53,6 +56,7 @@ func BotView(c Catalog, customer []string) View {
 		w := col.Words()
 		writeSummary(&b, col, w, items)
 		hit := namedItems(items, w, toks)
+		var alts []Item
 		if len(hit) == 0 {
 			hit = cheapestAvailable(items)
 			if len(hit) > 0 {
@@ -60,11 +64,15 @@ func BotView(c Catalog, customer []string) View {
 			}
 		} else {
 			fmt.Fprintf(&b, "%s the customer asked about:\n", w.Item.Many)
+			alts = alternatives(items, hit)
 		}
-		for _, it := range hit {
+		for i, it := range append(hit, alts...) {
 			if named == maxNamedLines {
 				b.WriteString("(more not shown)\n")
 				break
+			}
+			if i == len(hit) {
+				fmt.Fprintf(&b, "Available %s in the same %s:\n", strings.ToLower(w.Item.Many), strings.ToLower(w.Group.EN))
 			}
 			b.WriteString(itemLine(it, w))
 			listed = append(listed, it)
@@ -176,6 +184,68 @@ func namedItems(items []Item, w Words, toks []string) []Item {
 		}
 	}
 	return out
+}
+
+// alternatives are available items in the groups of named items that are
+// not available, closest in size first, so the bot can offer one by name.
+func alternatives(items, named []Item) []Item {
+	taken := map[string][]float64{}
+	seen := map[int64]bool{}
+	for _, it := range named {
+		seen[it.ID] = true
+		if it.Status != StatusAvailable {
+			taken[it.Group] = append(taken[it.Group], it.Size)
+		}
+	}
+	if len(taken) == 0 {
+		return nil
+	}
+	gap := func(it Item) float64 {
+		best := math.Inf(1)
+		for _, sz := range taken[it.Group] {
+			best = math.Min(best, math.Abs(it.Size-sz))
+		}
+		return best
+	}
+	var out []Item
+	for _, it := range items {
+		if _, ok := taken[it.Group]; ok && !seen[it.ID] && it.Status == StatusAvailable {
+			out = append(out, it)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if gi, gj := gap(out[i]), gap(out[j]); gi != gj {
+			return gi < gj
+		}
+		return out[i].PriceBaht < out[j].PriceBaht
+	})
+	if len(out) > maxAlternatives {
+		out = out[:maxAlternatives]
+	}
+	return out
+}
+
+// ListAll writes every item, for a reviewer checking the bot's claims
+// (answer-eval's judge), not for the bot's prompt.
+func ListAll(c Catalog) string {
+	var b strings.Builder
+	n := 0
+	for _, col := range c.Collections {
+		w := col.Words()
+		fmt.Fprintf(&b, "## %s: %s\n", w.Collection.EN, clean(col.Name))
+		for _, it := range c.Items {
+			if it.CollectionID != col.ID {
+				continue
+			}
+			if n == maxAllLines {
+				b.WriteString("(more not shown)\n")
+				return b.String()
+			}
+			b.WriteString(itemLine(it, w))
+			n++
+		}
+	}
+	return b.String()
 }
 
 func cheapestAvailable(items []Item) []Item {

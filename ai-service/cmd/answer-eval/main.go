@@ -138,8 +138,9 @@ func run() error {
 		Location:       cfg.Location,
 		Logger:         quiet,
 	}
+	stock := &inventory.Postgres{Pool: pg.Pool}
 	if !*noInventory {
-		opts.Inventory = &inventory.Postgres{Pool: pg.Pool}
+		opts.Inventory = stock
 	}
 	// A case may set the bot's clock (promotions that ended, deadlines).
 	var caseNow time.Time
@@ -185,6 +186,15 @@ func run() error {
 				}
 			}
 			return profile.Prompt("", p)
+		},
+		// The judge sees the whole list in both runs, so -no-inventory is
+		// graded against the same truth.
+		Inventory: func(ctx context.Context, acct int64) string {
+			cat, err := stock.Catalog(ctx, acct)
+			if err != nil {
+				return ""
+			}
+			return inventory.ListAll(cat)
 		},
 	}, cases)
 	rep.Verbose = *verbose
