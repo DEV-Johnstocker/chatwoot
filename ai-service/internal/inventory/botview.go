@@ -25,6 +25,7 @@ const (
 	maxAvailableLines = 8  // cheapest available items when nothing was named
 	maxGroupsListed   = 12 // groups with available items, per collection
 	maxAlternatives   = 4  // open items offered instead of a taken one
+	maxCollections    = 20 // collection summaries in one prompt
 	maxAllLines       = 300
 )
 
@@ -51,9 +52,13 @@ func BotView(c Catalog, customer []string) View {
 	var b strings.Builder
 	var listed []Item
 	named := 0
-	for _, col := range c.Collections {
+	for i, col := range c.Collections {
+		if i == maxCollections {
+			fmt.Fprintf(&b, "(%d more collections not shown)\n", len(c.Collections)-i)
+			break
+		}
 		items := byColl[col.ID]
-		w := col.Words()
+		w := botWords(col)
 		writeSummary(&b, col, w, items)
 		hit := namedItems(items, w, toks)
 		var alts []Item
@@ -231,7 +236,7 @@ func ListAll(c Catalog) string {
 	var b strings.Builder
 	n := 0
 	for _, col := range c.Collections {
-		w := col.Words()
+		w := botWords(col)
 		fmt.Fprintf(&b, "## %s: %s\n", w.Collection.EN, clean(col.Name))
 		for _, it := range c.Items {
 			if it.CollectionID != col.ID {
@@ -260,6 +265,37 @@ func cheapestAvailable(items []Item) []Item {
 		out = out[:maxAvailableLines]
 	}
 	return out
+}
+
+// botWords are the collection's words with the business's own labels kept
+// on one line and unable to open or close the inventory block.
+func botWords(col Collection) Words {
+	col.ItemLabel, col.GroupLabel = clean(col.ItemLabel), clean(col.GroupLabel)
+	return col.Words()
+}
+
+var priceNumber = regexp.MustCompile(`[0-9][0-9,]*`)
+
+// Quoted reports whether text quotes the item: it is available, and one line
+// names its code and its exact price ("990,000" or "990000"). Naming a taken
+// item, or a different price, is not a quote.
+func Quoted(text string, it Item) bool {
+	if it.Status != StatusAvailable {
+		return false
+	}
+	want := fmt.Sprintf("%d", it.PriceBaht)
+	for _, line := range strings.Split(text, "\n") {
+		if !Mentions(line, it.Code) {
+			continue
+		}
+		ascii := strings.Map(thaiDigit, line)
+		for _, n := range priceNumber.FindAllString(ascii, -1) {
+			if strings.ReplaceAll(strings.TrimRight(n, ","), ",", "") == want {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Mentions reports whether text names the item's code; the bot uses it to

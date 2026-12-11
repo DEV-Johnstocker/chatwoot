@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/inventory"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/memory"
@@ -70,9 +71,9 @@ func TestProcess_InventoryGoesToTheModelAndQuotesAreRecorded(t *testing.T) {
 	if len(inv.asked) != 1 || inv.asked[0] != 1 {
 		t.Fatalf("catalog asked for %v", inv.asked)
 	}
-	// Each listed item the reply named: 115-02 (named by the customer) and
-	// 115-01 (listed as the open plot in its phase), at the listed prices.
-	if len(inv.quotes) != 2 || inv.quotes[0] != (quote{1, 7, 11, 1050000}) || inv.quotes[1] != (quote{1, 7, 10, 990000}) || inv.quoteBy[0] != "bot" {
+	// Only 115-01: it is available and the reply gave its price on its line.
+	// 115-02 is reserved, so naming it is not a quote.
+	if len(inv.quotes) != 1 || inv.quotes[0] != (quote{1, 7, 10, 990000}) || inv.quoteBy[0] != "bot" {
 		t.Fatalf("quotes %+v by %v", inv.quotes, inv.quoteBy)
 	}
 	if !strings.Contains(cw.joined(), "msg:แปลง 115-02") {
@@ -169,5 +170,49 @@ func TestPreview_ShowsInventoryButRecordsNoQuote(t *testing.T) {
 	// Assert
 	if !strings.Contains(systemText(l.got), "115-01 · Phase 115") || len(inv.quotes) != 0 || p.Reply == "" {
 		t.Fatalf("preview %+v quotes %v", p, inv.quotes)
+	}
+}
+
+func TestProcess_ReplyWithHandoffStillRecordsItsQuote(t *testing.T) {
+	// Arrange
+	cw, l := &fakeChatwoot{}, &fakeLLM{reply: "115-01 ราคา 990,000 บาทค่ะ ขอให้ทีมงานช่วยนัดดูที่ดินนะคะ [[HANDOFF]]"}
+	inv := hillStock()
+	b := stockBot(cw, l, inv)
+
+	// Act
+	b.Process(context.Background(), customerMsg("115-01 ราคาเท่าไร อยากไปดู"))
+
+	// Assert
+	if !strings.Contains(cw.joined(), "handoff") || len(inv.quotes) != 1 || inv.quotes[0].item != 10 {
+		t.Fatalf("calls %s quotes %+v", cw.joined(), inv.quotes)
+	}
+}
+
+type slowInventory struct{ fakeInventory }
+
+func (s *slowInventory) Catalog(ctx context.Context, acct int64) (inventory.Catalog, error) {
+	<-ctx.Done() // a stuck query: only the read's own deadline ends it
+	return inventory.Catalog{}, ctx.Err()
+}
+
+func TestProcess_SlowInventoryDoesNotEatTheReplyBudget(t *testing.T) {
+	// Arrange
+	cw, l := &fakeChatwoot{}, &fakeLLM{reply: "ขอเช็กให้นะคะ"}
+	b, _ := newBot(cw, l)
+	b.opts.Inventory = &slowInventory{}
+	b.opts.Timeout = 10 * time.Second
+	inventoryTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { inventoryTimeout = defaultInventoryTimeout })
+
+	// Act
+	start := time.Now()
+	b.Process(context.Background(), customerMsg("D7 เท่าไร"))
+
+	// Assert
+	if time.Since(start) > 5*time.Second || !strings.Contains(cw.joined(), "msg:ขอเช็กให้นะคะ") {
+		t.Fatalf("took %s, calls %s", time.Since(start), cw.joined())
+	}
+	if !strings.Contains(systemText(l.got), "unavailable") {
+		t.Fatal("the model was not told the inventory is unavailable")
 	}
 }

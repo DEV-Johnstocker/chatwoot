@@ -27,13 +27,21 @@ const inventoryTurns = 3
 // quotedBy marks a quote the bot made, apart from staff quotes.
 const quotedBy = "bot"
 
+// defaultInventoryTimeout bounds the inventory read, so a slow database
+// costs the reply its live prices, not its whole time budget.
+const defaultInventoryTimeout = 2 * time.Second
+
+var inventoryTimeout = defaultInventoryTimeout // tests shorten it
+
 // inventoryPrompt is the inventory block for this message ("" when the
 // business keeps no inventory) and the items written out in it.
 func (b *Bot) inventoryPrompt(ctx context.Context, log *slog.Logger, acct int64, history []memory.Turn) (string, []inventory.Item) {
 	if b.opts.Inventory == nil {
 		return "", nil
 	}
-	cat, err := b.opts.Inventory.Catalog(ctx, acct)
+	readCtx, cancel := context.WithTimeout(ctx, inventoryTimeout)
+	defer cancel()
+	cat, err := b.opts.Inventory.Catalog(readCtx, acct)
 	if err != nil {
 		log.Error("inventory read failed", "error", err)
 		return inventory.Prompt(inventory.View{}, err), nil
@@ -56,8 +64,9 @@ func recentCustomer(history []memory.Turn, n int) []string {
 	return out
 }
 
-// recordQuotes keeps, for each listed item the sent reply named, the price
-// it had when quoted. A failure only loses the record, so it is logged.
+// recordQuotes keeps each listed item the sent reply quoted (inventory.Quoted:
+// available, code and price on one line) at its price. A failure only loses
+// the record, so it is logged.
 func (b *Bot) recordQuotes(log *slog.Logger, acct, conv int64, listed []inventory.Item, reply string) {
 	if b.opts.Inventory == nil || len(listed) == 0 {
 		return
@@ -65,7 +74,7 @@ func (b *Bot) recordQuotes(log *slog.Logger, acct, conv int64, listed []inventor
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	for _, it := range listed {
-		if !inventory.Mentions(reply, it.Code) {
+		if !inventory.Quoted(reply, it) {
 			continue
 		}
 		if err := b.opts.Inventory.RecordQuote(ctx, acct, conv, it.ID, it.PriceBaht, quotedBy); err != nil {

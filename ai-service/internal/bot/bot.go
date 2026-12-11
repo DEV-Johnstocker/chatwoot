@@ -525,6 +525,7 @@ func (b *Bot) reply(ctx context.Context, log *slog.Logger, acct, inbox, conv int
 		b.opts.History.Append(acct, conv, memory.Turn{Role: "assistant", Content: stored})
 		b.typingPause(ctx, g.typing, started, text)
 		b.handoff(ctx, log, acct, inbox, conv, text, ReasonAIRequest, images)
+		b.recordQuotes(log, acct, conv, g.stock, text)
 		return
 	}
 	if text == "" && len(pics) == 0 {

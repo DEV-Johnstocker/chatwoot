@@ -1,12 +1,12 @@
 package bot
 
 import (
-	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/inventory"
 	"regexp"
 	"sort"
 	"strings"
 	"unicode"
 
+	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/inventory"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/numtext"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/profile"
 )

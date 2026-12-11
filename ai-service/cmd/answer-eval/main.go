@@ -192,6 +192,8 @@ func run() error {
 		Inventory: func(ctx context.Context, acct int64) string {
 			cat, err := stock.Catalog(ctx, acct)
 			if err != nil {
+				// The judge would grade price replies without the truth.
+				fmt.Fprintf(os.Stderr, "warning: inventory not read for account %d, judge grades without it: %v\n", acct, err)
 				return ""
 			}
 			return inventory.ListAll(cat)
