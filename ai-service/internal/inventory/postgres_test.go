@@ -588,3 +588,23 @@ func TestPostgres_SharedPasswordImportsOnlyForANewBusiness(t *testing.T) {
 		t.Fatalf("first %+v %v, named %+v %v", first, firstErr, named, namedErr)
 	}
 }
+
+func TestPostgres_CatalogIsScopedToTheBusiness(t *testing.T) {
+	db := openDB(t)
+	// Arrange
+	ctx := context.Background()
+	mine := seed(t, db, acctA)
+	seed(t, db, acctB)
+
+	// Act
+	got, err := db.Catalog(ctx, acctA)
+	none, noneErr := db.Catalog(ctx, 999)
+
+	// Assert
+	if err != nil || len(got.Collections) != 1 || len(got.Items) != 1 || got.Items[0].ID != mine.ID {
+		t.Fatalf("catalog %+v err %v", got, err)
+	}
+	if noneErr != nil || len(none.Collections) != 0 || len(none.Items) != 0 {
+		t.Fatalf("empty business: %+v %v", none, noneErr)
+	}
+}

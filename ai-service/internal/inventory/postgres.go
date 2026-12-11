@@ -237,6 +237,25 @@ func (p *Postgres) Items(ctx context.Context, acct, collectionID int64) ([]Item,
 	return pgx.CollectRows(rows, scanItem)
 }
 
+// catalogLimit caps the items the bot reads for one message.
+const catalogLimit = 5 * listLimit
+
+// Catalog reads everything a business sells, for the bot. A business with
+// no collections costs one small query and gets an empty catalog.
+func (p *Postgres) Catalog(ctx context.Context, acct int64) (Catalog, error) {
+	cols, err := p.Collections(ctx, acct)
+	if err != nil || len(cols) == 0 {
+		return Catalog{}, err
+	}
+	rows, _ := p.Pool.Query(ctx, `SELECT `+itemColumns+` FROM inventory_items WHERE account_id = $1 ORDER BY collection_id, group_name, code LIMIT $2`,
+		acct, catalogLimit)
+	items, err := pgx.CollectRows(rows, scanItem)
+	if err != nil {
+		return Catalog{}, err
+	}
+	return Catalog{Collections: cols, Items: items}, nil
+}
+
 // SetStatus moves the given items to status at once and returns how many
 // changed. All items must belong to the business, or nothing changes.
 func (p *Postgres) SetStatus(ctx context.Context, acct int64, ids []int64, st Status, actor string) (int, error) {

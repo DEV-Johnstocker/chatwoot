@@ -174,6 +174,7 @@ func run() error {
 		Chatwoot:          chatwoot.New(cfg.ChatwootBaseURL, cfg.ChatwootBotToken, nil),
 		LLM:               metered(completer, rec, spend.PurposeReply, 0),
 		Knowledge:         retriever,
+		Inventory:         botInventory(profiles),
 		Usage:             usage,
 		Profiles:          botProfiles,
 		Hours:             botHours,
@@ -842,6 +843,15 @@ func botLeads(s *leads.Postgres) bot.LeadRecorder {
 
 // adminInventory keeps a nil store a nil interface, which turns the
 // Inventory & prices page off (no database).
+// botInventory gives the bot each business's live items; nil (no
+// database) leaves inventory out of replies.
+func botInventory(profiles *profile.Postgres) bot.InventoryReader {
+	if profiles == nil {
+		return nil
+	}
+	return &inventory.Postgres{Pool: profiles.Pool}
+}
+
 func adminInventory(profiles *profile.Postgres) admin.InventoryBook {
 	if profiles == nil {
 		return nil
