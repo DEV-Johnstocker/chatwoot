@@ -29,6 +29,7 @@ import (
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/config"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/handoff"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/images"
+	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/inventory"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/knowledge"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/llm"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/memory"
@@ -47,6 +48,7 @@ func run() error {
 	casesPath := flag.String("cases", "/data/answers.json", "JSON file with test conversations")
 	judgeModel := flag.String("judge-model", "", "model for the judge on the primary provider (default: the bot's model)")
 	noRewrite := flag.Bool("no-rewrite", false, "search without the Thai/English query rewrite (to compare)")
+	noInventory := flag.Bool("no-inventory", false, "answer without the live inventory (to compare)")
 	minPass := flag.Float64("min-pass", 0, "exit 1 if the pass rate (0-1) is below this")
 	verbose := flag.Bool("v", false, "print every reply, not only failing ones")
 	jsonOut := flag.String("json", "", "also write every full reply and verdict to this JSON file")
@@ -135,6 +137,9 @@ func run() error {
 		HandoffMessage: cfg.HandoffMessage,
 		Location:       cfg.Location,
 		Logger:         quiet,
+	}
+	if !*noInventory {
+		opts.Inventory = &inventory.Postgres{Pool: pg.Pool}
 	}
 	// A case may set the bot's clock (promotions that ended, deadlines).
 	var caseNow time.Time

@@ -200,10 +200,11 @@ func Mentions(text, code string) bool {
 
 // mentionsCode: a code matches one token or two neighbours ("กข 1234"),
 // ignoring case and the marks between its parts ("115-01" = "115/01").
-// Codes shorter than three characters are never matched: too many false hits.
+// A two-character code must mix a letter and a digit ("D7"); shorter
+// codes, or two digits or two letters, are never matched: too many false hits.
 func mentionsCode(toks []string, code string) bool {
 	k := key(code)
-	if len([]rune(k)) < 3 {
+	if n := len([]rune(k)); n < 2 || (n == 2 && !mixed(k)) {
 		return false
 	}
 	for i, t := range toks {
@@ -289,6 +290,10 @@ func key(s string) string {
 		}
 	}
 	return b.String()
+}
+
+func mixed(s string) bool {
+	return strings.IndexFunc(s, unicode.IsLetter) >= 0 && strings.IndexFunc(s, unicode.IsDigit) >= 0
 }
 
 func isCodeRune(r rune) bool { return !isThaiLetter(r) && (unicode.IsLetter(r) || unicode.IsDigit(r)) }

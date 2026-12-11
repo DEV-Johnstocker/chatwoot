@@ -169,3 +169,13 @@ func TestPrompt_UnavailableSaysNotToGuess(t *testing.T) {
 		t.Fatalf("prompt %q", p)
 	}
 }
+
+func TestMentions_TwoCharacterCodesNeedALetterAndADigit(t *testing.T) {
+	// Arrange, Act, Assert: "D7" is a plot code; "12" and "AB" are too common.
+	if !Mentions("แปลง D7 ราคาเท่าไร", "D7") || !Mentions("d1.1 ว่างไหม", "D1.1") {
+		t.Fatal("a short plot code was missed")
+	}
+	if Mentions("ผ่อน 12 งวด", "12") || Mentions("AB ok", "AB") || Mentions("แปลง D77", "D7") {
+		t.Fatal("a short word or number was read as a code")
+	}
+}
