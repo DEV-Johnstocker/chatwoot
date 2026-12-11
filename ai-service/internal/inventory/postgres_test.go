@@ -558,28 +558,33 @@ func TestPostgres_UpdateCollectionOfAnotherBusinessChangesNothing(t *testing.T) 
 	}
 }
 
-func TestPostgres_SharedPasswordImportsOnlyIntoAnEmptyCollection(t *testing.T) {
+func TestPostgres_SharedPasswordImportsOnlyForANewBusiness(t *testing.T) {
 	db := openDB(t)
-	// Arrange: seed adds a collection with item 116-01; a second one is empty.
+	// Arrange: acctA has an item and a second, empty collection; acctB has nothing.
 	ctx := context.Background()
 	p := seed(t, db, acctA)
 	empty, err := db.AddCollection(ctx, acctA, Collection{Name: "Empty phase", Kind: KindLand, SizeUnit: UnitSqWah})
 	if err != nil {
 		t.Fatal(err)
 	}
+	fresh, err := db.AddCollection(ctx, acctB, Collection{Name: "First project", Kind: KindLand, SizeUnit: UnitSqWah})
+	if err != nil {
+		t.Fatal(err)
+	}
 	row := []Item{{Code: "116-01b", Size: 50, PriceBaht: 1, Status: StatusAvailable}}
 
 	// Act
-	_, refused := db.Import(ctx, acctA, p.CollectionID, row, SharedActor)
-	items, _ := db.Items(ctx, acctA, p.CollectionID)
-	first, emptyErr := db.Import(ctx, acctA, empty.ID, row, SharedActor)
-	named, namedErr := db.Import(ctx, acctA, p.CollectionID, row, staff)
+	_, sameErr := db.Import(ctx, acctA, p.CollectionID, row, SharedActor)
+	_, emptyErr := db.Import(ctx, acctA, empty.ID, row, SharedActor)
+	left, _ := db.Items(ctx, acctA, empty.ID)
+	first, firstErr := db.Import(ctx, acctB, fresh.ID, row, SharedActor)
+	named, namedErr := db.Import(ctx, acctA, empty.ID, row, staff)
 
 	// Assert
-	if !errors.Is(refused, ErrNoPerson) || len(items) != 1 {
-		t.Fatalf("shared into a list with items: err %v, items %d", refused, len(items))
+	if !errors.Is(sameErr, ErrNoPerson) || !errors.Is(emptyErr, ErrNoPerson) || len(left) != 0 {
+		t.Fatalf("shared once the business has items: %v / %v, left %d", sameErr, emptyErr, len(left))
 	}
-	if emptyErr != nil || first.Added != 1 || namedErr != nil || named.Added != 1 {
-		t.Fatalf("empty %+v %v, named %+v %v", first, emptyErr, named, namedErr)
+	if firstErr != nil || first.Added != 1 || namedErr != nil || named.Added != 1 {
+		t.Fatalf("first %+v %v, named %+v %v", first, firstErr, named, namedErr)
 	}
 }

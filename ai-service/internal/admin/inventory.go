@@ -175,6 +175,7 @@ type invData struct {
 	EditUnits   []option
 	Me          string
 	SharedPass  bool // signed in with the shared admin password
+	ImportShut  bool // shared password, and the business already has items: it cannot import
 	Done        string
 	Error       string
 	Preview     *invPreview
@@ -335,6 +336,18 @@ func unitOptions(lang, chosen string, withDefault bool) []option {
 	return out
 }
 
+// anyItems says whether the business has items in any collection; a read
+// error counts as yes, so the import stays shut.
+func (h *Handler) anyItems(ctx context.Context, acct int64, list []inventory.Collection) bool {
+	for _, c := range list {
+		items, err := h.Inventory.Items(ctx, acct, c.ID)
+		if err != nil || len(items) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // loadInventory fills the page; a failed read only shows a message.
 func (h *Handler) loadInventory(r *http.Request, acct int64, f invFilter) invData {
 	lang := langOf(r)
@@ -357,6 +370,9 @@ func (h *Handler) loadInventory(r *http.Request, acct int64, f invFilter) invDat
 	data.Collections = list
 	if len(list) == 0 {
 		return data
+	}
+	if data.SharedPass {
+		data.ImportShut = h.anyItems(ctx, acct, list)
 	}
 	data.Collection = list[0]
 	for _, c := range list {
@@ -813,7 +829,7 @@ func (h *Handler) invPreview(w http.ResponseWriter, r *http.Request, acct int64,
 		pv.Problems = append(pv.Problems, previewProblem{Line: pb.Line, Code: pb.Code, Reason: rowProblem(lang, words, pb)})
 	}
 	pv.Import = tr(lang, "Import %d %s", len(pv.New), words.Item.Count(lang))
-	if len(existing) > 0 && data.SharedPass {
+	if data.ImportShut {
 		pv.Blocked = invError(lang, words, inventory.ErrNoPerson)
 	}
 	data.Preview = pv
@@ -909,7 +925,7 @@ func invError(lang string, w inventory.Words, err error) string {
 	case errors.Is(err, inventory.ErrCSVBroken):
 		return tr(lang, "The file could not be read as CSV. Save it again as CSV and try once more.")
 	case errors.Is(err, inventory.ErrNoPerson):
-		return tr(lang, "Adding %s to a list that already has some needs someone signed in with their own email (Cloudflare Access), not the shared admin password. The first import into an empty list is fine.", inEN(lang, w.Item.Plural(lang)))
+		return tr(lang, "Adding %s once the business has items needs someone signed in with their own email (Cloudflare Access), not the shared admin password. Only the very first import may use it.", inEN(lang, w.Item.Plural(lang)))
 	case errors.Is(err, inventory.ErrOwnProposal):
 		return tr(lang, "You proposed this price change, so someone else must confirm it.")
 	case errors.Is(err, inventory.ErrOpenProposal):

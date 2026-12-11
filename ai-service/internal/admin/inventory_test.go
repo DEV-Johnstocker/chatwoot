@@ -166,8 +166,10 @@ func (f *fakeInventory) Import(_ context.Context, acct, project int64, list []in
 		return inventory.ImportResult{}, inventory.ErrNotFound
 	}
 	if strings.EqualFold(strings.TrimSpace(actor), inventory.SharedActor) {
-		if have, _ := f.Items(context.Background(), acct, project); len(have) > 0 {
-			return inventory.ImportResult{}, inventory.ErrNoPerson
+		for _, it := range f.items {
+			if it.AccountID == acct {
+				return inventory.ImportResult{}, inventory.ErrNoPerson
+			}
 		}
 	}
 	f.imported = append(f.imported, list...)
@@ -1014,32 +1016,48 @@ func TestInventory_TypeChoiceShowsTheWordsEachTypeBrings(t *testing.T) {
 	}
 }
 
-func TestInventory_SharedPasswordImportsOnlyIntoAnEmptyList(t *testing.T) {
-	// Arrange: collection 1 has items; collection 5 is empty.
+func TestInventory_SharedPasswordImportsOnlyForANewBusiness(t *testing.T) {
+	// Arrange: account 3 has items in collection 1 and an empty collection 5
+	// (the way around a per-collection rule); account 6 has nothing yet.
 	fi := sampleInventory()
-	fi.collections = append(fi.collections, inventory.Collection{ID: 5, AccountID: 3, Name: "New phase", Kind: inventory.KindLand, SizeUnit: inventory.UnitSqWah})
+	fi.collections = append(fi.collections,
+		inventory.Collection{ID: 5, AccountID: 3, Name: "New phase", Kind: inventory.KindLand, SizeUnit: inventory.UnitSqWah},
+		inventory.Collection{ID: 6, AccountID: 6, Name: "First project", Kind: inventory.KindLand, SizeUnit: inventory.UnitSqWah})
 	mux := invEnv(t, fi)
 	csv := "plot,size,price\nA-01b,50,1\n"
+	post := func(acct, coll string, who string) *httptest.ResponseRecorder {
+		r := invUploadPost(t, map[string]string{"action": "import", "account": acct, "collection": coll, "csv": csv}, "")
+		if who != "" {
+			r = as(r, who)
+		}
+		return serve(mux, r)
+	}
 
 	// Act
-	page := serve(mux, gapGet("/admin/inventory?account=3&collection=1")).Body.String()
-	preview := serve(mux, invUploadPost(t, map[string]string{"action": "preview", "account": "3", "collection": "1"}, csv)).Body.String()
-	refused := serve(mux, invUploadPost(t, map[string]string{"action": "import", "account": "3", "collection": "1", "csv": csv}, ""))
+	page := serve(mux, gapGet("/admin/inventory?account=3&collection=5")).Body.String()
+	preview := serve(mux, invUploadPost(t, map[string]string{"action": "preview", "account": "3", "collection": "5"}, csv)).Body.String()
+	same := post("3", "1", "")
+	other := post("3", "5", "")
 	refusedWrites := len(fi.writes)
-	empty := serve(mux, invUploadPost(t, map[string]string{"action": "import", "account": "3", "collection": "5", "csv": csv}, ""))
-	signed := serve(mux, as(invUploadPost(t, map[string]string{"action": "import", "account": "3", "collection": "1", "csv": csv}, ""), "staff@example.com"))
+	first := post("6", "6", "")
+	signed := post("3", "5", "staff@example.com")
 
 	// Assert
-	if !strings.Contains(page, "importing into a list that already has items needs a sign-in") {
+	if !strings.Contains(page, "importing once the business has items needs a sign-in") {
 		t.Error("import section does not warn the shared password")
 	}
 	if strings.Contains(preview, "Import 1 plots</button>") || !strings.Contains(preview, "needs someone signed in with their own email") {
 		t.Error("preview offers the import to the shared password")
 	}
-	if refused.Code != http.StatusUnprocessableEntity || refusedWrites != 0 || !strings.Contains(refused.Body.String(), "Adding plots to a list") {
-		t.Fatalf("refused: code %d writes %d", refused.Code, refusedWrites)
+	for name, rec := range map[string]*httptest.ResponseRecorder{"same collection": same, "empty collection": other} {
+		if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "Adding plots once the business has items") {
+			t.Errorf("%s: code %d", name, rec.Code)
+		}
 	}
-	if empty.Code != http.StatusSeeOther || signed.Code != http.StatusSeeOther || len(fi.imported) != 2 {
-		t.Fatalf("empty %d signed %d imported %d", empty.Code, signed.Code, len(fi.imported))
+	if refusedWrites != 0 {
+		t.Fatalf("refused imports wrote %v", fi.writes)
+	}
+	if first.Code != http.StatusSeeOther || signed.Code != http.StatusSeeOther || len(fi.imported) != 2 {
+		t.Fatalf("first %d signed %d imported %d", first.Code, signed.Code, len(fi.imported))
 	}
 }

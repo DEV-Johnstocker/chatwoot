@@ -241,7 +241,7 @@
     <h2 id="imp-h">{{.W.ImportHead}}</h2>
     <p class="hint csv-cols">{{.W.CSVNeed}} {{.W.CSVOptional}}</p>
     <p class="hint csv-cols">{{.W.CSVDetails}} {{T "You see what will be added before anything is saved."}}</p>
-    {{if and .SharedPass (gt .Total 0)}}<p class="hint shared-note">{{T "With the shared admin password you can check a file here, but importing into a list that already has items needs a sign-in with your own email."}}</p>{{end}}
+    {{if .ImportShut}}<p class="hint shared-note">{{T "With the shared admin password you can check a file here, but importing once the business has items needs a sign-in with your own email."}}</p>{{end}}
     <form method="post" action="/admin/inventory" enctype="multipart/form-data" class="row">
       <input type="hidden" name="action" value="preview">
       <input type="hidden" name="account" value="{{.AccountID}}">

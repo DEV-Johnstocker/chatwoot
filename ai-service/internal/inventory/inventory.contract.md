@@ -121,8 +121,8 @@ It keeps every rule from part 1:
   - Proposing and confirming both need a person signed in with their own
     Cloudflare Access email.
   - The shared admin password can change status, reject a price change, and
-    import a file into an empty collection. Importing into a collection that
-    already has items needs a named person (owner decision 2026-12-11).
+    make a business's very first import. Any later import needs a named
+    person (owner decision 2026-12-11).
 - Uploads are refused when they are over 576 KB, sent from another site, or
   sent without signing in.
 
@@ -168,8 +168,10 @@ TEST_DATABASE_URL=postgres://... go test -p 1 -count=1 ./...   # scratch databas
     malformed ids, and a store-level settings change by another business.
 - 2026-12-11, owner decision on the security review's open point: importing
   into a collection that already has items needs a person signed in with
-  their own email. The shared admin password may only import into an empty
-  collection; it can still check a file. The store enforces it under the
-  collection lock (`TestPostgres_SharedPasswordImportsOnlyIntoAnEmptyCollection`)
+  their own email. An automated review then showed the shared password could
+  create a new empty collection and import there, so the rule is applied per
+  business: the shared admin password may import only while the business has
+  no items at all (its very first import); it can still check a file. The
+  store enforces it (`TestPostgres_SharedPasswordImportsOnlyForANewBusiness`)
   and the page says so before the import step
-  (`TestInventory_SharedPasswordImportsOnlyIntoAnEmptyList`).
+  (`TestInventory_SharedPasswordImportsOnlyForANewBusiness`).
