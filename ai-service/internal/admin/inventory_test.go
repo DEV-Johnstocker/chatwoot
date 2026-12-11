@@ -989,3 +989,22 @@ func TestInventory_DatabaseRefusalTextIsNotShown(t *testing.T) {
 		t.Fatalf("message %q", msg)
 	}
 }
+
+func TestInventory_TypeChoiceShowsTheWordsEachTypeBrings(t *testing.T) {
+	// Arrange
+	fi := sampleInventory()
+	carBranch(fi)
+	mux := invEnv(t, fi)
+
+	// Act
+	page := serve(mux, gapGet("/admin/inventory?account=3&collection=3")).Body.String()
+
+	// Assert: the add form shows each type as a card with its words, and the
+	// settings show the type's own words where no own word is set.
+	for _, want := range []string{`type="radio" id="new-kind-land" name="kind" value="land" checked`, "Plot, Phase · size in sq. wah",
+		"Car, Model · size in km", "Item, Category · no size", `placeholder="Car (usual word)"`, `placeholder="Model (usual word)"`} {
+		if !strings.Contains(page, want) {
+			t.Errorf("page lacks %q", want)
+		}
+	}
+}

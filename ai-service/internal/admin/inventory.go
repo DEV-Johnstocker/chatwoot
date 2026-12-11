@@ -168,9 +168,9 @@ type invData struct {
 	View        inventory.Status // status shown; "" all
 	Pending     []proposalRow
 	Statuses    []option
-	Kinds       []option
+	Kinds       []invKind
 	Units       []option
-	EditKinds   []option
+	EditKinds   []invKind
 	EditUnits   []option
 	Me          string
 	SharedPass  bool // signed in with the shared admin password
@@ -295,10 +295,28 @@ func codeColumn(lang string, w inventory.Words) string {
 	return tr(lang, "%s code", w.Item.Name(lang))
 }
 
-func kindOptions(lang string, chosen inventory.Kind) []option {
-	var out []option
+// invKind is one type a business can pick, with the words it brings, so
+// the choice shows its effect before it is saved.
+type invKind struct {
+	Value     string
+	Label     string
+	Hint      string // "Plot, Phase · size in sq. wah"
+	ItemWord  string // the type's word for one item, shown when no own word is set
+	GroupWord string
+	Selected  bool
+}
+
+func kindOptions(lang string, chosen inventory.Kind) []invKind {
+	var out []invKind
 	for _, k := range inventory.Kinds {
-		out = append(out, option{Value: string(k), Label: inventory.KindLabel(k).In(lang), Selected: k == chosen})
+		w := inventory.Collection{Kind: k, SizeUnit: inventory.DefaultUnit(k)}.Words()
+		item, group := w.Item.Name(lang), w.Group.In(lang)
+		hint := tr(lang, "%s, %s · no size", item, group)
+		if w.SizeHead.EN != "" {
+			hint = tr(lang, "%s, %s · size in %s", item, group, inventory.UnitLabel(w.Unit).In(lang))
+		}
+		out = append(out, invKind{Value: string(k), Label: inventory.KindLabel(k).In(lang), Hint: hint,
+			ItemWord: item, GroupWord: group, Selected: k == chosen})
 	}
 	return out
 }

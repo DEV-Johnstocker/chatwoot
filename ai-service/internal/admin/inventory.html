@@ -4,6 +4,14 @@
 {{template "head"}}
 <title>{{T "Inventory & prices · Pronto"}}</title>
 <style>
+  fieldset.type-choice { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 8px; margin-bottom: 14px; }
+  fieldset.type-choice legend { font-weight: 600; margin-bottom: 6px; padding: 0; }
+  .type-card { display: flex; gap: 10px; align-items: flex-start; border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; margin: 0; cursor: pointer; font-weight: 400; min-height: 44px; }
+  .type-card:has(input:checked) { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  .type-card:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .type-card input[type="radio"] { width: 18px; height: 18px; min-height: 0; margin: 2px 0 0; padding: 0; flex: none; accent-color: var(--accent); }
+  .type-card strong { display: block; }
+  .type-card .hint { display: block; margin: 2px 0 0; }
   .status-pill { display: inline-block; font-size: .78rem; font-weight: 600; padding: 2px 10px; border-radius: 999px; white-space: nowrap; border: 1px solid var(--border); color: var(--muted); }
   .status-pill.available { background: var(--ok-bg); color: var(--ok-text); border-color: transparent; }
   .status-pill.reserved { background: var(--warn-bg); color: var(--warn-text); border-color: transparent; }
@@ -266,16 +274,27 @@
   <input type="hidden" name="action" value="{{.Action}}">
   {{if eq .Action "edit_collection"}}{{template "inv-view-fields" .D}}{{else}}<input type="hidden" name="account" value="{{.D.AccountID}}">{{end}}
   <div><label for="{{.Key}}-name">{{T "Name"}}</label><input id="{{.Key}}-name" name="name" required maxlength="200" value="{{.F.Name}}" placeholder="{{T "For example Sample Hill Estate, or Bangna branch"}}"></div>
+  {{$item := ""}}{{$group := ""}}{{range .Kinds}}{{if .Selected}}{{$item = .ItemWord}}{{$group = .GroupWord}}{{end}}{{end}}
+  {{if eq .Action "add_collection"}}
+  <fieldset class="type-choice">
+    <legend>{{T "What do you sell here?"}}</legend>
+    {{$key := .Key}}{{range .Kinds}}<label class="type-card" for="{{$key}}-kind-{{.Value}}">
+      <input type="radio" id="{{$key}}-kind-{{.Value}}" name="kind" value="{{.Value}}"{{if .Selected}} checked{{end}}>
+      <span><strong>{{.Label}}</strong><span class="hint">{{.Hint}}</span></span>
+    </label>{{end}}
+  </fieldset>
+  {{else}}
   <div><label for="{{.Key}}-kind">{{T "What do you sell here?"}}</label>
-    <select id="{{.Key}}-kind" name="kind">{{range .Kinds}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select></div>
+    <select id="{{.Key}}-kind" name="kind">{{range .Kinds}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}} ({{.Hint}})</option>{{end}}</select></div>
+  {{end}}
   <div><label for="{{.Key}}-unit">{{T "Size measured in"}}</label>
     {{if .Locked}}<select id="{{.Key}}-unit" disabled aria-describedby="{{.Key}}-unit-hint">{{range .Units}}<option{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select>
     <input type="hidden" name="unit" value="{{.F.Unit}}">
     <p class="hint" id="{{.Key}}-unit-hint">{{T "The size unit can change only before any items are added."}}</p>
     {{else}}<select id="{{.Key}}-unit" name="unit">{{range .Units}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select>{{end}}</div>
   <div><label for="{{.Key}}-loc">{{T "Location (optional)"}}</label><input id="{{.Key}}-loc" name="location" maxlength="500" value="{{.F.Location}}"></div>
-  <div><label for="{{.Key}}-item">{{T "Your word for one item (optional)"}}</label><input id="{{.Key}}-item" name="item_label" maxlength="30" value="{{.F.ItemLabel}}" placeholder="{{T "For example Lot, Booth or ล็อก"}}"></div>
-  <div><label for="{{.Key}}-group">{{T "Your word for a group (optional)"}}</label><input id="{{.Key}}-group" name="group_label" maxlength="30" value="{{.F.GroupLabel}}" placeholder="{{T "For example Zone, Hall or โซน"}}"></div>
+  <div><label for="{{.Key}}-item">{{T "Your word for one item (optional)"}}</label><input id="{{.Key}}-item" name="item_label" maxlength="30" value="{{.F.ItemLabel}}" placeholder="{{if and (eq .Action "edit_collection") $item}}{{$item}} ({{T "usual word"}}){{else}}{{T "For example Lot, Booth or ล็อก"}}{{end}}"></div>
+  <div><label for="{{.Key}}-group">{{T "Your word for a group (optional)"}}</label><input id="{{.Key}}-group" name="group_label" maxlength="30" value="{{.F.GroupLabel}}" placeholder="{{if and (eq .Action "edit_collection") $group}}{{$group}} ({{T "usual word"}}){{else}}{{T "For example Zone, Hall or โซน"}}{{end}}"></div>
   <p class="hint">{{T "Leave the words empty to use the usual ones for the type: Plot and Phase for land, Car and Model for cars."}}</p>
   <div class="actions"><button type="submit" class="primary">{{if eq .Action "edit_collection"}}{{T "Save settings"}}{{else}}{{T "Add"}}{{end}}</button></div>
 </form>
