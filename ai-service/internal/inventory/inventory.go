@@ -33,6 +33,7 @@ var (
 	ErrNotFound     = errors.New("inventory: not found")
 	ErrInvalid      = errors.New("inventory: invalid value")
 	ErrDuplicate    = errors.New("inventory: already exists")
+	ErrNoPerson     = errors.New("inventory: a price change needs a named person, not the shared admin password")
 	ErrOwnProposal  = errors.New("inventory: a price change must be confirmed by someone other than the person who proposed it")
 	ErrOpenProposal = errors.New("inventory: this item already has a price change waiting")
 	ErrDecided      = errors.New("inventory: this price change was already decided")
@@ -93,7 +94,8 @@ const (
 	maxGroup      = 50
 	maxNote       = 500
 	maxActor      = 320
-	maxSize       = 1e9 // NUMERIC(12,2)
+	minSize       = 0.01 // NUMERIC(12,2) keeps two decimals
+	maxSize       = 1e9
 	MaxDetails    = 20
 	MaxDetailName = 40
 	MaxDetailText = 200
@@ -194,6 +196,19 @@ func checkActor(actor string) error {
 	return checkLen("who", strings.TrimSpace(actor), 1, maxActor)
 }
 
+// SharedActor is the name /admin records for the shared admin password. It
+// is not a person, so it can neither propose nor confirm a price change.
+const SharedActor = "admin password"
+
+// checkPerson is checkActor for price changes: the two-person rule needs
+// two named people.
+func checkPerson(actor string) error {
+	if strings.EqualFold(strings.TrimSpace(actor), SharedActor) {
+		return ErrNoPerson
+	}
+	return checkActor(actor)
+}
+
 // cleanCollection trims and checks a collection before it is saved.
 func cleanCollection(c Collection) (Collection, error) {
 	c.Name = strings.TrimSpace(c.Name)
@@ -237,7 +252,7 @@ func validateItem(it Item, sized bool) error {
 		return err
 	}
 	switch {
-	case sized && (!(it.Size > 0) || it.Size >= maxSize):
+	case sized && (!(it.Size >= minSize) || it.Size >= maxSize):
 		return invalid("size must be a number above 0")
 	case !sized && it.Size != 0:
 		return invalid("this collection has no size unit")

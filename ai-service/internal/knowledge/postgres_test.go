@@ -1462,6 +1462,7 @@ func TestMigrate_V28AddsPlotTablesClosedToAPIRoles(t *testing.T) {
 		END $$;
 		ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated;
 		ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO anon, authenticated;
+		DROP TABLE IF EXISTS conversation_items, inventory_events, inventory_price_proposals, inventory_items, inventory_collections;
 		DROP TABLE IF EXISTS conversation_plots, plot_events, price_proposals, plots, plot_projects;
 		TRUNCATE chat_customers;
 		INSERT INTO chat_customers (account_id, conversation_id, psid) VALUES (1, 10, 'P');

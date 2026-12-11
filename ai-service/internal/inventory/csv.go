@@ -366,7 +366,7 @@ var sizeUnits = []string{
 func ParseSize(s string) (float64, error) {
 	s = stripAmount(s, sizeUnits...)
 	f, err := strconv.ParseFloat(s, 64)
-	if err != nil || !(f > 0) || f >= maxSize {
+	if err != nil || !(f >= minSize) || f >= maxSize {
 		return 0, invalid("size must be a number above 0")
 	}
 	return f, nil

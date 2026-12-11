@@ -544,7 +544,7 @@ func (h *Handler) record(r *http.Request, acct int64, action, summary string, be
 
 // sharedActor is the actor of anyone signed in with the shared password: it
 // names no person.
-const sharedActor = "admin password"
+const sharedActor = "admin password" // same as inventory.SharedActor (TestInventory_SharedActorMatchesStore)
 
 // actor is who made a change: the owner's email when signed in through
 // Cloudflare Access, else sharedActor.

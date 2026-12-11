@@ -297,7 +297,7 @@ func (p *Postgres) Propose(ctx context.Context, acct, itemID, newPrice int64, no
 	if err := checkLen("note", note, 0, maxNote); err != nil {
 		return Proposal{}, err
 	}
-	if err := checkActor(actor); err != nil {
+	if err := checkPerson(actor); err != nil {
 		return Proposal{}, err
 	}
 	pr := Proposal{AccountID: acct, ItemID: itemID, NewPrice: newPrice, Note: note, ProposedBy: actor, Status: ProposalPending}
@@ -361,7 +361,7 @@ func decide(ctx context.Context, tx pgx.Tx, acct, id int64, st ProposalStatus, a
 // confirm it. If the item's price moved since the proposal, the proposal is
 // marked stale, the price stays, and ErrStale is returned.
 func (p *Postgres) Confirm(ctx context.Context, acct, id int64, actor string) error {
-	if err := checkActor(actor); err != nil {
+	if err := checkPerson(actor); err != nil {
 		return err
 	}
 	return p.inTx(ctx, func(tx pgx.Tx) error {

@@ -44,6 +44,7 @@ func TestValidateItem(t *testing.T) {
 		{"no size with a unit", func(it *Item) { it.Size = 0 }, true, false},
 		{"size without a unit", func(*Item) {}, false, false},
 		{"size too large", func(it *Item) { it.Size = 1e9 }, true, false},
+		{"size below two decimals", func(it *Item) { it.Size = 0.004 }, true, false},
 		{"negative price", func(it *Item) { it.PriceBaht = -1 }, true, false},
 		{"unknown status", func(it *Item) { it.Status = "free" }, true, false},
 		{"empty detail", func(it *Item) { it.Details = []Detail{{"Facing", ""}} }, true, false},
@@ -162,5 +163,17 @@ func TestPlural(t *testing.T) {
 		if got != want {
 			t.Errorf("plural(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestCheckPerson_RefusesTheSharedPassword(t *testing.T) {
+	// Arrange, Act and Assert
+	for _, who := range []string{SharedActor, " ADMIN PASSWORD "} {
+		if !errors.Is(checkPerson(who), ErrNoPerson) {
+			t.Errorf("%q accepted as a person", who)
+		}
+	}
+	if err := checkPerson("owner@example.com"); err != nil {
+		t.Fatalf("named person refused: %v", err)
 	}
 }

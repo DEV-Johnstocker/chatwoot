@@ -721,6 +721,9 @@ func (h *Handler) invDecide(w http.ResponseWriter, r *http.Request, acct int64, 
 // (import).
 func invUpload(r *http.Request) (name string, data []byte, err error) {
 	if text := r.FormValue("csv"); text != "" {
+		// Browsers send textarea line breaks as CRLF; undo that so a file
+		// that passed the preview is not refused as too large.
+		text = strings.ReplaceAll(text, "\r\n", "\n")
 		if len(text) > inventory.MaxImportBytes {
 			return "", nil, inventory.ErrCSVTooBig
 		}
@@ -834,6 +837,9 @@ func rowProblem(lang string, w inventory.Words, p inventory.RowProblem) string {
 	case inventory.ProblemGroup:
 		return tr(lang, "The %s is longer than 50 characters.", inEN(lang, w.Group.In(lang)))
 	case inventory.ProblemSize:
+		if p.Value == "" {
+			return tr(lang, "The size is empty.")
+		}
 		return tr(lang, "Size “%s” is not a number above 0.", p.Value)
 	case inventory.ProblemPrice:
 		return tr(lang, "Price “%s” is not a whole number of baht.", p.Value)
@@ -893,7 +899,12 @@ func invError(lang string, w inventory.Words, err error) string {
 	case errors.Is(err, inventory.ErrNotFound):
 		return tr(lang, "That no longer exists. Reload the page.")
 	case errors.Is(err, inventory.ErrInvalid):
-		return tr(lang, "Some values are not valid: %s.", strings.TrimPrefix(err.Error(), inventory.ErrInvalid.Error()+": "))
+		why := strings.TrimPrefix(err.Error(), inventory.ErrInvalid.Error()+": ")
+		if why == err.Error() || strings.ContainsAny(why, "\n") {
+			// A database refusal: its text names tables and constraints.
+			return tr(lang, "Some values are not valid. Check them and try again.")
+		}
+		return tr(lang, "Some values are not valid: %s.", why)
 	}
 	return tr(lang, "Could not save the change. Try again.")
 }

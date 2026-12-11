@@ -3,6 +3,7 @@ package admin
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -120,6 +121,9 @@ func (f *fakeInventory) decide(acct, id int64, actor string, confirm bool) error
 	for i, pr := range f.proposals {
 		if pr.AccountID != acct || pr.ID != id {
 			continue
+		}
+		if pr.Status != inventory.ProposalPending {
+			return inventory.ErrDecided
 		}
 		if confirm && strings.EqualFold(pr.ProposedBy, actor) {
 			return inventory.ErrOwnProposal
@@ -844,5 +848,144 @@ func TestThai_CoversEveryInventoryMessage(t *testing.T) {
 		if _, ok := thai[k]; !ok {
 			t.Errorf("no Thai for %q", k)
 		}
+	}
+}
+
+func TestInventory_SharedActorMatchesStore(t *testing.T) {
+	// Arrange, Act and Assert: the store refuses price changes by this name.
+	if sharedActor != inventory.SharedActor {
+		t.Fatalf("admin records %q, the store refuses %q", sharedActor, inventory.SharedActor)
+	}
+}
+
+func TestInventory_TextFromTheBusinessIsEscaped(t *testing.T) {
+	// Arrange: names, words, codes and details a business typed or uploaded.
+	const evil = `<script>alert(1)</script>"><img src=x onerror=alert(2)>`
+	fi := &fakeInventory{
+		collections: []inventory.Collection{{ID: 1, AccountID: 3, Name: evil, Location: evil, Kind: inventory.KindOther, ItemLabel: evil, GroupLabel: evil}},
+		items: []inventory.Item{{ID: 1, AccountID: 3, CollectionID: 1, Code: evil, Group: evil, PriceBaht: 100, Status: inventory.StatusAvailable,
+			Details: []inventory.Detail{{Name: evil, Value: evil}}, UpdatedBy: evil}},
+		proposals: []inventory.Proposal{{ID: 1, AccountID: 3, ItemID: 1, ItemCode: evil, OldPrice: 100, NewPrice: 200, Note: evil, ProposedBy: evil, Status: inventory.ProposalPending}},
+	}
+	mux := invEnv(t, fi)
+	csv := "code,price,colour\n\"" + strings.ReplaceAll(evil, `"`, `""`) + "x\",100,\"" + strings.ReplaceAll(evil, `"`, `""`) + "\"\n"
+
+	// Act
+	page := serve(mux, gapGet("/admin/inventory?account=3")).Body.String()
+	preview := serve(mux, invUploadPost(t, map[string]string{"action": "preview", "account": "3", "collection": "1"}, csv)).Body.String()
+
+	// Assert
+	for name, body := range map[string]string{"page": page, "preview": preview} {
+		if strings.Contains(body, "<script>alert") || strings.Contains(body, "<img src=x") {
+			t.Errorf("%s shows business text unescaped", name)
+		}
+	}
+	if !strings.Contains(page, "&lt;script&gt;alert(1)&lt;/script&gt;") {
+		t.Error("escaped text missing from the page")
+	}
+}
+
+func TestInventory_ProposeOnAnotherBusinessChangesNothing(t *testing.T) {
+	// Arrange: item 20 is account 4's.
+	fi := sampleInventory()
+	mux := invEnv(t, fi)
+
+	// Act
+	rec := serve(mux, as(invPost(url.Values{"action": {"propose"}, "account": {"3"}, "collection": {"1"}, "item": {"20"}, "price": {"1"}}), "staff@example.com"))
+
+	// Assert
+	if rec.Code != http.StatusUnprocessableEntity || len(fi.proposals) != 0 || len(fi.writes) != 0 {
+		t.Fatalf("code %d proposals %+v writes %v", rec.Code, fi.proposals, fi.writes)
+	}
+}
+
+func TestInventory_RejectRefusesOtherBusinessAndDecided(t *testing.T) {
+	// Arrange: proposal 1 is account 4's; proposal 2 was already confirmed.
+	fi := sampleInventory()
+	fi.proposals = []inventory.Proposal{
+		{ID: 1, AccountID: 4, ItemID: 20, OldPrice: 500000, NewPrice: 1, ProposedBy: "a@example.com", Status: inventory.ProposalPending},
+		{ID: 2, AccountID: 3, ItemID: 10, OldPrice: 900000, NewPrice: 990000, ProposedBy: "a@example.com", Status: inventory.ProposalConfirmed},
+	}
+	mux := invEnv(t, fi)
+
+	for name, id := range map[string]string{"other business": "1", "already decided": "2"} {
+		t.Run(name, func(t *testing.T) {
+			// Act
+			rec := serve(mux, invPost(url.Values{"action": {"reject"}, "account": {"3"}, "collection": {"1"}, "proposal": {id}}))
+
+			// Assert
+			if rec.Code != http.StatusUnprocessableEntity || len(fi.writes) != 0 {
+				t.Fatalf("code %d writes %v", rec.Code, fi.writes)
+			}
+		})
+	}
+	if fi.proposals[0].Status != inventory.ProposalPending || fi.proposals[1].Status != inventory.ProposalConfirmed {
+		t.Fatalf("proposals changed: %+v", fi.proposals)
+	}
+}
+
+func TestInventory_MalformedIDsChangeNothing(t *testing.T) {
+	// Arrange
+	fi := sampleInventory()
+	mux := invEnv(t, fi)
+	cases := map[string]url.Values{
+		"account 0":       {"action": {"status"}, "account": {"0"}, "collection": {"1"}, "item": {"10"}, "status": {"sold"}},
+		"account -1":      {"action": {"status"}, "account": {"-1"}, "collection": {"1"}, "item": {"10"}, "status": {"sold"}},
+		"account abc":     {"action": {"status"}, "account": {"abc"}, "collection": {"1"}, "item": {"10"}, "status": {"sold"}},
+		"no account":      {"action": {"status"}, "collection": {"1"}, "item": {"10"}, "status": {"sold"}},
+		"item abc":        {"action": {"status"}, "account": {"3"}, "collection": {"1"}, "item": {"abc"}, "status": {"sold"}},
+		"proposal abc":    {"action": {"reject"}, "account": {"3"}, "collection": {"1"}, "proposal": {"abc"}},
+		"collection abc":  {"action": {"edit_collection"}, "account": {"3"}, "collection": {"abc"}, "name": {"X"}, "kind": {"land"}, "unit": {"sq_wah"}},
+		"propose item -1": {"action": {"propose"}, "account": {"3"}, "collection": {"1"}, "item": {"-1"}, "price": {"5"}},
+	}
+
+	for name, form := range cases {
+		t.Run(name, func(t *testing.T) {
+			// Act
+			rec := serve(mux, as(invPost(form), "staff@example.com"))
+
+			// Assert
+			if rec.Code < 400 || len(fi.writes) != 0 {
+				t.Fatalf("code %d writes %v", rec.Code, fi.writes)
+			}
+		})
+	}
+}
+
+func TestInventory_CarriedCSVWithCRLFFitsTheLimit(t *testing.T) {
+	// Arrange: a file just under the limit, carried back with CRLF breaks.
+	fi := sampleInventory()
+	mux := invEnv(t, fi)
+	pad := strings.Repeat("x", 90)
+	row := "999-%04d,999,50,100000," + pad + "," + pad + "," + pad + "\n"
+	var b strings.Builder
+	b.WriteString("plot,phase,size,price,note,view,road\n")
+	for i := 0; b.Len()+len(row) < inventory.MaxImportBytes-64 && i < inventory.MaxImportRows; i++ {
+		fmt.Fprintf(&b, row, i)
+	}
+	crlf := strings.ReplaceAll(b.String(), "\n", "\r\n")
+	if len(crlf) <= inventory.MaxImportBytes {
+		t.Skip("file too small to show the CRLF growth")
+	}
+
+	// Act
+	rec := serve(mux, invPost(url.Values{"action": {"import"}, "account": {"3"}, "collection": {"1"}, "csv": {crlf}, "filename": {"big.csv"}}))
+
+	// Assert
+	if rec.Code != http.StatusSeeOther || len(fi.imported) == 0 {
+		t.Fatalf("code %d imported %d: %s", rec.Code, len(fi.imported), rec.Body.String()[:min(300, rec.Body.Len())])
+	}
+}
+
+func TestInventory_DatabaseRefusalTextIsNotShown(t *testing.T) {
+	// Arrange
+	err := errors.Join(inventory.ErrInvalid, errors.New(`ERROR: new row violates check constraint "inventory_items_size_check" (SQLSTATE 23514)`))
+
+	// Act
+	msg := invError("en", inventory.Collection{Kind: inventory.KindLand}.Words(), err)
+
+	// Assert
+	if strings.Contains(msg, "SQLSTATE") || strings.Contains(msg, "inventory_items") || !strings.Contains(msg, "Some values are not valid") {
+		t.Fatalf("message %q", msg)
 	}
 }

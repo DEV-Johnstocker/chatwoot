@@ -515,3 +515,45 @@ func TestPostgres_AddItemRefusesSameCodeIgnoringCase(t *testing.T) {
 		t.Fatalf("same code: err %v; same code other case in the database: err %v (want refused)", err, lowerErr)
 	}
 }
+
+func TestPostgres_SharedPasswordCannotProposeOrConfirm(t *testing.T) {
+	db := openDB(t)
+	// Arrange
+	ctx := context.Background()
+	p := seed(t, db, acctA)
+	pr, err := db.Propose(ctx, acctA, p.ID, 420000, "", staff)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Act
+	_, proposeErr := db.Propose(ctx, acctA, p.ID, 1, "", " Admin Password ")
+	confirmErr := db.Confirm(ctx, acctA, pr.ID, SharedActor)
+	after, _ := db.Item(ctx, acctA, p.ID)
+	open, _ := db.Proposals(ctx, acctA, ProposalPending)
+
+	// Assert
+	if !errors.Is(proposeErr, ErrNoPerson) || !errors.Is(confirmErr, ErrNoPerson) {
+		t.Fatalf("propose %v, confirm %v", proposeErr, confirmErr)
+	}
+	if after.PriceBaht != 390000 || len(open) != 1 || open[0].ID != pr.ID {
+		t.Fatalf("changed: price %d open %+v", after.PriceBaht, open)
+	}
+}
+
+func TestPostgres_UpdateCollectionOfAnotherBusinessChangesNothing(t *testing.T) {
+	db := openDB(t)
+	// Arrange
+	ctx := context.Background()
+	p := seed(t, db, acctA)
+	before, _ := db.Collections(ctx, acctA)
+
+	// Act
+	_, err := db.UpdateCollection(ctx, acctB, Collection{ID: p.CollectionID, Name: "Taken", Kind: KindCar, SizeUnit: UnitSqWah})
+	after, _ := db.Collections(ctx, acctA)
+
+	// Assert
+	if !errors.Is(err, ErrNotFound) || len(after) != 1 || after[0] != before[0] {
+		t.Fatalf("err %v before %+v after %+v", err, before, after)
+	}
+}

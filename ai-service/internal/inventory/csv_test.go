@@ -197,7 +197,7 @@ func TestParseSize(t *testing.T) {
 			t.Errorf("ParseSize(%q) = %v, %v; want %v", in, f, err, want)
 		}
 	}
-	for _, in := range []string{"", "0", "-1", "NaN", "Inf", "1e9"} {
+	for _, in := range []string{"", "0", "-1", "NaN", "Inf", "1e9", "0.004"} {
 		if _, err := ParseSize(in); !errors.Is(err, ErrInvalid) {
 			t.Errorf("ParseSize(%q) accepted", in)
 		}

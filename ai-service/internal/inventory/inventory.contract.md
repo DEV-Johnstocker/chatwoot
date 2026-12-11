@@ -147,7 +147,25 @@ TEST_DATABASE_URL=postgres://... go test -p 1 -count=1 ./...   # scratch databas
   - mutation checks on the two-person rule and on the account filter.
   - See PR #174.
 - 2026-12-11, LOCAL scratch database `ai_service_test`:
-  - 22 of 22 `TestPostgres_*` inventory tests pass, plus
+  - 24 of 24 `TestPostgres_*` inventory tests pass, plus
     `TestMigrate_V29AddsInventoryTablesClosedToAPIRoles` and the restore
     check's table list.
   - The full `go test -race ./...` is clean.
+- 2026-12-11, migration review (ai-service-migration-reviewer): no
+  blockers. Fixed: the v28 upgrade test now also drops the v29 tables, so it
+  proves a clean v27 → v29 run (the PRODUCTION path); sizes below 0.01 are
+  refused before the database rounds them to 0.
+- 2026-12-11, security review (ai-service-security-reviewer): no exploitable
+  issue. Fixed:
+  - the store itself refuses the shared admin password for proposing and
+    confirming (`ErrNoPerson`), not only the page;
+  - database refusal text (table and constraint names) is never shown;
+  - a carried CSV is measured after undoing the browser's CRLF line breaks,
+    so a file that passed the preview is not refused at import.
+  - Added negative tests: business text escaped on the page and the preview,
+    propose and reject on another business, reject of a decided change,
+    malformed ids, and a store-level settings change by another business.
+- Open, for the owner before part 3: imports into a collection that already
+  has items add new items without a second person. With the shared password
+  someone could mark an item "not for sale" and import a look-alike code at a
+  lower price. Nothing reads inventory yet, so there is no live effect.

@@ -92,6 +92,8 @@ func init() {
 		"Choose where to import into.":                                        "เลือกว่าจะนำเข้าไปที่ไหน",
 		"No %s, or longer than 50 characters.":                                "ไม่มี%s หรือยาวเกิน 50 ตัวอักษร",
 		"The %s is longer than 50 characters.":                                "%sยาวเกิน 50 ตัวอักษร",
+		"Some values are not valid. Check them and try again.":                "มีค่าบางช่องไม่ถูกต้อง ตรวจแล้วลองอีกครั้ง",
+		"The size is empty.":                                                  "ไม่ได้ใส่ขนาด",
 		"Size “%s” is not a number above 0.":                                  "ขนาด “%s” ไม่ใช่ตัวเลขที่มากกว่า 0",
 		"Price “%s” is not a whole number of baht.":                           "ราคา “%s” ไม่ใช่จำนวนบาทเต็ม",
 		"Status “%s” is not one of: available, reserved, sold, not for sale.": "สถานะ “%s” ไม่ใช่หนึ่งใน: ว่าง จองแล้ว ขายแล้ว ไม่เปิดขาย",
