@@ -1,0 +1,153 @@
+# Contract: Inventory & Prices (stage 1)
+
+Issue: DEV-Johnstocker/chatwoot#1. Design: "Pronto Inbox + Plots & Prices"
+(https://claude.ai/artifact/M7k3jWVS75MTZgstymovxH), stage 1, approved by the
+owner on 2026-12-10.
+
+On 2026-12-11 the owner widened the feature from land plots to any business
+that sells one-of-a-kind units: "our platform is built for many business
+fields". The rules are the same as before. Each business keeps its items and
+prices in Pronto. Staff change an item's status at once. A price changes
+only when a second person confirms it. The bot quotes from the table.
+
+Stage 1 ships in three pull requests:
+
+| Part | What | Status |
+|---|---|---|
+| 1 | Schema v28 and the `internal/plots` store (land only) | merged, PR #174 |
+| 2 | Schema v29 and the generic `internal/inventory` store, which replaces `internal/plots`; CSV import; the `/admin/inventory` page | this PR |
+| 3 | The bot's item lookup, and The Hill Land price cases read from the table | after 2 |
+
+## Scope of part 2
+
+### Who it serves
+
+The feature covers businesses that sell unique units with a price and
+availability. Each collection has a kind, which sets its words and its usual
+size unit:
+
+| Kind | Collection | Item (Thai noun, counter) | Group | Unit |
+|---|---|---|---|---|
+| land | Project | Plot (แปลง, แปลง) | Phase | sq. wah |
+| house | Project | House (บ้าน, หลัง) | Zone | sq. wah |
+| condo | Building | Unit (ห้อง, ห้อง) | Floor | m² |
+| car | Branch | Car (รถ, คัน) | Model | km |
+| equipment | Catalog | Machine (เครื่อง, เครื่อง) | Type | hours |
+| space | Building | Space (พื้นที่เช่า, ยูนิต) | Floor | m²; "sold" reads "Rented" |
+| other | Collection | Item (สินค้า, รายการ) | Category | no size |
+
+- A collection can set its own word for an item and for a group, such as
+  "Booth" and "Hall". The page then uses those words in both languages.
+- The size unit is one of: sq. wah, m², rai, km, hours, or none. Price per
+  unit is shown only for area units.
+- The unit can change only while the collection has no items. Sizes already
+  saved were measured in the old unit.
+- Out of scope, by owner decision on 2026-12-11:
+  - stock counts, such as 20 of one product;
+  - bookings by date, such as hotels or clinics.
+
+### Schema v29 (`internal/knowledge/schema_v29.sql`), additive only
+
+- New tables: `inventory_collections`, `inventory_items`,
+  `inventory_price_proposals`, `inventory_events` and `conversation_items`.
+- Row level security is on for all five. Roles `anon` and `authenticated`
+  are revoked on the tables and their sequences.
+- Each item has:
+  - a code that is unique per collection, ignoring case (a unique index on
+    `lower(code)`);
+  - an optional group;
+  - an optional size, `NUMERIC(12,2)`, NULL when there is none;
+  - a price in whole baht;
+  - a status;
+  - `details`, a JSON list of `{name, value}`, 16 KB at most.
+- v29 adds new tables instead of renaming v28's columns. That way part 1's
+  code keeps working on its own tables if v29 is rolled back.
+- The v28 plot tables hold STAGING test data only and were never on
+  PRODUCTION. A later version drops them once nothing reads them.
+
+### The `internal/inventory` store
+
+It keeps every rule from part 1:
+
+- **Account scope:** every query filters by account id. Another business's
+  id returns `ErrNotFound` and changes nothing. Composite foreign keys tie
+  each row to its business.
+- **Status changes** take effect at once and are recorded with who and when.
+- **Price changes:**
+  - A change is proposed for one item. While it is open, the item has one
+    open proposal at most.
+  - The proposer cannot confirm their own proposal.
+  - A proposal goes stale if the item's price moved after it was made.
+  - No delete cascades.
+- **New in part 2:**
+  - `AddCollection` and `UpdateCollection` take the collection's kind,
+    words and unit.
+  - `AddItem` and `Import` check each size against the collection's unit:
+    a size is required when the collection has a unit and refused when it
+    has none.
+  - An import never changes an existing item. A code already saved, in any
+    letter case, is left as it is.
+
+### CSV import (`csv.go`)
+
+- **Column names:** Thai or English. The collection's own words also work:
+  a car branch's file may title its code column "รถ".
+- **Required columns:** code and price, plus size when the collection has a
+  unit.
+- **Optional columns:** group and status. An empty status means available,
+  and "rented" or "เช่าแล้ว" means sold.
+- **Size values:** any listed unit word may follow the number, for example
+  "85,000 km" or "60 ตร.ว.".
+- **Extra columns:** any other named column becomes a detail, in file order.
+  Empty cells add nothing.
+- **Limits:**
+  - At most 20 detail columns. A column name may be up to 40 characters
+    and a value up to 200 characters.
+  - Columns over these limits are listed as left out.
+- **Precedence:** when two columns map to the same field, the first wins
+  and the second becomes a detail.
+- **Collections without a unit:** a size column is kept as a detail.
+
+### The `/admin/inventory` page
+
+- Replaces `/admin/plots`, which was never pushed.
+- Every heading, column, message and Thai counter word comes from the
+  collection's words:
+  - land: "Status changed for 2 plots", "เปลี่ยนสถานะแล้ว 2 แปลง";
+  - cars: "Mileage (km)", "รถทั้งหมด", "2 คัน".
+- A settings section edits the collection's name, kind, words and unit. The
+  unit picker is locked once the collection has items.
+- **Price changes:**
+  - Proposing and confirming both need a person signed in with their own
+    Cloudflare Access email.
+  - The shared admin password can change status, reject a price change and
+    import a file.
+- Uploads are refused when they are over 576 KB, sent from another site, or
+  sent without signing in.
+
+## Not in part 2
+
+- No bot change: part 3 adds the bot lookup.
+- No bulk price change by group.
+- No per-item history screen.
+
+## Acceptance gates
+
+```bash
+cd ai-service
+gofmt -l . && go vet ./... && go test -race ./...
+TEST_DATABASE_URL=postgres://... go test -p 1 -count=1 ./...   # scratch database only
+```
+
+## Evidence
+
+- 2026-12-10, part 1:
+  - migration review with no blockers;
+  - 16 plot tests passing on the LOCAL scratch database;
+  - mutation checks on the two-person rule and on the account filter.
+  - See PR #174.
+- 2026-12-11, LOCAL scratch database `ai_service_test`:
+  - 22 of 22 `TestPostgres_*` inventory tests pass, plus
+    `TestMigrate_V29AddsInventoryTablesClosedToAPIRoles` and the restore
+    check's table list.
+  - The full `go test -race ./...` is clean.

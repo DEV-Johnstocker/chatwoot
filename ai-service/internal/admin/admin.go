@@ -109,10 +109,10 @@ type Handler struct {
 	previews sync.Map // image ID → previewCache
 	// Hours enables the bot on/off page; nil when no database is set.
 	Hours schedule.Store
-	// Plots enables the Plots & prices page; nil when no database is set.
-	Plots  PlotBook
-	onceMu sync.Mutex
-	once   map[string]time.Time
+	// Inventory enables the Inventory & prices page; nil when no database is set.
+	Inventory InventoryBook
+	onceMu    sync.Mutex
+	once      map[string]time.Time
 
 	// Places lists known accounts and inboxes for the dropdowns; nil shows
 	// only the current value.
@@ -259,8 +259,8 @@ func (h *Handler) Routes(mux *http.ServeMux) {
 	mux.Handle("GET /admin/leads", wrap(h.keepAccount(h.showLeads)))
 	mux.Handle("GET /admin/leads.csv", wrap(h.exportLeads))
 	mux.Handle("GET /admin/promotions", wrap(h.keepAccount(h.showPromos)))
-	mux.Handle("GET /admin/plots", wrap(h.keepAccount(h.showPlots)))
-	mux.Handle("POST /admin/plots", wrap(h.submitPlots))
+	mux.Handle("GET /admin/inventory", wrap(h.keepAccount(h.showInventory)))
+	mux.Handle("POST /admin/inventory", wrap(h.submitInventory))
 }
 
 type providerView struct {

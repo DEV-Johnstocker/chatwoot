@@ -1,0 +1,282 @@
+<!doctype html>
+<html lang="{{lang}}"{{with theme}} data-theme="{{.}}"{{end}}>
+<head>
+{{template "head"}}
+<title>{{T "Inventory & prices · Pronto"}}</title>
+<style>
+  .status-pill { display: inline-block; font-size: .78rem; font-weight: 600; padding: 2px 10px; border-radius: 999px; white-space: nowrap; border: 1px solid var(--border); color: var(--muted); }
+  .status-pill.available { background: var(--ok-bg); color: var(--ok-text); border-color: transparent; }
+  .status-pill.reserved { background: var(--warn-bg); color: var(--warn-text); border-color: transparent; }
+  .status-pill.sold { background: var(--text); color: var(--card); border-color: transparent; }
+  .collection-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 0 0 8px; }
+  .collection-bar .hint { margin: 0; }
+  .item-stats a .stat-num { font-variant-numeric: tabular-nums; }
+  .item-stats .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: var(--border); }
+  .item-stats .dot.available { background: var(--ok-text); }
+  .item-stats .dot.reserved { background: var(--warn-text); }
+  .item-stats .dot.sold { background: var(--text); }
+  .group-chips { display: flex; width: max-content; max-width: 100%; margin: 0 0 16px; overflow-x: auto; }
+  .group-chips a { white-space: nowrap; }
+  .bulk-bar { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 12px; padding: 12px 14px; margin: 0 0 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
+  .bulk-bar label { margin: 0; }
+  .bulk-bar select { width: auto; min-width: 160px; }
+  .bulk-bar .hint { flex-basis: 100%; margin: 0; }
+  table.items td.num, table.items th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  table.items td.pick { width: 1%; }
+  table.items td.pick input { width: 20px; height: 20px; min-height: 0; margin: 0; }
+  table.items td.item-code strong { white-space: nowrap; }
+  .item-details { display: block; color: var(--muted); font-size: .82rem; font-weight: 400; }
+  .change-row .acts button[disabled] { opacity: .45; cursor: not-allowed; }
+  .who { display: block; color: var(--muted); font-size: .82rem; }
+  .waiting { display: block; color: var(--warn-text); font-size: .82rem; font-weight: 600; }
+  details.price-form > summary { font-size: .85rem; }
+  details.price-form[open] { min-width: 220px; }
+  details.price-form form { display: grid; gap: 6px; margin-top: 8px; text-align: left; }
+  details.price-form label { margin: 0; font-size: .82rem; }
+  .change-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 16px; align-items: center; padding: 12px 0; border-top: 1px solid var(--border); }
+  .change-row:first-of-type { border-top: 0; }
+  .change-row .prices { font-variant-numeric: tabular-nums; }
+  .change-row .prices s { color: var(--muted); }
+  .change-row .acts { display: flex; gap: 8px; }
+  .preview-sum { list-style: none; padding: 0; margin: 0 0 12px; display: flex; flex-wrap: wrap; gap: 8px 20px; }
+  .csv-cols { margin: 0 0 4px; }
+  @media (max-width: 640px) {
+    table.items tr { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin: 0 0 8px; display: grid; grid-template-columns: 24px minmax(0, 1fr) max-content; gap: 2px 10px; align-items: center; }
+    table.items td.pick { width: 24px; min-width: 0; }
+    table.items td { padding: 2px 0; }
+    table.items td.pick { grid-row: 1; grid-column: 1; }
+    table.items td.item-code { grid-row: 1; grid-column: 2; font-size: 1.05rem; }
+    table.items td.item-status { grid-row: 1; grid-column: 3; }
+    table.items td.num { text-align: left; }
+    table.items td:not(.pick):not(.item-code):not(.item-status) { grid-column: 2 / 4; }
+    .change-row { grid-template-columns: 1fr; }
+    .bulk-bar select, .bulk-bar button { width: 100%; }
+  }
+</style>
+</head>
+<body>
+<div class="shell">
+{{template "nav" "inventory"}}
+<main>
+  <div class="page-head">
+    <div>
+      <h1>{{T "Inventory & prices"}}</h1>
+      <p class="lead">{{T "What you sell, one unit at a time: land plots, houses, condo units, cars, machines or rental spaces, each with its price and status. A status change is live for the bot at once; a price change waits until a second person confirms it."}}</p>
+    </div>
+    {{template "account-picker" (dict "Action" "/admin/inventory" "Current" .AccountID)}}
+  </div>
+
+  {{if not .Enabled}}
+  <div class="alert err" role="alert"><strong>{{T "Inventory & prices is off."}}</strong> {{T "Set %s for ai-service and restart it." "DATABASE_URL"}}</div>
+  {{else}}
+  {{if .Error}}<div class="alert err" role="alert">{{.Error}}</div>{{end}}
+  {{if .Done}}<div class="alert ok" role="status">{{.Done}}</div>{{end}}
+
+  {{if .Preview}}{{with .Preview}}
+  <section class="card" aria-labelledby="pv-h">
+    <h2 id="pv-h">{{T "Check before importing"}}</h2>
+    <p class="hint">{{T "Nothing is saved yet. File: %s → %s" .FileName $.Collection.Name}}</p>
+    <ul class="preview-sum">
+      <li><strong>{{len .New}}</strong> {{$.W.NewToAdd}}</li>
+      <li><strong>{{len .Existing}}</strong> {{$.W.AlreadyIn}}</li>
+      <li><strong>{{if .MoreProbs}}{{len .Problems}}+{{else}}{{len .Problems}}{{end}}</strong> {{T "rows with a problem, skipped"}}</li>
+    </ul>
+    {{if .Problems}}
+    <h3>{{T "Rows that will be skipped"}}</h3>
+    <table>
+      <thead><tr><th scope="col">{{T "Line"}}</th><th scope="col">{{$.W.Item}}</th><th scope="col">{{T "Problem"}}</th></tr></thead>
+      <tbody>{{range .Problems}}<tr><td class="num" data-label="{{T "Line"}}">{{.Line}}</td><td data-label="{{$.W.Item}}">{{.Code}}</td><td data-label="{{T "Problem"}}">{{.Reason}}</td></tr>{{end}}</tbody>
+    </table>
+    {{if .MoreProbs}}<p class="hint">{{T "and %d more rows with a problem." .MoreProbs}}</p>{{end}}
+    {{end}}
+    {{with .Ignored}}<p class="hint">{{T "Columns left out (too many, or the name is longer than 40 characters):"}} {{.}}</p>{{end}}
+    {{if .Existing}}<p class="hint">{{T "Already here (an import never changes a saved price or status):"}} {{range $i, $n := .Existing}}{{if $i}}, {{end}}{{$n}}{{end}}</p>{{end}}
+    {{if .New}}
+    <h3>{{$.W.ToAdd}}</h3>
+    {{with .Details}}<p class="hint">{{T "Kept as details:"}} {{.}}</p>{{end}}
+    <table class="items">
+      <thead><tr><th scope="col">{{T "Line"}}</th><th scope="col">{{$.W.Item}}</th><th scope="col">{{$.W.Group}}</th>{{if $.W.HasSize}}<th scope="col" class="num">{{$.W.SizeHead}}</th>{{end}}<th scope="col" class="num">{{T "Price"}}</th><th scope="col">{{T "Status"}}</th></tr></thead>
+      <tbody>{{range .New}}<tr><td data-label="{{T "Line"}}">{{.Line}}</td><td class="item-code"><strong>{{.Code}}</strong>{{with .Details}}<span class="item-details">{{.}}</span>{{end}}</td><td data-label="{{$.W.Group}}">{{.Group}}</td>{{if $.W.HasSize}}<td class="num" data-label="{{$.W.SizeHead}}">{{.Size}}</td>{{end}}<td class="num" data-label="{{T "Price"}}">{{.Price}}</td><td data-label="{{T "Status"}}">{{.Status}}</td></tr>{{end}}</tbody>
+    </table>
+    <form method="post" action="/admin/inventory" enctype="multipart/form-data" class="actions">
+      <input type="hidden" name="action" value="import">
+      <input type="hidden" name="account" value="{{$.AccountID}}">
+      <input type="hidden" name="collection" value="{{$.Collection.ID}}">
+      <input type="hidden" name="filename" value="{{.FileName}}">
+      <textarea name="csv" hidden>{{.CSV}}</textarea>
+      <button type="submit" class="primary">{{.Import}}</button>
+      <a class="btn" href="/admin/inventory?account={{$.AccountID}}&amp;collection={{$.Collection.ID}}">{{T "Cancel"}}</a>
+    </form>
+    {{else}}
+    <p class="empty">{{$.W.NoNew}}</p>
+    <p><a class="btn" href="/admin/inventory?account={{$.AccountID}}&amp;collection={{$.Collection.ID}}">{{$.W.Back}}</a></p>
+    {{end}}
+  </section>
+  {{end}}{{end}}
+
+  {{if not .Collections}}
+  {{if not .Error}}
+  <p class="empty">{{T "Nothing here yet. Add what you sell first (a land project, a car branch, a condo building), then import its items from a CSV file."}}</p>
+  {{end}}
+  <section class="card" aria-labelledby="coll-h">
+    <h2 id="coll-h">{{T "Add what you sell"}}</h2>
+    {{template "inv-collection-form" (dict "D" . "F" .Form "Kinds" .Kinds "Units" .Units "Action" "add_collection" "Key" "new" "Locked" false)}}
+  </section>
+  {{else}}
+
+  <div class="collection-bar">
+    {{if gt (len .Collections) 1}}
+    <div class="seg" role="group" aria-label="{{T "What you sell"}}">{{range .Collections}}<a href="/admin/inventory?account={{$.AccountID}}&amp;collection={{.ID}}" aria-current="{{if eq .ID $.Collection.ID}}true{{else}}false{{end}}">{{.Name}}</a>{{end}}</div>
+    {{else}}<h2 class="collection-name">{{.Collection.Name}}</h2>{{end}}
+    {{with .Collection.Location}}<p class="hint">{{.}}</p>{{end}}
+  </div>
+
+  <ul class="stats item-stats" aria-label="{{.W.ByStatus}}">
+    <li><a href="{{.AllURL}}" aria-current="{{if not .Filtered}}true{{else}}false{{end}}"><span class="stat-num">{{.Total}}</span> <span class="stat-label">{{.W.All}}</span></a></li>
+    {{range .Stats}}<li><a href="{{.URL}}" aria-current="{{if .Current}}true{{else}}false{{end}}"><span class="stat-num">{{.N}}</span> <span class="stat-label"><span class="dot {{.Status}}" aria-hidden="true"></span>{{.Label}}</span></a></li>{{end}}
+  </ul>
+
+  {{if .Groups}}
+  <div class="seg group-chips" role="group" aria-label="{{.W.Group}}">{{range .Groups}}<a href="{{.URL}}" aria-current="{{if .Current}}true{{else}}false{{end}}">{{.Label}}</a>{{end}}</div>
+  {{end}}
+
+  {{if .Pending}}
+  <section class="card" aria-labelledby="chg-h">
+    <h2 id="chg-h">{{T "Price changes waiting"}} <span class="badge nav-alert">{{len .Pending}}</span></h2>
+    <p class="hint">{{T "The bot keeps quoting the current price until a second person confirms. The person who proposed a change cannot confirm it."}}</p>
+    {{range .Pending}}
+    <div class="change-row">
+      <div>
+        <strong>{{.Label}}</strong>
+        <span class="prices"><s>{{.Old}}</s> → <strong>{{.New}}</strong> <span class="hint">{{.Change}}</span></span>
+        <span class="who">{{T "Proposed by %s, %s" .By .At}}{{with .Note}} · “{{.}}”{{end}}</span>
+      </div>
+      <div class="acts">
+        <form method="post" action="/admin/inventory">
+          {{template "inv-view-fields" $}}
+          <input type="hidden" name="proposal" value="{{.ID}}">
+          <button type="submit" name="action" value="confirm" class="primary"{{if or .Mine $.SharedPass}} disabled aria-describedby="mine-{{.ID}}"{{end}}>{{T "Confirm"}}<span class="visually-hidden">: {{.Label}}</span></button>
+          <button type="submit" name="action" value="reject">{{if .Mine}}{{T "Withdraw"}}{{else}}{{T "Reject"}}{{end}}<span class="visually-hidden">: {{.Label}}</span></button>
+        </form>
+      </div>
+      {{if $.SharedPass}}<p class="hint" id="mine-{{.ID}}">{{T "Confirming needs someone signed in with their own email (Cloudflare Access), not the shared admin password."}}</p>{{else if .Mine}}<p class="hint" id="mine-{{.ID}}">{{T "You proposed this; someone else must confirm it."}}</p>{{end}}
+    </div>
+    {{end}}
+  </section>
+  {{end}}
+
+  <section class="card" aria-labelledby="items-h">
+    <h2 id="items-h">{{.W.Items}} <span class="badge">{{len .Rows}}</span></h2>
+    {{if not .Total}}
+    <p class="empty">{{.W.NoneYet}}</p>
+    {{else if not .Rows}}
+    <p class="empty">{{.W.NoMatch}} <a href="{{.AllURL}}">{{.W.ShowAll}}</a></p>
+    {{else}}
+    <form id="bulk" method="post" action="/admin/inventory" class="bulk-bar">
+      {{template "inv-view-fields" .}}
+      <input type="hidden" name="action" value="status">
+      <div>
+        <label for="bulk-status">{{.W.ChangeTicked}}</label>
+        <select id="bulk-status" name="status" required>
+          <option value="">{{T "Choose a status"}}</option>
+          {{range .Statuses}}<option value="{{.Value}}">{{.Label}}</option>{{end}}
+        </select>
+      </div>
+      <button type="submit" class="primary">{{T "Change status"}}</button>
+      <p class="hint">{{.W.TickHint}}</p>
+    </form>
+    {{if .SharedPass}}<p class="hint shared-note">{{T "Price changes need someone signed in with their own email, not the shared admin password."}}</p>{{end}}
+    <table class="items">
+      <thead><tr>
+        <th scope="col"><span class="visually-hidden">{{T "Select"}}</span></th>
+        <th scope="col">{{.W.Item}}</th>{{if .HasGroups}}<th scope="col">{{.W.Group}}</th>{{end}}
+        {{if .W.HasSize}}<th scope="col" class="num">{{.W.SizeHead}}</th>{{end}}<th scope="col" class="num">{{T "Price"}}</th>{{if .W.PerUnit}}<th scope="col" class="num">{{.W.PerUnitHead}}</th>{{end}}
+        <th scope="col">{{T "Status"}}</th><th scope="col">{{T "Last change"}}</th>
+        <th scope="col"><span class="visually-hidden">{{T "Actions"}}</span></th>
+      </tr></thead>
+      <tbody>
+      {{range .Rows}}
+        <tr>
+          <td class="pick"><input type="checkbox" form="bulk" name="item" value="{{.ID}}" id="pick-{{.ID}}"><label for="pick-{{.ID}}" class="visually-hidden">{{T "Select"}}: {{$.W.Item}} {{.Code}}</label></td>
+          <td class="item-code"><strong>{{.Code}}</strong>{{with .Details}}<span class="item-details">{{.}}</span>{{end}}</td>
+          {{if $.HasGroups}}<td data-label="{{$.W.Group}}">{{.Group}}</td>{{end}}
+          {{if $.W.HasSize}}<td class="num" data-label="{{$.W.SizeHead}}">{{.Size}}</td>{{end}}
+          <td class="num" data-label="{{T "Price"}}">{{.Price}}{{with .Waiting}}<span class="waiting">{{T "%s waiting" .}}</span>{{end}}</td>
+          {{if $.W.PerUnit}}<td class="num" data-label="{{$.W.PerUnitHead}}">{{.PerUnit}}</td>{{end}}
+          <td class="item-status"><span class="status-pill {{.Status}}">{{.StatusLabel}}</span></td>
+          <td data-label="{{T "Last change"}}">{{.ChangedAt}}<span class="who">{{.ChangedBy}}</span></td>
+          <td class="row-actions">
+            {{if and (not .Waiting) (not $.SharedPass)}}
+            <details class="price-form"{{if .Open}} open{{end}}>
+              <summary>{{T "Change price"}}<span class="visually-hidden">: {{$.W.Item}} {{.Code}}</span></summary>
+              <form method="post" action="/admin/inventory">
+                {{template "inv-view-fields" $}}
+                <input type="hidden" name="action" value="propose">
+                <input type="hidden" name="item" value="{{.ID}}">
+                <label for="price-{{.ID}}">{{T "New price (baht)"}}</label>
+                <input id="price-{{.ID}}" name="price" inputmode="numeric" autocomplete="off" required value="{{.PriceText}}" placeholder="{{.Price}}">
+                <label for="note-{{.ID}}">{{T "Reason (optional)"}}</label>
+                <input id="note-{{.ID}}" name="note" maxlength="500" value="{{.NoteText}}">
+                <button type="submit">{{T "Propose"}}</button>
+              </form>
+            </details>
+            {{end}}
+          </td>
+        </tr>
+      {{end}}
+      </tbody>
+    </table>
+    {{end}}
+  </section>
+
+  <section class="card" aria-labelledby="imp-h">
+    <h2 id="imp-h">{{.W.ImportHead}}</h2>
+    <p class="hint csv-cols">{{.W.CSVNeed}} {{.W.CSVOptional}}</p>
+    <p class="hint csv-cols">{{.W.CSVDetails}} {{T "You see what will be added before anything is saved."}}</p>
+    <form method="post" action="/admin/inventory" enctype="multipart/form-data" class="row">
+      <input type="hidden" name="action" value="preview">
+      <input type="hidden" name="account" value="{{.AccountID}}">
+      <input type="hidden" name="collection" value="{{.Collection.ID}}">
+      <label for="csv-file" class="visually-hidden">{{T "CSV file"}}</label>
+      <input id="csv-file" type="file" name="file" accept=".csv,text/csv" required>
+      <button type="submit">{{T "Check file"}}</button>
+    </form>
+  </section>
+
+  <details class="card">
+    <summary>{{.W.SettingsFor}}</summary>
+    {{template "inv-collection-form" (dict "D" . "F" .Edit "Kinds" .EditKinds "Units" .EditUnits "Action" "edit_collection" "Key" "edit" "Locked" (gt .Total 0))}}
+  </details>
+
+  <details class="card">
+    <summary>{{T "Add something else you sell"}}</summary>
+    {{template "inv-collection-form" (dict "D" . "F" .Form "Kinds" .Kinds "Units" .Units "Action" "add_collection" "Key" "new" "Locked" false)}}
+  </details>
+  {{end}}
+  {{end}}
+</main>
+</div>
+</body>
+</html>
+
+{{define "inv-view-fields"}}<input type="hidden" name="account" value="{{.AccountID}}"><input type="hidden" name="collection" value="{{.Collection.ID}}">{{with .Group}}<input type="hidden" name="group" value="{{.}}">{{end}}{{with .View}}<input type="hidden" name="view" value="{{.}}">{{end}}{{end}}
+
+{{define "inv-collection-form"}}
+<form method="post" action="/admin/inventory" class="grid2">
+  <input type="hidden" name="action" value="{{.Action}}">
+  {{if eq .Action "edit_collection"}}{{template "inv-view-fields" .D}}{{else}}<input type="hidden" name="account" value="{{.D.AccountID}}">{{end}}
+  <div><label for="{{.Key}}-name">{{T "Name"}}</label><input id="{{.Key}}-name" name="name" required maxlength="200" value="{{.F.Name}}" placeholder="{{T "For example Sample Hill Estate, or Bangna branch"}}"></div>
+  <div><label for="{{.Key}}-kind">{{T "What do you sell here?"}}</label>
+    <select id="{{.Key}}-kind" name="kind">{{range .Kinds}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select></div>
+  <div><label for="{{.Key}}-unit">{{T "Size measured in"}}</label>
+    {{if .Locked}}<select id="{{.Key}}-unit" disabled aria-describedby="{{.Key}}-unit-hint">{{range .Units}}<option{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select>
+    <input type="hidden" name="unit" value="{{.F.Unit}}">
+    <p class="hint" id="{{.Key}}-unit-hint">{{T "The size unit can change only before any items are added."}}</p>
+    {{else}}<select id="{{.Key}}-unit" name="unit">{{range .Units}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select>{{end}}</div>
+  <div><label for="{{.Key}}-loc">{{T "Location (optional)"}}</label><input id="{{.Key}}-loc" name="location" maxlength="500" value="{{.F.Location}}"></div>
+  <div><label for="{{.Key}}-item">{{T "Your word for one item (optional)"}}</label><input id="{{.Key}}-item" name="item_label" maxlength="30" value="{{.F.ItemLabel}}" placeholder="{{T "For example Lot, Booth or ล็อก"}}"></div>
+  <div><label for="{{.Key}}-group">{{T "Your word for a group (optional)"}}</label><input id="{{.Key}}-group" name="group_label" maxlength="30" value="{{.F.GroupLabel}}" placeholder="{{T "For example Zone, Hall or โซน"}}"></div>
+  <p class="hint">{{T "Leave the words empty to use the usual ones for the type: Plot and Phase for land, Car and Model for cars."}}</p>
+  <div class="actions"><button type="submit" class="primary">{{if eq .Action "edit_collection"}}{{T "Save settings"}}{{else}}{{T "Add"}}{{end}}</button></div>
+</form>
+{{end}}

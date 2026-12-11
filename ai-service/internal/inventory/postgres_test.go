@@ -1,4 +1,4 @@
-package plots
+package inventory
 
 import (
 	"context"
@@ -11,7 +11,7 @@ import (
 )
 
 // Integration tests: need TEST_DATABASE_URL (a scratch database with
-// pgvector). They drop and recreate the plot tables.
+// pgvector). They drop and recreate the inventory tables.
 func openDB(t *testing.T) *Postgres {
 	t.Helper()
 	dsn := os.Getenv("TEST_DATABASE_URL")
@@ -24,7 +24,7 @@ func openDB(t *testing.T) *Postgres {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	if _, err := pool.Exec(ctx, "DROP TABLE IF EXISTS conversation_plots, plot_events, price_proposals, plots, plot_projects, kb_schema_version"); err != nil {
+	if _, err := pool.Exec(ctx, "DROP TABLE IF EXISTS conversation_items, inventory_events, inventory_price_proposals, inventory_items, inventory_collections, conversation_plots, plot_events, price_proposals, plots, plot_projects, kb_schema_version"); err != nil {
 		t.Fatal(err)
 	}
 	if err := (&knowledge.Postgres{Pool: pool}).Migrate(ctx); err != nil {
@@ -40,36 +40,36 @@ const (
 	boss  = "owner@example.com"
 )
 
-// seed adds one project with one available plot in account acct.
-func seed(t *testing.T, db *Postgres, acct int64) Plot {
+// seed adds one land project with one available plot in account acct.
+func seed(t *testing.T, db *Postgres, acct int64) Item {
 	t.Helper()
 	ctx := context.Background()
-	pr, err := db.AddProject(ctx, acct, "Sample Hill", "Kanchanaburi")
+	pr, err := db.AddCollection(ctx, acct, Collection{Name: "Sample Hill", Location: "Kanchanaburi", Kind: KindLand, SizeUnit: UnitSqWah})
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := db.AddPlot(ctx, acct, Plot{ProjectID: pr.ID, Number: "116-01", Phase: "116", SizeSqWah: 100, PriceBaht: 390000, Status: StatusAvailable}, staff)
+	p, err := db.AddItem(ctx, acct, Item{CollectionID: pr.ID, Code: "116-01", Group: "116", Size: 100, PriceBaht: 390000, Status: StatusAvailable}, staff)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return p
 }
 
-func TestPostgres_AddPlotRecordsAddedEvent(t *testing.T) {
+func TestPostgres_AddItemRecordsAddedEvent(t *testing.T) {
 	db := openDB(t)
 	// Arrange
 	ctx := context.Background()
 
 	// Act
 	p := seed(t, db, acctA)
-	got, err1 := db.Plot(ctx, acctA, p.ID)
+	got, err1 := db.Item(ctx, acctA, p.ID)
 	ev, err2 := db.Events(ctx, acctA, p.ID, 10)
 
 	// Assert
 	if err1 != nil || err2 != nil {
 		t.Fatal(err1, err2)
 	}
-	if got.Number != "116-01" || got.SizeSqWah != 100 || got.PriceBaht != 390000 || got.Status != StatusAvailable || got.Version != 1 || got.UpdatedBy != staff {
+	if got.Code != "116-01" || got.Size != 100 || got.PriceBaht != 390000 || got.Status != StatusAvailable || got.Version != 1 || got.UpdatedBy != staff {
 		t.Fatalf("plot %+v", got)
 	}
 	if len(ev) != 1 || ev[0].Kind != EventAdded || ev[0].Actor != staff {
@@ -77,15 +77,15 @@ func TestPostgres_AddPlotRecordsAddedEvent(t *testing.T) {
 	}
 }
 
-func TestPostgres_AddPlotRefusesAnotherBusinessProject(t *testing.T) {
+func TestPostgres_AddItemRefusesAnotherBusinessCollection(t *testing.T) {
 	db := openDB(t)
 	// Arrange
 	ctx := context.Background()
 	a := seed(t, db, acctA)
 
 	// Act
-	_, err := db.AddPlot(ctx, acctB, Plot{ProjectID: a.ProjectID, Number: "X", SizeSqWah: 50, PriceBaht: 1, Status: StatusAvailable}, staff)
-	list, _ := db.Plots(ctx, acctA, a.ProjectID)
+	_, err := db.AddItem(ctx, acctB, Item{CollectionID: a.CollectionID, Code: "X", Size: 50, PriceBaht: 1, Status: StatusAvailable}, staff)
+	list, _ := db.Items(ctx, acctA, a.CollectionID)
 
 	// Assert
 	if !errors.Is(err, ErrNotFound) || len(list) != 1 {
@@ -93,14 +93,14 @@ func TestPostgres_AddPlotRefusesAnotherBusinessProject(t *testing.T) {
 	}
 }
 
-func TestPostgres_AddPlotRefusesDuplicateNumber(t *testing.T) {
+func TestPostgres_AddItemRefusesDuplicateCode(t *testing.T) {
 	db := openDB(t)
 	// Arrange
 	ctx := context.Background()
 	a := seed(t, db, acctA)
 
 	// Act
-	_, err := db.AddPlot(ctx, acctA, Plot{ProjectID: a.ProjectID, Number: "116-01", SizeSqWah: 50, PriceBaht: 1, Status: StatusAvailable}, staff)
+	_, err := db.AddItem(ctx, acctA, Item{CollectionID: a.CollectionID, Code: "116-01", Size: 50, PriceBaht: 1, Status: StatusAvailable}, staff)
 
 	// Assert
 	if !errors.Is(err, ErrDuplicate) {
@@ -117,7 +117,7 @@ func TestPostgres_SetStatusChangesAndRecords(t *testing.T) {
 	// Act
 	n, err := db.SetStatus(ctx, acctA, []int64{p.ID}, StatusReserved, staff)
 	again, err2 := db.SetStatus(ctx, acctA, []int64{p.ID}, StatusReserved, staff)
-	got, _ := db.Plot(ctx, acctA, p.ID)
+	got, _ := db.Item(ctx, acctA, p.ID)
 	ev, _ := db.Events(ctx, acctA, p.ID, 10)
 
 	// Assert
@@ -141,8 +141,8 @@ func TestPostgres_SetStatusOnAnotherBusinessChangesNothing(t *testing.T) {
 
 	// Act: B sends its own plot and A's plot together.
 	_, err := db.SetStatus(ctx, acctB, []int64{mine.ID, theirs.ID}, StatusSold, staff)
-	a, _ := db.Plot(ctx, acctA, theirs.ID)
-	b, _ := db.Plot(ctx, acctB, mine.ID)
+	a, _ := db.Item(ctx, acctA, theirs.ID)
+	b, _ := db.Item(ctx, acctB, mine.ID)
 
 	// Assert: refused as a whole; neither plot changed.
 	if !errors.Is(err, ErrNotFound) || a.Status != StatusAvailable || b.Status != StatusAvailable {
@@ -157,9 +157,9 @@ func TestPostgres_ReadsAreScopedToTheAccount(t *testing.T) {
 	a := seed(t, db, acctA)
 
 	// Act
-	_, errPlot := db.Plot(ctx, acctB, a.ID)
-	list, errList := db.Plots(ctx, acctB, a.ProjectID)
-	projects, errProj := db.Projects(ctx, acctB)
+	_, errPlot := db.Item(ctx, acctB, a.ID)
+	list, errList := db.Items(ctx, acctB, a.CollectionID)
+	projects, errProj := db.Collections(ctx, acctB)
 	ev, errEv := db.Events(ctx, acctB, a.ID, 10)
 
 	// Assert
@@ -183,9 +183,9 @@ func TestPostgres_PriceChangeNeedsASecondPerson(t *testing.T) {
 
 	// Act
 	selfErr := db.Confirm(ctx, acctA, pr.ID, staff)
-	before, _ := db.Plot(ctx, acctA, p.ID)
+	before, _ := db.Item(ctx, acctA, p.ID)
 	okErr := db.Confirm(ctx, acctA, pr.ID, boss)
-	after, _ := db.Plot(ctx, acctA, p.ID)
+	after, _ := db.Item(ctx, acctA, p.ID)
 	list, _ := db.Proposals(ctx, acctA, ProposalConfirmed)
 	ev, _ := db.Events(ctx, acctA, p.ID, 10)
 
@@ -223,7 +223,7 @@ func TestPostgres_ConfirmIsOnceAndScoped(t *testing.T) {
 	}
 }
 
-func TestPostgres_OneOpenProposalPerPlot(t *testing.T) {
+func TestPostgres_OneOpenProposalPerItem(t *testing.T) {
 	db := openDB(t)
 	// Arrange
 	ctx := context.Background()
@@ -267,7 +267,7 @@ func TestPostgres_RejectKeepsThePrice(t *testing.T) {
 
 	// Act: the proposer may withdraw their own proposal.
 	err := db.Reject(ctx, acctA, pr.ID, staff)
-	got, _ := db.Plot(ctx, acctA, p.ID)
+	got, _ := db.Item(ctx, acctA, p.ID)
 	list, _ := db.Proposals(ctx, acctA, ProposalRejected)
 
 	// Assert
@@ -283,13 +283,13 @@ func TestPostgres_ConfirmOfAnOutdatedProposalIsStale(t *testing.T) {
 	ctx := context.Background()
 	p := seed(t, db, acctA)
 	pr, _ := db.Propose(ctx, acctA, p.ID, 420000, "", staff)
-	if _, err := db.Pool.Exec(ctx, "UPDATE plots SET price_baht = 400000 WHERE id = $1", p.ID); err != nil {
+	if _, err := db.Pool.Exec(ctx, "UPDATE inventory_items SET price_baht = 400000 WHERE id = $1", p.ID); err != nil {
 		t.Fatal(err)
 	}
 
 	// Act
 	err := db.Confirm(ctx, acctA, pr.ID, boss)
-	got, _ := db.Plot(ctx, acctA, p.ID)
+	got, _ := db.Item(ctx, acctA, p.ID)
 	stale, _ := db.Proposals(ctx, acctA, ProposalStale)
 
 	// Assert
@@ -315,35 +315,35 @@ func TestPostgres_QuotesAreKeptPerConversation(t *testing.T) {
 	if err1 != nil || err2 != nil || !errors.Is(errB, ErrNotFound) {
 		t.Fatal(err1, err2, errB)
 	}
-	if len(mine) != 1 || mine[0].PriceBaht != 420000 || mine[0].Number != "116-01" || len(theirs) != 0 {
+	if len(mine) != 1 || mine[0].PriceBaht != 420000 || mine[0].Code != "116-01" || len(theirs) != 0 {
 		t.Fatalf("mine %+v theirs %+v", mine, theirs)
 	}
 }
 
-func TestPostgres_ImportAddsNewPlotsAndKeepsExistingOnes(t *testing.T) {
+func TestPostgres_ImportAddsNewItemsAndKeepsExistingOnes(t *testing.T) {
 	db := openDB(t)
 	// Arrange: the project already has 116-01 at 390,000 available.
 	ctx := context.Background()
 	old := seed(t, db, acctA)
-	list := []Plot{
-		{Number: "116-01", Phase: "116", SizeSqWah: 100, PriceBaht: 1, Status: StatusSold}, // already there
-		{Number: " 116-02 ", Phase: "116", SizeSqWah: 80, PriceBaht: 320000, Status: StatusAvailable},
-		{Number: "116-03", Phase: "116", SizeSqWah: 90.25, PriceBaht: 350000, Status: StatusReserved},
+	list := []Item{
+		{Code: "116-01", Group: "116", Size: 100, PriceBaht: 1, Status: StatusSold}, // already there
+		{Code: " 116-02 ", Group: "116", Size: 80, PriceBaht: 320000, Status: StatusAvailable},
+		{Code: "116-03", Group: "116", Size: 90.25, PriceBaht: 350000, Status: StatusReserved},
 	}
 
 	// Act
-	res, err := db.Import(ctx, acctA, old.ProjectID, list, staff)
+	res, err := db.Import(ctx, acctA, old.CollectionID, list, staff)
 
 	// Assert
 	if err != nil || res.Added != 2 || res.Existing != 1 {
 		t.Fatalf("res %+v err %v", res, err)
 	}
-	kept, _ := db.Plot(ctx, acctA, old.ID)
+	kept, _ := db.Item(ctx, acctA, old.ID)
 	if kept.PriceBaht != 390000 || kept.Status != StatusAvailable || kept.Version != 1 {
 		t.Fatalf("existing plot changed: %+v", kept)
 	}
-	all, _ := db.Plots(ctx, acctA, old.ProjectID)
-	if len(all) != 3 || all[1].Number != "116-02" || all[2].SizeSqWah != 90.25 || all[2].Status != StatusReserved || all[2].UpdatedBy != staff {
+	all, _ := db.Items(ctx, acctA, old.CollectionID)
+	if len(all) != 3 || all[1].Code != "116-02" || all[2].Size != 90.25 || all[2].Status != StatusReserved || all[2].UpdatedBy != staff {
 		t.Fatalf("plots %+v", all)
 	}
 	ev, _ := db.Events(ctx, acctA, all[1].ID, 10)
@@ -352,17 +352,17 @@ func TestPostgres_ImportAddsNewPlotsAndKeepsExistingOnes(t *testing.T) {
 	}
 }
 
-func TestPostgres_ImportMatchesExistingNumbersIgnoringCase(t *testing.T) {
+func TestPostgres_ImportMatchesExistingCodesIgnoringCase(t *testing.T) {
 	db := openDB(t)
 	// Arrange
 	ctx := context.Background()
-	pr, _ := db.AddProject(ctx, acctA, "Case Hill", "")
-	if _, err := db.AddPlot(ctx, acctA, Plot{ProjectID: pr.ID, Number: "a-1", SizeSqWah: 50, PriceBaht: 1, Status: StatusAvailable}, staff); err != nil {
+	pr, _ := db.AddCollection(ctx, acctA, Collection{Name: "Case Hill", Location: "", Kind: KindLand, SizeUnit: UnitSqWah})
+	if _, err := db.AddItem(ctx, acctA, Item{CollectionID: pr.ID, Code: "a-1", Size: 50, PriceBaht: 1, Status: StatusAvailable}, staff); err != nil {
 		t.Fatal(err)
 	}
 
 	// Act
-	res, err := db.Import(ctx, acctA, pr.ID, []Plot{{Number: "A-1", SizeSqWah: 50, PriceBaht: 2, Status: StatusAvailable}}, staff)
+	res, err := db.Import(ctx, acctA, pr.ID, []Item{{Code: "A-1", Size: 50, PriceBaht: 2, Status: StatusAvailable}}, staff)
 
 	// Assert
 	if err != nil || res.Added != 0 || res.Existing != 1 {
@@ -370,17 +370,17 @@ func TestPostgres_ImportMatchesExistingNumbersIgnoringCase(t *testing.T) {
 	}
 }
 
-func TestPostgres_ImportIntoAnotherBusinessProjectChangesNothing(t *testing.T) {
+func TestPostgres_ImportIntoAnotherBusinessCollectionChangesNothing(t *testing.T) {
 	db := openDB(t)
 	// Arrange: account B's project.
 	ctx := context.Background()
 	theirs := seed(t, db, acctB)
 
 	// Act
-	_, err := db.Import(ctx, acctA, theirs.ProjectID, []Plot{{Number: "X-1", SizeSqWah: 50, PriceBaht: 1, Status: StatusAvailable}}, staff)
+	_, err := db.Import(ctx, acctA, theirs.CollectionID, []Item{{Code: "X-1", Size: 50, PriceBaht: 1, Status: StatusAvailable}}, staff)
 
 	// Assert
-	all, _ := db.Plots(ctx, acctB, theirs.ProjectID)
+	all, _ := db.Items(ctx, acctB, theirs.CollectionID)
 	if !errors.Is(err, ErrNotFound) || len(all) != 1 {
 		t.Fatalf("err %v plots %d", err, len(all))
 	}
@@ -390,14 +390,14 @@ func TestPostgres_ImportIsAllOrNothing(t *testing.T) {
 	db := openDB(t)
 	// Arrange: the second plot is invalid.
 	ctx := context.Background()
-	pr, _ := db.AddProject(ctx, acctA, "Bad File Hill", "")
-	list := []Plot{{Number: "1", SizeSqWah: 50, PriceBaht: 1, Status: StatusAvailable}, {Number: "2", SizeSqWah: 0, PriceBaht: 1, Status: StatusAvailable}}
+	pr, _ := db.AddCollection(ctx, acctA, Collection{Name: "Bad File Hill", Location: "", Kind: KindLand, SizeUnit: UnitSqWah})
+	list := []Item{{Code: "1", Size: 50, PriceBaht: 1, Status: StatusAvailable}, {Code: "2", Size: 0, PriceBaht: 1, Status: StatusAvailable}}
 
 	// Act
 	_, err := db.Import(ctx, acctA, pr.ID, list, staff)
 
 	// Assert
-	all, _ := db.Plots(ctx, acctA, pr.ID)
+	all, _ := db.Items(ctx, acctA, pr.ID)
 	if !errors.Is(err, ErrInvalid) || len(all) != 0 {
 		t.Fatalf("err %v plots %d", err, len(all))
 	}
@@ -407,13 +407,111 @@ func TestPostgres_ImportNeedsAnActor(t *testing.T) {
 	db := openDB(t)
 	// Arrange
 	ctx := context.Background()
-	pr, _ := db.AddProject(ctx, acctA, "Nobody Hill", "")
+	pr, _ := db.AddCollection(ctx, acctA, Collection{Name: "Nobody Hill", Location: "", Kind: KindLand, SizeUnit: UnitSqWah})
 
 	// Act
-	_, err := db.Import(ctx, acctA, pr.ID, []Plot{{Number: "1", SizeSqWah: 50, PriceBaht: 1, Status: StatusAvailable}}, "  ")
+	_, err := db.Import(ctx, acctA, pr.ID, []Item{{Code: "1", Size: 50, PriceBaht: 1, Status: StatusAvailable}}, "  ")
 
 	// Assert
 	if !errors.Is(err, ErrInvalid) {
 		t.Fatalf("err %v", err)
+	}
+}
+
+func TestPostgres_CollectionKeepsKindLabelsAndUnit(t *testing.T) {
+	db := openDB(t)
+	// Arrange
+	ctx := context.Background()
+	in := Collection{Name: " Bangna branch ", Kind: KindCar, ItemLabel: "Car", GroupLabel: "Model", SizeUnit: UnitKm}
+
+	// Act
+	c, err := db.AddCollection(ctx, acctA, in)
+	list, listErr := db.Collections(ctx, acctA)
+
+	// Assert
+	if err != nil || listErr != nil {
+		t.Fatal(err, listErr)
+	}
+	want := Collection{ID: c.ID, AccountID: acctA, Name: "Bangna branch", Kind: KindCar, ItemLabel: "Car", GroupLabel: "Model", SizeUnit: UnitKm}
+	if len(list) != 1 || list[0] != want {
+		t.Fatalf("got %+v, want %+v", list, want)
+	}
+}
+
+func TestPostgres_UpdateCollectionUnitOnlyWhileEmpty(t *testing.T) {
+	db := openDB(t)
+	// Arrange: an empty collection and one with a plot.
+	ctx := context.Background()
+	empty, err := db.AddCollection(ctx, acctA, Collection{Name: "Empty", Kind: KindLand, SizeUnit: UnitSqWah})
+	if err != nil {
+		t.Fatal(err)
+	}
+	full := seed(t, db, acctA)
+
+	// Act
+	empty.SizeUnit, empty.ItemLabel = UnitSqm, "Lot"
+	_, emptyErr := db.UpdateCollection(ctx, acctA, empty)
+	_, unitErr := db.UpdateCollection(ctx, acctA, Collection{ID: full.CollectionID, Name: "Sample Hill", Kind: KindLand, SizeUnit: UnitSqm})
+	_, labelErr := db.UpdateCollection(ctx, acctA, Collection{ID: full.CollectionID, Name: "Sample Hill 2", Kind: KindHouse, GroupLabel: "Street", SizeUnit: UnitSqWah})
+	_, otherErr := db.UpdateCollection(ctx, acctB, Collection{ID: full.CollectionID, Name: "Taken", Kind: KindLand, SizeUnit: UnitSqWah})
+	list, _ := db.Collections(ctx, acctA)
+
+	// Assert
+	if emptyErr != nil || !errors.Is(unitErr, ErrInvalid) || labelErr != nil || !errors.Is(otherErr, ErrNotFound) {
+		t.Fatalf("empty %v unit %v label %v other business %v", emptyErr, unitErr, labelErr, otherErr)
+	}
+	byID := map[int64]Collection{}
+	for _, c := range list {
+		byID[c.ID] = c
+	}
+	if c := byID[empty.ID]; c.SizeUnit != UnitSqm || c.ItemLabel != "Lot" {
+		t.Fatalf("empty collection %+v", c)
+	}
+	if c := byID[full.CollectionID]; c.Name != "Sample Hill 2" || c.Kind != KindHouse || c.GroupLabel != "Street" || c.SizeUnit != UnitSqWah {
+		t.Fatalf("collection with items %+v", c)
+	}
+}
+
+func TestPostgres_ItemWithoutSizeKeepsDetails(t *testing.T) {
+	db := openDB(t)
+	// Arrange: a collection without sizes.
+	ctx := context.Background()
+	c, err := db.AddCollection(ctx, acctA, Collection{Name: "Machines", Kind: KindOther})
+	if err != nil {
+		t.Fatal(err)
+	}
+	details := []Detail{{"Brand", "Kubota"}, {"ปี", "2020"}}
+
+	// Act
+	it, addErr := db.AddItem(ctx, acctA, Item{CollectionID: c.ID, Code: "M-1", PriceBaht: 250000, Status: StatusAvailable, Details: details}, staff)
+	_, sizedErr := db.AddItem(ctx, acctA, Item{CollectionID: c.ID, Code: "M-2", Size: 10, PriceBaht: 1, Status: StatusAvailable}, staff)
+	var size *float64
+	scanErr := db.Pool.QueryRow(ctx, `SELECT size::float8 FROM inventory_items WHERE id = $1`, it.ID).Scan(&size)
+
+	// Assert
+	if addErr != nil || scanErr != nil {
+		t.Fatal(addErr, scanErr)
+	}
+	if it.Size != 0 || size != nil || len(it.Details) != 2 || it.Details[0] != details[0] || it.Details[1] != details[1] {
+		t.Fatalf("item %+v stored size %v", it, size)
+	}
+	if !errors.Is(sizedErr, ErrInvalid) {
+		t.Fatalf("a size in a collection without a unit: err %v", sizedErr)
+	}
+}
+
+func TestPostgres_AddItemRefusesSameCodeIgnoringCase(t *testing.T) {
+	db := openDB(t)
+	// Arrange
+	ctx := context.Background()
+	p := seed(t, db, acctA)
+
+	// Act
+	_, err := db.AddItem(ctx, acctA, Item{CollectionID: p.CollectionID, Code: "116-01 ", Size: 50, PriceBaht: 1, Status: StatusAvailable}, staff)
+	_, lowerErr := db.Pool.Exec(ctx, `INSERT INTO inventory_items (account_id, collection_id, code, size, price_baht) VALUES ($1, $2, 'a-9', 1, 1), ($1, $2, 'A-9', 1, 1)`, acctA, p.CollectionID)
+
+	// Assert
+	if !errors.Is(err, ErrDuplicate) || lowerErr == nil {
+		t.Fatalf("same code: err %v; same code other case in the database: err %v (want refused)", err, lowerErr)
 	}
 }

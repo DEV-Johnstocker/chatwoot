@@ -31,6 +31,7 @@ import (
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/gaps"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/handoff"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/images"
+	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/inventory"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/knowledge"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/leads"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/llm"
@@ -42,7 +43,6 @@ import (
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/pdftext"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/pending"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/places"
-	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/plots"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/profile"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/ratings"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/recentchat"
@@ -290,11 +290,11 @@ func run() error {
 			Ratings: adminRatings(profiles), Replies: adminReplies(reader),
 			Sales:  adminSales(saleStore),
 			Alerts: monitor, AlertSettings: alertSettings, SlackConfigured: cfg.Alerts.SlackWebhookURL != "",
-			Spend: adminSpend(profiles, spendMonitor),
-			Leads: adminLeads(leadStore),
-			Plots: adminPlots(profiles),
-			Ads:   adminAds(adStore),
-			Nudge: nudgeSettings, NudgeReady: reader != nil,
+			Spend:     adminSpend(profiles, spendMonitor),
+			Leads:     adminLeads(leadStore),
+			Inventory: adminInventory(profiles),
+			Ads:       adminAds(adStore),
+			Nudge:     nudgeSettings, NudgeReady: reader != nil,
 		}).Routes(mux)
 	} else {
 		logger.Info("admin page disabled: set ADMIN_PASSWORD to enable /admin")
@@ -840,13 +840,13 @@ func botLeads(s *leads.Postgres) bot.LeadRecorder {
 	return s
 }
 
-// adminPlots keeps a nil store a nil interface, which turns the Plots &
-// prices page off (no database).
-func adminPlots(profiles *profile.Postgres) admin.PlotBook {
+// adminInventory keeps a nil store a nil interface, which turns the
+// Inventory & prices page off (no database).
+func adminInventory(profiles *profile.Postgres) admin.InventoryBook {
 	if profiles == nil {
 		return nil
 	}
-	return &plots.Postgres{Pool: profiles.Pool}
+	return &inventory.Postgres{Pool: profiles.Pool}
 }
 
 func adminLeads(s *leads.Postgres) admin.LeadList {
