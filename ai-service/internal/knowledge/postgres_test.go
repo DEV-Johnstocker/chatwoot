@@ -1462,6 +1462,7 @@ func TestMigrate_V28AddsPlotTablesClosedToAPIRoles(t *testing.T) {
 		END $$;
 		ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated;
 		ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO anon, authenticated;
+		DROP TABLE IF EXISTS conversation_items, inventory_events, inventory_price_proposals, inventory_items, inventory_collections;
 		DROP TABLE IF EXISTS conversation_plots, plot_events, price_proposals, plots, plot_projects;
 		TRUNCATE chat_customers;
 		INSERT INTO chat_customers (account_id, conversation_id, psid) VALUES (1, 10, 'P');
@@ -1502,5 +1503,72 @@ func TestMigrate_V28AddsPlotTablesClosedToAPIRoles(t *testing.T) {
 	}
 	if seedErr != nil || eventErr != nil || otherBusiness == nil || deleteWithHistory == nil {
 		t.Fatalf("seed=%v event=%v other business=%v (want refused) delete with history=%v (want refused)", seedErr, eventErr, otherBusiness, deleteWithHistory)
+	}
+}
+
+func TestMigrate_V29AddsInventoryTablesClosedToAPIRoles(t *testing.T) {
+	// Arrange: a version-28 database with a plot from part 1, where
+	// Supabase's API roles get every new table.
+	db := openTestDB(t)
+	ctx := context.Background()
+	if _, err := db.Pool.Exec(ctx, `DO $$ BEGIN
+			IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN CREATE ROLE anon NOLOGIN; END IF;
+			IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN CREATE ROLE authenticated NOLOGIN; END IF;
+		END $$;
+		ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated;
+		ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO anon, authenticated;
+		DROP TABLE IF EXISTS conversation_items, inventory_events, inventory_price_proposals, inventory_items, inventory_collections;
+		TRUNCATE conversation_plots, plot_events, price_proposals, plots, plot_projects;
+		WITH pr AS (INSERT INTO plot_projects (account_id, name) VALUES (1, 'P') RETURNING id)
+		INSERT INTO plots (account_id, project_id, number, size_sq_wah, price_baht) SELECT 1, id, '1', 100, 390000 FROM pr;
+		UPDATE kb_schema_version SET version = 28;`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = db.Pool.Exec(context.Background(), `ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM anon, authenticated;
+			ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON SEQUENCES FROM anon, authenticated;`)
+	})
+
+	// Act
+	err := db.Migrate(ctx)
+	var itemID int64
+	seedErr := db.Pool.QueryRow(ctx, `WITH c AS (INSERT INTO inventory_collections (account_id, name, kind, size_unit) VALUES (1, 'B', 'car', 'km') RETURNING id)
+		INSERT INTO inventory_items (account_id, collection_id, code, size, price_baht, details)
+		SELECT 1, id, 'C-1', 85000, 459000, '[{"name": "Year", "value": "2019"}]' FROM c RETURNING id`).Scan(&itemID)
+	_, noSize := db.Pool.Exec(ctx, `INSERT INTO inventory_items (account_id, collection_id, code, price_baht)
+		SELECT 1, id, 'C-2', 1 FROM inventory_collections WHERE name = 'B'`)
+	_, sameCodeOtherCase := db.Pool.Exec(ctx, `INSERT INTO inventory_items (account_id, collection_id, code, price_baht)
+		SELECT 1, id, 'c-1', 1 FROM inventory_collections WHERE name = 'B'`)
+	_, detailsNotList := db.Pool.Exec(ctx, `INSERT INTO inventory_items (account_id, collection_id, code, price_baht, details)
+		SELECT 1, id, 'C-3', 1, '{"Year": "2019"}' FROM inventory_collections WHERE name = 'B'`)
+	_, badKind := db.Pool.Exec(ctx, `INSERT INTO inventory_collections (account_id, name, kind) VALUES (1, 'X', 'boat')`)
+	_, eventErr := db.Pool.Exec(ctx, `INSERT INTO inventory_events (account_id, item_id, kind) VALUES (1, $1, 'added')`, itemID)
+	_, otherBusiness := db.Pool.Exec(ctx, `INSERT INTO inventory_events (account_id, item_id, kind) VALUES (2, $1, 'added')`, itemID)
+	_, deleteWithHistory := db.Pool.Exec(ctx, `DELETE FROM inventory_items WHERE id = $1`, itemID)
+
+	// Assert
+	if err != nil {
+		t.Fatal(err)
+	}
+	var version, plotsKept, rlsOn int
+	var open bool
+	if err := db.Pool.QueryRow(ctx, `SELECT (SELECT version FROM kb_schema_version),
+		(SELECT count(*) FROM plots),
+		(SELECT count(*) FROM pg_class WHERE relrowsecurity AND relname IN ('inventory_collections', 'inventory_items', 'inventory_price_proposals', 'inventory_events', 'conversation_items')),
+		EXISTS (SELECT 1 FROM pg_roles r, unnest(ARRAY['inventory_collections', 'inventory_items', 'inventory_price_proposals', 'inventory_events', 'conversation_items']) tbl
+			WHERE r.rolname IN ('anon', 'authenticated') AND has_table_privilege(r.rolname, tbl, 'SELECT,INSERT,UPDATE,DELETE'))
+		OR EXISTS (SELECT 1 FROM pg_roles r, unnest(ARRAY['inventory_collections_id_seq', 'inventory_items_id_seq', 'inventory_price_proposals_id_seq', 'inventory_events_id_seq']) sq
+			WHERE r.rolname IN ('anon', 'authenticated') AND has_sequence_privilege(r.rolname, sq, 'USAGE,SELECT,UPDATE'))`).Scan(&version, &plotsKept, &rlsOn, &open); err != nil {
+		t.Fatal(err)
+	}
+	if version != SchemaVersion || plotsKept != 1 || rlsOn != 5 || open {
+		t.Fatalf("version=%d v28 plots kept=%d tables with rls=%d open to api roles=%v", version, plotsKept, rlsOn, open)
+	}
+	if seedErr != nil || noSize != nil || eventErr != nil {
+		t.Fatalf("seed=%v item without size=%v event=%v", seedErr, noSize, eventErr)
+	}
+	if sameCodeOtherCase == nil || detailsNotList == nil || badKind == nil || otherBusiness == nil || deleteWithHistory == nil {
+		t.Fatalf("want refused: same code other case=%v details not a list=%v unknown kind=%v other business=%v delete with history=%v",
+			sameCodeOtherCase, detailsNotList, badKind, otherBusiness, deleteWithHistory)
 	}
 }

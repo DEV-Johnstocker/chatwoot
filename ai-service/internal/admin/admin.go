@@ -108,9 +108,11 @@ type Handler struct {
 	Images   images.Store
 	previews sync.Map // image ID → previewCache
 	// Hours enables the bot on/off page; nil when no database is set.
-	Hours  schedule.Store
-	onceMu sync.Mutex
-	once   map[string]time.Time
+	Hours schedule.Store
+	// Inventory enables the Inventory & prices page; nil when no database is set.
+	Inventory InventoryBook
+	onceMu    sync.Mutex
+	once      map[string]time.Time
 
 	// Places lists known accounts and inboxes for the dropdowns; nil shows
 	// only the current value.
@@ -257,6 +259,8 @@ func (h *Handler) Routes(mux *http.ServeMux) {
 	mux.Handle("GET /admin/leads", wrap(h.keepAccount(h.showLeads)))
 	mux.Handle("GET /admin/leads.csv", wrap(h.exportLeads))
 	mux.Handle("GET /admin/promotions", wrap(h.keepAccount(h.showPromos)))
+	mux.Handle("GET /admin/inventory", wrap(h.keepAccount(h.showInventory)))
+	mux.Handle("POST /admin/inventory", wrap(h.submitInventory))
 }
 
 type providerView struct {
@@ -538,13 +542,17 @@ func (h *Handler) record(r *http.Request, acct int64, action, summary string, be
 	}
 }
 
+// sharedActor is the actor of anyone signed in with the shared password: it
+// names no person.
+const sharedActor = "admin password" // same as inventory.SharedActor (TestInventory_SharedActorMatchesStore)
+
 // actor is who made a change: the owner's email when signed in through
-// Cloudflare Access, else "admin password".
+// Cloudflare Access, else sharedActor.
 func actor(r *http.Request) string {
 	if a, ok := r.Context().Value(actorKey{}).(string); ok && a != "" {
 		return a
 	}
-	return "admin password"
+	return sharedActor
 }
 
 func (h *Handler) isOwner(email string) bool {

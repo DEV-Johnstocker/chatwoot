@@ -70,7 +70,7 @@ func TestNav_GroupsEveryPageOnceUnderAHeading(t *testing.T) {
 	e := nudgeEnv(t, true)
 	want := map[string][]string{
 		"Bot":                {"/admin/hours", "/admin/test", "/admin/nudge"},
-		"What the bot knows": {"/admin/business", "/admin/knowledge", "/admin/promotions", "/admin/images"},
+		"What the bot knows": {"/admin/business", "/admin/knowledge", "/admin/promotions", "/admin/inventory", "/admin/images"},
 		"Improve answers":    {"/admin/replies", "/admin/gaps", "/admin/approvals"},
 		"Sales and leads":    {"/admin/sales", "/admin/leads", "/admin/comments"},
 		"Settings":           {"/admin/alerts", "/admin/spend", "/admin/providers", "/admin/connections", "/admin/history"},

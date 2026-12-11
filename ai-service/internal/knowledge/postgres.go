@@ -98,6 +98,9 @@ var schemaV27 string
 //go:embed schema_v28.sql
 var schemaV28 string
 
+//go:embed schema_v29.sql
+var schemaV29 string
+
 // Postgres is a Store backed by Postgres with the pgvector extension.
 type Postgres struct {
 	Pool *pgxpool.Pool
@@ -105,7 +108,7 @@ type Postgres struct {
 
 // SchemaVersion is the version Migrate brings a database to. The schema guard
 // test keeps it equal to the newest schema file.
-const SchemaVersion = 28
+const SchemaVersion = 29
 
 // migrationLock serialises Migrate across replicas (pg_advisory_xact_lock key).
 const migrationLock = 7_301_265
@@ -354,6 +357,14 @@ func (p *Postgres) Migrate(ctx context.Context) error {
 			return fmt.Errorf("apply schema v28: %w", err)
 		}
 		if _, err := tx.Exec(ctx, "UPDATE kb_schema_version SET version = 28"); err != nil {
+			return err
+		}
+	}
+	if version < 29 {
+		if _, err := tx.Exec(ctx, schemaV29); err != nil {
+			return fmt.Errorf("apply schema v29: %w", err)
+		}
+		if _, err := tx.Exec(ctx, "UPDATE kb_schema_version SET version = 29"); err != nil {
 			return err
 		}
 	}

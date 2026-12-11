@@ -107,7 +107,7 @@ func (h *Handler) loadMenuCounts(ctx context.Context, acct int64) navCounts {
 // page is never folded, so the owner always sees where they are.
 var navGroupOf = map[string]string{
 	"hours": "bot", "test": "bot", "nudge": "bot",
-	"business": "knows", "knowledge": "knows", "promos": "knows", "images": "knows",
+	"business": "knows", "knowledge": "knows", "promos": "knows", "inventory": "knows", "images": "knows",
 	"replies": "improve", "gaps": "improve", "approvals": "improve",
 	"sales": "sales", "leads": "sales", "comments": "sales",
 	"alerts": "settings", "spend": "settings", "providers": "settings", "connections": "settings", "history": "settings",
@@ -152,6 +152,7 @@ var navIconPaths = map[string]string{
 	"business":    "M3 9l2-5h14l2 5 M4 9v11h16V9 M9 20v-6h6v6",
 	"knowledge":   "M4 4h6a2 2 0 0 1 2 2v14a2 2 0 0 0-2-2H4z M20 4h-6a2 2 0 0 0-2 2v14a2 2 0 0 1 2-2h6z",
 	"promos":      "M3 12V3h9l9 9-9 9z M7.5 7.5h.01",
+	"inventory":   "M3 3h8v8H3z M13 3h8v8h-8z M3 13h8v8H3z M13 13h8v8h-8z",
 	"images":      "M3 4h18v16H3z M3 16l5-5 5 5 3-3 5 5 M15.5 8.5h.01",
 	"replies":     "M12 3l2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3 6.4 20.2l1.1-6.2L3 9.6l6.2-.9z",
 	"gaps":        "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.7 M12 17h.01",
