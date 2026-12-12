@@ -90,7 +90,7 @@ func (b *Bot) PreviewMedia(parent context.Context, acct, inbox int64, history []
 			msg = b.opts.HandoffMessage
 		}
 		media.Reply, media.Handoff, media.Reason, media.Input = msg, true, ReasonAttachment, ev.AttachmentNote()
-		return media
+		return b.previewInVoice(ctx, acct, media)
 	}
 
 	turns := append(append([]memory.Turn(nil), history[:n-1]...), memory.Turn{Role: "user", Content: in.text})
@@ -102,5 +102,5 @@ func (b *Bot) PreviewMedia(parent context.Context, acct, inbox int64, history []
 		p = previewOf(b, res.Content, res.Model, hits, g, err)
 	}
 	p.Input, p.Media, p.Transcript = in.text, media.Media, media.Transcript
-	return p
+	return b.previewInVoice(ctx, acct, p)
 }

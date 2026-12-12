@@ -135,6 +135,7 @@ func run() error {
 		History:        memory.NewHistory(cfg.HistoryLimit, time.Hour, nil),
 		SystemPrompt:   cfg.SystemPrompt,
 		HandoffMessage: cfg.HandoffMessage,
+		WomanMessages:  config.WomanMessages(),
 		Location:       cfg.Location,
 		Logger:         quiet,
 	}

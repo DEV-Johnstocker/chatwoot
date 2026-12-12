@@ -168,6 +168,26 @@ const DefaultAttachmentMessage = "ได้รับไฟล์แล้วค�
 // DefaultFailureMessage is sent when the AI cannot answer (LLM error) before handing off.
 const DefaultFailureMessage = "ขออภัยครับ เรื่องนี้ขอส่งต่อให้ทีมงานเข้ามาดูแลต่อในแชทนี้นะครับ 🙏"
 
+// The default fixed messages in a woman's voice (ค่ะ/คะ, no ผม), sent to a
+// business whose profile tone asks for it (profile.SpeaksAsWoman).
+const (
+	WomanHandoffMessage    = "ได้เลยค่ะ กำลังส่งต่อให้ทีมงานเข้ามาดูแลต่อในแชทนี้ค่ะ ระหว่างนี้พิมพ์รายละเอียดทิ้งไว้ได้เลยนะคะ 🙏"
+	WomanAttachmentMessage = "ได้รับไฟล์แล้วค่ะ ไฟล์แบบนี้เปิดดูเองไม่ได้ กำลังส่งต่อให้ทีมงานเข้ามาดูแลต่อในแชทนี้ค่ะ"
+	WomanFailureMessage    = "ขออภัยค่ะ เรื่องนี้ขอส่งต่อให้ทีมงานเข้ามาดูแลต่อในแชทนี้นะคะ 🙏"
+)
+
+// WomanMessages maps each default fixed message to its woman's-voice
+// version (bot.Options.WomanMessages). A message replaced through
+// HANDOFF_MESSAGE, ATTACHMENT_MESSAGE or FAILURE_MESSAGE is not in the map, so
+// it goes out as the operator wrote it. Issue: DEV-Johnstocker/chatwoot#1
+func WomanMessages() map[string]string {
+	return map[string]string{
+		DefaultHandoffMessage:    WomanHandoffMessage,
+		DefaultAttachmentMessage: WomanAttachmentMessage,
+		DefaultFailureMessage:    WomanFailureMessage,
+	}
+}
+
 // Load reads Config from the given lookup function (os.LookupEnv in production).
 
 // JevModel is the pinned Jev version the comment sorter and reviewer use
