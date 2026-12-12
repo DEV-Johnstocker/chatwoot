@@ -6,6 +6,43 @@ customer chats ("real-49"), 3 runs each, on a local copy of the database,
 judged by answer-eval plus a "closer" sales judge. Pass counts are means over
 the 3 runs.
 
+## 2026-12-12: availability answered from the item list (owner decision, STAGING)
+
+Decision: once a business keeps an inventory list, the bot answers whether
+an item is free, reserved or sold from that list, and hands off to staff
+only when the customer wants to book or pay a deposit. Staff confirm the
+item before taking money, so an out-of-date list costs a disappointing
+chat, never a wrong sale. Chosen over always handing availability to staff,
+which used the list for prices only and kept one hand-off per question.
+
+Change: the land-plot client's profile rule "which plot is free, sold or
+bookable: always hand off" became "answer from the latest plot list; booking
+or a deposit: hand off so staff confirm the plot before taking money", and
+the matching "about" line ("free plots change daily, staff confirm") became
+"plot status comes from the latest list; staff confirm again at booking".
+The hand-made case for "is this plot free?" now expects an answer.
+
+Tested on STAGING (the client's account, the 11-plot sample list, same
+cases before and after, one run each):
+
+| Set | Before | After |
+|---|---|---|
+| Client cases | 67/74 | 71/74 (faithful 69/69) |
+| Plot questions | 6/6 | 6/6 |
+
+Before, the bot mixed the two instructions: it answered from the list on
+some questions, and on others quoted the plot and then handed off "to
+confirm". After, "is this plot free?" and a 1-rai price question got direct
+answers with free alternatives; booking a viewing still handed off. Two
+unrelated cases failed once after the change and passed 3 of 3 on re-run
+(model variance).
+
+Rule: when a business starts keeping its list, remove profile lines that
+send availability to staff or call the list unconfirmed, keep the hand-off
+for booking and payment, and ask the business to re-import the list
+whenever an item is reserved or sold. A per-item price still written in the
+profile is a second source to keep in step; prefer the list.
+
 ## 2026-12-09: first real-estate client, set up from its sheet (LOCAL)
 
 Tested: a land-plot business's extracted sheet (24 knowledge rows, 62
