@@ -134,6 +134,10 @@ type Options struct {
 	FailureMessage string
 	// AttachmentMessage acknowledges files the bot cannot read; "" uses HandoffMessage.
 	AttachmentMessage string
+	// WomanMessages maps each fixed message above to the same message in a
+	// woman's voice (ค่ะ/คะ), sent when the business profile's tone asks for
+	// it (see inVoice). nil: the fixed messages go out as they are.
+	WomanMessages map[string]string
 	// Now and Location give the model today's date; nil uses time.Now and UTC.
 	Now      func() time.Time
 	Location *time.Location
@@ -503,9 +507,10 @@ func (b *Bot) reply(ctx context.Context, log *slog.Logger, acct, inbox, conv int
 	if !ok {
 		// The reply is not logged: it may hold a customer's number.
 		log.Warn("reply held: a long number not in the business profile, or a bank marker with no bank set")
-		tr.Outcome, tr.Output = "handoff:"+ReasonNumberHeld, b.opts.HandoffMessage
-		b.opts.History.Append(acct, conv, memory.Turn{Role: "assistant", Content: b.opts.HandoffMessage})
-		b.handoff(ctx, log, acct, inbox, conv, b.opts.HandoffMessage, ReasonNumberHeld, images)
+		msg := b.inVoice(ctx, acct, b.opts.HandoffMessage)
+		tr.Outcome, tr.Output = "handoff:"+ReasonNumberHeld, msg
+		b.opts.History.Append(acct, conv, memory.Turn{Role: "assistant", Content: msg})
+		b.handoff(ctx, log, acct, inbox, conv, msg, ReasonNumberHeld, images)
 		return
 	}
 	text, names := takeImageMarkers(text)
@@ -516,7 +521,7 @@ func (b *Bot) reply(ctx context.Context, log *slog.Logger, acct, inbox, conv int
 	}
 	if wantsHuman {
 		if text == "" {
-			text = b.opts.HandoffMessage
+			text = b.inVoice(ctx, acct, b.opts.HandoffMessage)
 		}
 		if stored == "" {
 			stored = text
@@ -529,7 +534,7 @@ func (b *Bot) reply(ctx context.Context, log *slog.Logger, acct, inbox, conv int
 		return
 	}
 	if text == "" && len(pics) == 0 {
-		text = b.opts.HandoffMessage // only markers the bot cannot honour: never send nothing
+		text = b.inVoice(ctx, acct, b.opts.HandoffMessage) // only markers the bot cannot honour: never send nothing
 	}
 	// With pictures, a closing question waits until after them: answer →
 	// pictures → question, so the question is the last thing the customer
@@ -553,7 +558,7 @@ func (b *Bot) reply(ctx context.Context, log *slog.Logger, acct, inbox, conv int
 			}
 		}
 		if text == "" && len(sent) == 0 { // the reply was only pictures and none went out
-			text = b.opts.HandoffMessage
+			text = b.inVoice(ctx, acct, b.opts.HandoffMessage)
 			if err := cw.SendMessage(ctx, acct, conv, text); err != nil {
 				log.Error("send reply failed", "error", err)
 			}
@@ -748,6 +753,7 @@ func (b *Bot) handoff(ctx context.Context, log *slog.Logger, acct, inbox, conv i
 	b.cancelPending(acct, conv)
 	cw := b.opts.Chatwoot
 	if customerMsg != "" {
+		customerMsg = b.inVoice(ctx, acct, customerMsg)
 		if err := cw.SendMessage(ctx, acct, conv, customerMsg); err != nil {
 			log.Error("send handoff message failed", "error", err)
 		}
@@ -925,12 +931,12 @@ type Preview struct {
 // history ends with the customer's latest message.
 func (b *Bot) Preview(parent context.Context, acct, inbox int64, history []memory.Turn) Preview {
 	if n := len(history); n > 0 && history[n-1].Role == "user" && b.opts.Handoff.Wants(history[n-1].Content) {
-		return Preview{Reply: b.opts.HandoffMessage, Handoff: true, Reason: ReasonCustomerAsked}
+		return b.previewInVoice(parent, acct, Preview{Reply: b.opts.HandoffMessage, Handoff: true, Reason: ReasonCustomerAsked})
 	}
 	ctx, cancel := context.WithTimeout(parent, b.timeout())
 	defer cancel()
 	res, hits, g, err := b.answer(ctx, b.opts.Logger.With("account_id", acct), acct, inbox, memory.Earlier{}, history, &trace.Turn{}, nil)
-	return previewOf(b, res.Content, res.Model, hits, g, err)
+	return b.previewInVoice(ctx, acct, previewOf(b, res.Content, res.Model, hits, g, err))
 }
 
 // previewOf turns the model's reply into a Preview: failure message on an

@@ -198,6 +198,7 @@ func run() error {
 		HandoffMessage:    cfg.HandoffMessage,
 		FailureMessage:    cfg.FailureMessage,
 		AttachmentMessage: cfg.AttachmentMessage,
+		WomanMessages:     config.WomanMessages(),
 		Location:          cfg.Location,
 		ReplyDelay:        cfg.ReplyDelay,
 		TypingSpeed:       cfg.TypingSpeed,

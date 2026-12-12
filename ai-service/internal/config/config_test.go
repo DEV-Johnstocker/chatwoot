@@ -422,3 +422,22 @@ func TestLoad_TypingSpeed(t *testing.T) {
 		t.Error("speeds over 100, non-numbers and waits over 20s must be refused")
 	}
 }
+
+func TestWomanMessagesSpeakAsAWoman(t *testing.T) {
+	// Arrange
+	msgs := WomanMessages()
+
+	// Act
+	keys := []string{DefaultHandoffMessage, DefaultAttachmentMessage, DefaultFailureMessage}
+
+	// Assert
+	for _, k := range keys {
+		w, ok := msgs[k]
+		if !ok {
+			t.Fatalf("no woman's version of %q", k)
+		}
+		if strings.Contains(w, "ครับ") || strings.Contains(w, "ผม") || !strings.Contains(w, "ค่ะ") {
+			t.Errorf("woman's version %q must use ค่ะ and never ครับ or ผม", w)
+		}
+	}
+}
