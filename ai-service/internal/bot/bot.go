@@ -507,10 +507,13 @@ func (b *Bot) reply(ctx context.Context, log *slog.Logger, acct, inbox, conv int
 	if !ok {
 		// The reply is not logged: it may hold a customer's number.
 		log.Warn("reply held: a long number not in the business profile, or a bank marker with no bank set")
-		msg := b.inVoice(ctx, acct, b.opts.HandoffMessage)
+		// A fresh budget: a rewrite may have used up the turn's time.
+		hctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), handoffBudget)
+		defer cancel()
+		msg := b.inVoice(hctx, acct, b.opts.HandoffMessage)
 		tr.Outcome, tr.Output = "handoff:"+ReasonNumberHeld, msg
 		b.opts.History.Append(acct, conv, memory.Turn{Role: "assistant", Content: msg})
-		b.handoff(ctx, log, acct, inbox, conv, msg, ReasonNumberHeld, images)
+		b.handoff(hctx, log, acct, inbox, conv, msg, ReasonNumberHeld, images)
 		return
 	}
 	text, names := takeImageMarkers(text)
@@ -680,15 +683,14 @@ func (b *Bot) answer(ctx context.Context, log *slog.Logger, acct, inbox int64, e
 		gen.Err = "chat model failed"
 	}
 	customer := lastCustomerText(history)
-	res.Content = dropStrayScripts(plainChat(res.Content), customer)
-	if clean, dropped := dropPlanningLeak(res.Content, customer); dropped {
-		res.Content = clean
-		log.Warn("removed the model's working notes from a reply", "account_id", acct)
+	res.Content = cleanReply(log, acct, res.Content, customer)
+	g := newGuard(p)
+	g.allowStock(listed)
+	if err == nil {
+		res = b.retryWithoutPaying(ctx, log, acct, messages, res, g, gen, customer)
 	}
 	tr.Generation = gen
 	tr.PromptVersion = promptVersion(b.rules, p)
-	g := newGuard(p)
-	g.allowStock(listed)
 	return res, hits, g, err
 }
 
