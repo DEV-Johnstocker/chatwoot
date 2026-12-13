@@ -52,10 +52,19 @@ type fakeLLM struct {
 	got   []llm.Message
 	reply string
 	err   error
+	// replies, when set, are returned in turn, one per call; calls counts them.
+	replies []string
+	calls   int
 }
 
 func (f *fakeLLM) Complete(_ context.Context, m []llm.Message) (llm.Result, error) {
 	f.got = m
+	f.calls++
+	if len(f.replies) > 0 {
+		r := f.replies[0]
+		f.replies = f.replies[1:]
+		return llm.Result{Content: r, Model: "m"}, f.err
+	}
 	return llm.Result{Content: f.reply, Model: "m"}, f.err
 }
 

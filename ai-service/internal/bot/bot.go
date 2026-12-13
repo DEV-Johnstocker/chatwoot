@@ -680,15 +680,14 @@ func (b *Bot) answer(ctx context.Context, log *slog.Logger, acct, inbox int64, e
 		gen.Err = "chat model failed"
 	}
 	customer := lastCustomerText(history)
-	res.Content = dropStrayScripts(plainChat(res.Content), customer)
-	if clean, dropped := dropPlanningLeak(res.Content, customer); dropped {
-		res.Content = clean
-		log.Warn("removed the model's working notes from a reply", "account_id", acct)
+	res.Content = cleanReply(log, acct, res.Content, customer)
+	g := newGuard(p)
+	g.allowStock(listed)
+	if err == nil {
+		res = b.retryWithoutPaying(ctx, log, acct, messages, res, g, gen, customer)
 	}
 	tr.Generation = gen
 	tr.PromptVersion = promptVersion(b.rules, p)
-	g := newGuard(p)
-	g.allowStock(listed)
 	return res, hits, g, err
 }
 

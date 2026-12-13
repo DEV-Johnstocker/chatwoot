@@ -113,6 +113,27 @@ func (g guard) check(reply string) (string, bool) {
 	return bankMarker.ReplaceAllLiteralString(reply, g.bank), true
 }
 
+// payingOnly reports whether a reply check held was held only for talking
+// about paying next to the listed stock's numbers: there is listed stock, no
+// bank marker, and every long number in it is one the business uses, so it
+// would pass without its payment words. Such a reply may be written again
+// without the payment part (payretry.go); anything else is never retried.
+func (g guard) payingOnly(reply string) bool {
+	if len(g.stock) == 0 || bankMarker.MatchString(reply) {
+		return false
+	}
+	rest := reply
+	for _, w := range g.words {
+		rest = strings.ReplaceAll(rest, w, " ")
+	}
+	for _, n := range numtext.Long(rest) {
+		if !g.numbers[n] {
+			return false
+		}
+	}
+	return true
+}
+
 // ownWord reports whether a profile word may be taken out of a reply before
 // counting digits: a link (whole, and holding none of the profile's phone or
 // bank numbers), or a code with letters and at most a few digits
