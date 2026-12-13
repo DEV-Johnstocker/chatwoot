@@ -4,8 +4,11 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/llm"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/memory"
+	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/trace"
 )
 
 // A plot answer held only because it also talks about paying (the guard then
@@ -110,5 +113,50 @@ func TestPreview_PlotAnswerHeldForPayingIsRewrittenOnce(t *testing.T) {
 	// Assert
 	if p.Handoff || p.Reply != plotsOnly || l.calls != 2 {
 		t.Fatalf("preview %+v calls %d", p, l.calls)
+	}
+}
+
+func TestProcess_RewriteThatRunsOutOfTimeStillHandsOff(t *testing.T) {
+	// Arrange: the rewrite waits until the turn's time is up.
+	cw, l := &ctxChatwoot{}, &fakeLLM{replies: []string{plotsAndBank}, blockFrom: 2}
+	b := stockBot(&cw.fakeChatwoot, l, hillStock())
+	b.opts.Chatwoot = cw
+	b.opts.Timeout = 100 * time.Millisecond
+
+	// Act
+	b.Process(context.Background(), customerMsg("ตอนนี้มีทรัพย์อะไรบ้างครับ"))
+
+	// Assert
+	if !strings.Contains(cw.joined(), "msg:connecting you") || !strings.Contains(cw.joined(), "handoff") {
+		t.Fatalf("calls %s", cw.joined())
+	}
+}
+
+// tokenLLM reports fixed token counts per call.
+type tokenLLM struct{ replies []string }
+
+func (f *tokenLLM) Complete(context.Context, []llm.Message) (llm.Result, error) {
+	r := f.replies[0]
+	f.replies = f.replies[1:]
+	return llm.Result{Content: r, Model: "m", PromptTokens: 100, CompletionTokens: 10}, nil
+}
+
+func TestPreview_RewriteCountsBothCallsTokens(t *testing.T) {
+	// Arrange
+	cw := &fakeChatwoot{}
+	b := stockBot(cw, &fakeLLM{}, hillStock())
+	b.opts.LLM = &tokenLLM{replies: []string{plotsAndBank, plotsOnly}}
+	tr := &trace.Turn{}
+
+	// Act
+	res, _, _, err := b.answer(context.Background(), b.opts.Logger, 1, 2, memory.Earlier{},
+		[]memory.Turn{{Role: "user", Content: "ตอนนี้มีทรัพย์อะไรบ้างครับ"}}, tr, nil)
+
+	// Assert
+	if err != nil || res.PromptTokens != 200 || res.CompletionTokens != 20 {
+		t.Fatalf("tokens %d/%d err %v", res.PromptTokens, res.CompletionTokens, err)
+	}
+	if tr.Generation.InputTokens != 200 || tr.Generation.OutputTokens != 20 {
+		t.Fatalf("trace tokens %d/%d", tr.Generation.InputTokens, tr.Generation.OutputTokens)
 	}
 }

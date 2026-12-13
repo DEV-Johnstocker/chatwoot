@@ -43,6 +43,10 @@ func (b *Bot) retryWithoutPaying(ctx context.Context, log *slog.Logger, acct int
 	}
 	log.Info("reply rewritten without payment details", "account_id", acct, "latency_ms", time.Since(started).Milliseconds())
 	again.Content = cleanReply(log, acct, again.Content, customer)
+	// The turn cost both calls; the trace names the model whose text is sent.
+	again.PromptTokens += res.PromptTokens
+	again.CompletionTokens += res.CompletionTokens
+	gen.Model, gen.UsedFallback = again.Model, again.UsedFallback
 	return again
 }
 
