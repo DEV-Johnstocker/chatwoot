@@ -204,7 +204,10 @@ def main():
     for c in solo:
         results.append(run_case(c, a.media))
         print(f"done {c['id']}: {c['title']}", flush=True)
-    results.sort(key=lambda r: (float(str(r["id"]).split("-")[0].rstrip("abcdefgh") or 0), str(r["id"])))
+    def order(r):
+        digits = "".join(ch for ch in str(r["id"]).split("-")[0] if ch.isdigit())
+        return (int(digits or 0), str(r["id"]))
+    results.sort(key=order)
     json.dump(results, open(a.out, "w"), ensure_ascii=False, indent=1)
 
 
