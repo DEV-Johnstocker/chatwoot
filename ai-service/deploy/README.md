@@ -136,24 +136,30 @@ environment at each one. `example.com` stands for the real hostnames.
    Mail needs nothing new where Chatwoot's `SMTP_*` and `MAILER_SENDER_EMAIL`
    are set; set `MAIL_FROM` only for another sender. With `SMTP_ADDRESS` empty,
    as on STAGING by default, invitation links are shown to the inviter.
+   Before saving, check that `MAILER_SENDER_EMAIL` is a valid address such as
+   `"Pronto <no-reply@example.com>"`, and that the SMTP username and password
+   are not set without `SMTP_ADDRESS`, since either stops the start once the
+   key is set.
 4. **Redeploy and check.** `https://app.example.com/admin/signin` answers 200
    without an Access prompt, `/healthz` and `/admin/team` there answer 404, and
    the `/admin` hostname still asks for Access.
 5. **Let team people through Access (owner), before inviting them.** The
    `/admin` hostname admits only the emails its Access *Allow* policy names, so
-   a Pronto team person who is not an owner cannot open their link. Add their
-   email to that policy. Do **not** add it to `ADMIN_EMAILS`: an owner is let
-   in by Access alone and skips the personal sign-in. (On STAGING that one
-   Access application also covers the Chatwoot hostname.) After you disable a
-   team person, remove their email from the policy too.
-6. **First Pronto team person, straight away.** Open *Team* on the `/admin`
-   hostname and invite yourself (*Pronto team*), then open the link and set the
-   password and the one-time code. An owner signed in through Access is already
-   named. Over the SSH tunnel, open `/admin?basic=1` with the shared password
-   first; it can make only this first person, and until that is done whoever
-   holds it can. Wrong address: disable it on *Team* and invite the right one.
-7. **Everybody else.** Invite them signed in as that person or as an owner; the
-   shared password cannot invite any more. Clients need no Access step.
+   a Pronto team person whose email is not in it cannot open their link. Add
+   the email to that policy, and remove it again after you disable the person.
+   (On STAGING that one Access application also covers the Chatwoot hostname.)
+   Passing Access does not sign anybody in to ai-service: they still meet the
+   personal sign-in page. The one exception is an owner shortcut, where
+   `CF_ACCESS_ADMIN_AUD` and `ADMIN_EMAILS` are configured; the compose files
+   do not pass them.
+6. **First Pronto team person, straight away.** Open `/admin?basic=1` on the
+   `/admin` hostname (or over the SSH tunnel) and give the shared password.
+   Then *Team* → invite yourself as *Pronto team*, open the link, set your
+   password, sign in and set up the one-time code. Until this is done, whoever
+   holds the shared password can do it. Wrong address: disable it on *Team* and
+   invite the right one.
+7. **Everybody else.** Sign in as that person, then invite them. The shared
+   password gets a refusal. Clients need no Access step.
 
 **Switch it off:** remove `PRONTO_SECRET_KEY` **and** `APP_LISTEN_ADDR` in one
 save (the listener without the key stops the start), redeploy, and `/admin` is
