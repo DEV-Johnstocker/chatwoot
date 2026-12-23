@@ -789,6 +789,46 @@ func TestName_ProntoIsOurs(t *testing.T) {
 	}
 }
 
+// Letters that show nothing or look like others do not get around the rule, and
+// names in other scripts are still names.
+func TestSetName_HiddenAndLookalikeLetters(t *testing.T) {
+	ctx := context.Background()
+	hidden := []string{"Pro\u00adnto", "Pro\u2063nto", "Pro\u034fnto", "Pro\u115fnto", "Pro\u3164nto", "Pro\ufe0fnto", "Pro\U000e0100nto", "Ma\u00adli"}
+	reserved := []string{"Pr\u043ento", "\u0440ronto", "\u0420R\u041eNTO", "\u03a1r\u03bfnto team", "Pr\u00f3nto", "Pro\u0301nto", "P\u0433o\u043f\u0442o", "PRO\u039d\u03a4O"}
+	names := []string{"สมชาย น้ำผึ้ง", "กุ๊กไก่ ปิ่น", "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645", "Прохор Петров", "Πέτρος Νότου", "Prontosa", "José Núñez"}
+	refused := func(names []string, want error) {
+		for _, given := range names {
+			// Arrange
+			f := newFlows(t)
+			p := f.add("person@example.com", RoleStaff, "hash")
+			p.Name = "Mali"
+
+			// Act
+			err := f.SetName(ctx, p.Person, given)
+
+			// Assert
+			if !errors.Is(err, want) || p.Name != "Mali" {
+				t.Errorf("%+q: %v, name %q", given, err, p.Name)
+			}
+		}
+	}
+	refused(hidden, ErrName)
+	refused(reserved, ErrNameReserved)
+	for _, given := range names {
+		// Arrange
+		f := newFlows(t)
+		p := f.add("person@example.com", RoleStaff, "hash")
+
+		// Act
+		err := f.SetName(ctx, p.Person, given)
+
+		// Assert
+		if err != nil || p.Name != given {
+			t.Errorf("%+q: %v, name %q", given, err, p.Name)
+		}
+	}
+}
+
 func TestSetPassword_RealHash(t *testing.T) {
 	// Arrange: the Service as main wires it, with real password hashing.
 	f := newFlows(t)

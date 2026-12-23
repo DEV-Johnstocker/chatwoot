@@ -72,8 +72,9 @@ const maxName = 100 // characters, as in schema v30
 // (U+200C, U+200D) stay: Persian and several Indian scripts need them.
 func cleanName(name string, role Role) (string, error) {
 	name = strings.TrimSpace(name)
-	hidden := func(r rune) bool {
-		return r == '\u200b' || r == '\u2060' || r == '\ufeff' || unicode.In(r, unicode.Cc, unicode.Zl, unicode.Zp, unicode.Bidi_Control)
+	hidden := func(r rune) bool { // the two joiners are part of how some scripts are written
+		return r != '\u200c' && r != '\u200d' && unicode.In(r, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp,
+			unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector)
 	}
 	if !utf8.ValidString(name) || utf8.RuneCountInString(name) > maxName ||
 		!strings.ContainsFunc(name, unicode.IsLetter) || strings.ContainsFunc(name, hidden) {
@@ -85,12 +86,24 @@ func cleanName(name string, role Role) (string, error) {
 	return name, nil
 }
 
+// lookalikes are the Cyrillic and Greek letters that pass for those of Pronto
+// in one of their two cases. There is no full table of such letters here: the
+// Team page shows the email beside the name.
+var lookalikes = strings.NewReplacer(
+	"\u0440", "p", "\u0433", "r", "\u043e", "o", "\u043f", "n", "\u0442", "t", // Cyrillic
+	"\u03c1", "p", "\u03bf", "o", "\u03bd", "n", "\u03b7", "n", "\u03c4", "t") // Greek
+
 // saysPronto reports whether Pronto is a word of the name, however it is
 // written: a client's person must not pass for the Pronto team.
 func saysPronto(name string) bool {
-	plain := strings.NewReplacer("\u200c", "", "\u200d", "").Replace(norm.NFKC.String(name))
-	return slices.ContainsFunc(strings.FieldsFunc(plain, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsMark(r) }),
-		func(word string) bool { return strings.EqualFold(word, "pronto") })
+	plain := strings.Map(func(r rune) rune {
+		if unicode.IsMark(r) || r == '\u200c' || r == '\u200d' {
+			return -1
+		}
+		return unicode.ToLower(r)
+	}, norm.NFKD.String(name))
+	words := strings.FieldsFunc(lookalikes.Replace(plain), func(r rune) bool { return !unicode.IsLetter(r) })
+	return slices.Contains(words, "pronto")
 }
 
 // Session is a signed-in browser.
