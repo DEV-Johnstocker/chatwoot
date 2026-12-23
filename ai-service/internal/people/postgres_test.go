@@ -33,7 +33,7 @@ func openDB(t *testing.T) *Postgres {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	if _, err := pool.Exec(ctx, "DROP TABLE IF EXISTS pronto_backup_codes, pronto_links, pronto_sessions, pronto_user_accounts, pronto_users, conversation_items, inventory_events, inventory_price_proposals, inventory_items, inventory_collections, conversation_plots, plot_events, price_proposals, plots, plot_projects, kb_schema_version"); err != nil {
+	if _, err := pool.Exec(ctx, "DROP TABLE IF EXISTS pronto_chatwoot_members, pronto_chatwoot_users, pronto_backup_codes, pronto_links, pronto_sessions, pronto_user_accounts, pronto_users, conversation_items, inventory_events, inventory_price_proposals, inventory_items, inventory_collections, conversation_plots, plot_events, price_proposals, plots, plot_projects, kb_schema_version"); err != nil {
 		t.Fatal(err)
 	}
 	if err := (&knowledge.Postgres{Pool: pool}).Migrate(ctx); err != nil {

@@ -280,6 +280,10 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	chatUsers := newIdentity(cfg, profiles, logger)
+	if chatUsers != nil {
+		go chatUsers.Run(context.Background())
+	}
 	var adminPage *admin.Handler // nil while /admin is off
 	if cfg.AdminPassword != "" {
 		adminPage = &admin.Handler{
@@ -302,6 +306,9 @@ func run() error {
 			Ads:       adminAds(adStore),
 			Nudge:     nudgeSettings, NudgeReady: reader != nil,
 			People: signIn,
+		}
+		if chatUsers != nil { // a nil pointer in the interface would not be nil
+			adminPage.ChatUsers = chatUsers
 		}
 		adminPage.Routes(mux)
 	} else {

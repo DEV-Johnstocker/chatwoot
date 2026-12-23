@@ -44,6 +44,18 @@ first. Owner: John (Johnstocker AI Studio).
 | AI-app edits wait for owner approval (#60) | Every MCP `update_profile` and `upsert_document` call stores a proposal in `ai_pending_changes` (schema v12, one per account and target, at most 50 per account); it reaches customers only when the owner clicks Approve on `/admin/approvals`, which re-runs the text, sync and inbox checks. A newer proposal for the same target bumps its version, so an approval of an older view applies nothing; a document proposal also records the document as the app saw it, and approval is refused if the owner edited, added or deleted it since (QA F-C-07, 2026-11-14). `delete_document` waits for approval too (QA F-D-02, 2026-11-14: one write token could empty the knowledge base); `sync_source` stays instant. The reply carries a `review_url` (from `MCP_PUBLIC_URL`) the app can show the owner; there is no approve tool over MCP, and chat-based editing in `/admin` is parked in #65 (owner chose all text edits, 2026-11-09) | A prompt-injected app may suggest a change but must not make one |
 | Follow-up nudge (QA feature 6) | One fixed message, sent once about 20h after the customer's last message (`BOT_NUDGE_AFTER`), only in bot-owned chats where a bot reply quoted a baht amount and no staff member wrote; never after 23h. "Sent once" is the Chatwoot label `nudged`, set before sending (no schema). Off by default, per environment and optionally per account (`BOT_NUDGE_ACCOUNTS`); the text approved word for word by the owner (owner decision, 2026-11-14). Since 2026-11-16 the AI may write it from the chat, with the fixed text as fallback, and the owner sets on/off, wait, text and AI-or-fixed per account on `/admin/nudge` (file next to `SETTINGS_PATH`, no schema; env stays the default); the safety rules stay in code | Inside Messenger's 24-hour window and before auto-resolve (22h); at most one unprompted message per chat; a price regex instead of the business profile keeps it simple and errs towards not nudging |
 
+## Answering chats as oneself (2026-12-24)
+
+Code: `internal/identity`, `internal/chatwoot/platform.go`, schema v31.
+
+| Topic | Decision | Why |
+|---|---|---|
+| Whose name a reply carries | One Chatwoot user per person, made on first use through a Platform App: an agent, with a password nobody keeps | Chatwoot stays unmodified and closed to clients |
+| Its address | Random, `@inbox.invalid`, stored before Chatwoot is asked | An attempt that was cut short finds the same user again, and it can never be the address of somebody already in Chatwoot |
+| Mail to it | Its Chatwoot notifications are turned off each time it is set up | Chatwoot emails every assigned chat, and mail that always bounces harms the sender |
+| Adding people to inboxes | One service user per business, an administrator only for the moment that takes | Chatwoot sends administrators' alerts to all of them in one email; an address that cannot receive mail could stop it for the real ones |
+| Removing people | What must be removed is worked out from who still has access in Pronto, every minute and right after a removal | A removal cannot be forgotten when Chatwoot or ai-service is down |
+
 ## Sign-in (2026-12-23)
 
 Scope and gates: `../pronto-signin.contract.md`.

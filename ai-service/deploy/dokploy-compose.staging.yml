@@ -168,6 +168,9 @@ services:
       # their one-time code again. APP_* is the address clients use: a tunnel
       # hostname of its own, without an Access application, to port 8090.
       PRONTO_SECRET_KEY: ${PRONTO_SECRET_KEY:-}
+      # Optional: a Chatwoot Platform App's token, so people answer chats under
+      # their own names. Empty: the Inbox is read-only.
+      CHATWOOT_PLATFORM_TOKEN: ${CHATWOOT_PLATFORM_TOKEN:-}
       APP_LISTEN_ADDR: ${APP_LISTEN_ADDR:-}
       APP_PUBLIC_URL: ${APP_PUBLIC_URL:-}
       ADMIN_PUBLIC_URL: ${ADMIN_PUBLIC_URL:-}

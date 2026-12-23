@@ -224,6 +224,15 @@ proposals).
 - Without `SMTP_ADDRESS` the inviter is shown the invitation link. A link that
   ran out shows on **Team** as "Invitation expired"; **Resend** makes a new one.
 
+**Answering chats as oneself** (`CHATWOOT_PLATFORM_TOKEN`, optional, needs
+sign-in): the token of a Chatwoot Platform App. On first use a person gets a
+Chatwoot user of their own, an agent in their businesses only, which nobody can
+sign in with. Removing or disabling them on **Team** takes that user out of the
+business in Chatwoot, and is retried until Chatwoot answers. Each business must
+be given to the Platform App once, on the Chatwoot server. Without the token
+the Inbox is read-only. Treat it as a password: it can act as every person it
+made.
+
 Variables are in [`.env.example`](.env.example), the production steps in
 [`deploy/README.md`](deploy/README.md#sign-in), scope and gates in
 [`pronto-signin.contract.md`](pronto-signin.contract.md).

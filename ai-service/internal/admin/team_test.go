@@ -384,6 +384,44 @@ func TestTeam_RemoveIsRecorded(t *testing.T) {
 	})
 }
 
+// removedUsers notes whom internal/identity was told about.
+type removedUsers []int64
+
+func (r *removedUsers) Removed(person int64) { *r = append(*r, person) }
+
+func TestTeam_RemovalReachesChatwoot(t *testing.T) {
+	for _, tc := range []struct {
+		name, action string
+		kv           []string
+		told         bool
+	}{
+		{"remove", "remove", nil, true},
+		{"disable", "disable", []string{"confirm", "yes"}, true},
+		{"disable without confirming", "disable", nil, false},
+		{"another business's person", "remove", []string{"account", "4"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Arrange
+			e := newTeamEnv(t)
+			var told removedUsers
+			e.h.ChatUsers = &told
+			account := int64(3)
+			if len(tc.kv) == 2 && tc.kv[0] == "account" {
+				account, tc.kv = 4, nil // the form is for business 3
+			}
+			p := e.member("staff@example.com", people.RoleStaff, account)
+
+			// Act
+			e.open(t, rowForm(tc.action, p, tc.kv...))
+
+			// Assert
+			if tc.told != slices.Equal(told, removedUsers{p.ID}) || !tc.told && len(told) != 0 {
+				t.Fatalf("told %v", told)
+			}
+		})
+	}
+}
+
 func TestTeam_ResetCode(t *testing.T) {
 	t.Run("another person", func(t *testing.T) {
 		// Arrange

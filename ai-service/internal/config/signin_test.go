@@ -204,3 +204,18 @@ func TestConfig_AppOff(t *testing.T) {
 		})
 	}
 }
+
+func TestConfig_PlatformToken(t *testing.T) {
+	// Arrange
+	with, without := requiredEnv(), requiredEnv()
+	with["CHATWOOT_PLATFORM_TOKEN"] = " token "
+
+	// Act
+	on, onErr := Load(lookupFrom(with))
+	off, offErr := Load(lookupFrom(without))
+
+	// Assert: optional, and it does not stop a start without sign-in.
+	if onErr != nil || offErr != nil || on.ChatwootPlatformToken != "token" || off.ChatwootPlatformToken != "" {
+		t.Fatalf("%v %v", onErr, offErr)
+	}
+}

@@ -91,6 +91,11 @@ a chat.
   `APP_LISTEN_ADDR`, `APP_PUBLIC_URL`, `ADMIN_PUBLIC_URL`, `MAIL_FROM`. It
   sends mail with Chatwoot's `SMTP_*` values above, from
   `MAILER_SENDER_EMAIL` when `MAIL_FROM` is empty.
+- `CHATWOOT_PLATFORM_TOKEN` (optional, needs sign-in): the token of a Chatwoot
+  Platform App made for this environment and given each business. People then
+  answer chats under their own names; empty means a read-only Inbox. It can act
+  as every person it made, so treat it as a password. While it is empty, people
+  removed on *Team* are not taken out of Chatwoot; that is done when it is back.
 - GitHub Actions secrets (not Dokploy) for the nightly answer smoke check:
   `SMOKE_LLM_BASE_URL`, `SMOKE_LLM_API_KEY`, `SMOKE_LLM_MODEL`,
   `SMOKE_EMBED_BASE_URL`, `SMOKE_EMBED_API_KEY`, `SMOKE_EMBED_MODEL`. Use a

@@ -205,6 +205,9 @@ type Handler struct {
 	// People keeps each person's own sign-in (signin.go). Nil: /admin is
 	// opened by Cloudflare Access or the shared password only.
 	People *people.Service
+	// ChatUsers is told when a person was disabled or lost a business, so that
+	// they leave Chatwoot too (internal/identity). Nil: nobody has a user there.
+	ChatUsers interface{ Removed(person int64) }
 	// firstTeam lets the shared password make only one team person (team.go).
 	firstTeam sync.Mutex
 

@@ -89,6 +89,33 @@ func TestPeople_Mailer(t *testing.T) {
 	}
 }
 
+func TestIdentity_OnlyWithTokenAndSignIn(t *testing.T) {
+	// Arrange
+	on := signInConfig()
+	on.ChatwootBaseURL, on.ChatwootPlatformToken = "http://chatwoot.example.com", "platform-secret"
+	noToken, noSignIn := on, on
+	noToken.ChatwootPlatformToken, noSignIn.SecretKey = "", nil
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&logs, nil))
+
+	// Act
+	service := newIdentity(on, &profile.Postgres{}, logger)
+	offs := []any{newIdentity(noToken, &profile.Postgres{}, logger) == nil, newIdentity(noSignIn, &profile.Postgres{}, logger) == nil, newIdentity(on, nil, logger) == nil}
+
+	// Assert
+	if service == nil || service.Store == nil || service.Platform == nil || service.Logger == nil {
+		t.Fatalf("%+v", service)
+	}
+	for i, off := range offs {
+		if off != true {
+			t.Errorf("case %d is on", i)
+		}
+	}
+	if strings.Count(logs.String(), `"level":"WARN"`) != 2 || strings.Contains(logs.String(), "platform-secret") {
+		t.Errorf("log %s", logs.String())
+	}
+}
+
 // running starts both addresses as run does, and returns their URLs.
 func running(t *testing.T) (main, app string, listeners []net.Listener, stop chan os.Signal, done chan error) {
 	t.Helper()
