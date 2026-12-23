@@ -58,11 +58,11 @@ docker build -t chatwoot-ai-service:dev .
 | The QR code is that person's own link, drawn inside a page that is not stored | `TestSignIn_SetupQRCodeIsThisSessionsLink` |
 | Only a working invitation link says what it is to | `TestWelcome_SaysWhatTheInvitationIsTo`, `TestWelcome_OnlyAWorkingInvitationSaysAnything` |
 | Client staff withdraw their own waiting proposal and nothing else | `TestApp_StaffWithdrawTheirOwnProposal`, `TestApp_WithdrawRefused`, `TestPostgres_WithdrawRefusedChangesNothing` |
-| No email but a client person's reaches the client address | `TestApp_ClientNeverSeesATeamEmail`, `TestApp_NamesLeftOutWhenPeopleCannotBeRead` |
+| Where the client address names a person, only a client person's email is shown (text a team member types is shown as written) | `TestApp_ClientNeverSeesATeamEmail`, `TestApp_NamesLeftOutWhenPeopleCannotBeRead` |
 
 Manual, on STAGING after `deploy/README.md` steps 1–6: invite a client owner
 and client staff, sign in as each on the client address at 1280 px and
-390 px, propose a price as staff and approve it as owner.
+390 px, propose a price as staff and confirm it as owner.
 
 ## Evidence
 
