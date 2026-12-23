@@ -222,8 +222,8 @@
 
   // Web Awesome menus and the dialog that asks first. The page is drawn with
   // the ordinary forms showing and <wa-dropdown data-row-menu hidden> beside
-  // them; once the parts work, the menu takes their place. An item's value is
-  // the id of the form it sends. <form data-ask="Question?"> is asked about in
+  // them; once the parts work, the menu takes the place of the fold-outs. A
+  // plain button (Resend) stays. An item's value is the id of the form it sends. <form data-ask="Question?"> is asked about in
   // the page's one <wa-dialog data-ask-dialog>, with the form's own hint and
   // button text. The form itself is what is sent, the same as without script.
   const setUpRowMenus = (menus, dialog) => {
@@ -240,17 +240,31 @@
       yes.disabled = false;
       dialog.open = true;
     };
+    // Closed before it sends: a second click finds nothing to send, and after
+    // "Stay" at the browser's unsaved-changes question the page is free again.
     yes.addEventListener('click', () => {
-      yes.disabled = true; // a second click would send it twice
-      asked.requestSubmit();
+      const form = asked;
+      if (!form) return;
+      asked = null;
+      yes.disabled = true;
+      dialog.open = false;
+      form.requestSubmit();
     });
+    // The menu is seen above Resend on a phone's cards and after it in the
+    // table, so its place in the keyboard order changes with the width.
+    const cards = window.matchMedia('(max-width: 640px)');
+    const placeMenus = () => {
+      for (const menu of menus) {
+        if (cards.matches) menu.parentElement.prepend(menu); else menu.parentElement.append(menu);
+      }
+    };
+    placeMenus();
+    cards.addEventListener('change', placeMenus);
     dialog.hidden = false;
     for (const menu of menus) {
-      menu.addEventListener('wa-select', (event) => {
-        const form = document.getElementById(event.detail.item.value);
-        if (form.dataset.ask) ask(form); else form.requestSubmit();
-      });
-      for (const plain of menu.parentElement.children) plain.hidden = plain !== menu;
+      menu.addEventListener('wa-select', (event) => ask(document.getElementById(event.detail.item.value)));
+      for (const foldOut of menu.parentElement.querySelectorAll(':scope > details')) foldOut.hidden = true;
+      menu.hidden = false;
     }
   };
   const rowMenus = document.querySelectorAll('wa-dropdown[data-row-menu]');

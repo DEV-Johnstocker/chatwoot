@@ -57,7 +57,7 @@ func TestUI_PackedFilesMatchTheirSums(t *testing.T) {
 		}
 	}
 	for _, name := range []string{"internal/admin/static/pronto-ui.js", "internal/admin/static/pronto-ui.css", "internal/admin/static/pronto-icons.svg",
-		"web/entry.js", "web/th.js", "web/pronto.css", "web/package.json", "web/package-lock.json"} {
+		"web/build.mjs", "web/entry.js", "web/icons.mjs", "web/library.js", "web/th.js", "web/pronto.css", "web/package.json", "web/package-lock.json"} {
 		if !summed[name] {
 			t.Errorf("web/SHA256SUMS does not cover %s", name)
 		}
@@ -336,16 +336,23 @@ func TestTeam_OneMenuPerPerson(t *testing.T) {
 					items[m[1]] = true
 				}
 			}
-			// Each item sends one of the forms that work without script; every
-			// one but Resend asks first.
-			for _, m := range regexp.MustCompile(`(?s)<form id="([^"]+)"([^>]*)>.*?name="action" value="(\w+)"`).FindAllStringSubmatch(body, -1) {
-				forms[m[1]] = true
+			// Each item sends one of the forms that work without script, after
+			// asking. Resend does not ask, and stays a button outside the menu.
+			for _, m := range regexp.MustCompile(`(?s)<form (?:id="([^"]+)" )?(method="post" action="/admin/team"[^>]*)>\s*<input type="hidden" name="action" value="(\w+)"`).FindAllStringSubmatch(body, -1) {
+				if m[3] == "invite" {
+					continue
+				}
+				if m[3] != "resend" {
+					forms[m[1]] = true
+				} else if button := `>` + map[string]string{"en": "Resend", "th": "ส่งอีกครั้ง"}[lang] + `<span class="visually-hidden">: invited@example.com`; !strings.Contains(body, button) {
+					t.Error("no Resend button")
+				}
 				if asks := strings.Contains(m[2], "data-ask="); asks != (m[3] != "resend") {
 					t.Errorf("%s asks first: %v", m[3], asks)
 				}
 			}
-			if len(items) != 7 || len(forms) != 7 {
-				t.Fatalf("%d items, %d forms, want 7", len(items), len(forms))
+			if len(items) != 6 || len(forms) != 6 {
+				t.Fatalf("%d items, %d forms, want 6", len(items), len(forms))
 			}
 			for id := range items {
 				if !forms[id] {

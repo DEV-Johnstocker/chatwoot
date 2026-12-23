@@ -21,7 +21,6 @@ func init() {
 		"Last seen":                              "ใช้งานล่าสุด",
 		"Invited":                                "รอตอบรับ",
 		"Resend":                                 "ส่งอีกครั้ง",
-		"Resend invitation":                      "ส่งคำเชิญอีกครั้ง",
 		"More for %s":                            "ตัวเลือกเพิ่มเติมสำหรับ%s",
 		"Remove %s?":                             "นำ%sออก?",
 		"Disable %s?":                            "ปิดการใช้งาน%s?",
