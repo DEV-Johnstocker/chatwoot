@@ -1,8 +1,11 @@
 package desk
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
@@ -85,6 +88,17 @@ type sends struct {
 	mu  sync.Mutex
 	m   map[[32]byte]inbox.SendState
 	err error
+	// endErr answers EndSend, which then notes nothing.
+	endErr error
+}
+
+func (s *sends) SendStateOf(_ context.Context, k [32]byte) (inbox.SendState, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.err != nil {
+		return "", s.err
+	}
+	return cmp.Or(s.m[k], inbox.ToSend), nil
 }
 
 func (s *sends) BeginSend(_ context.Context, k [32]byte) (inbox.SendState, error) {
@@ -103,6 +117,9 @@ func (s *sends) BeginSend(_ context.Context, k [32]byte) (inbox.SendState, error
 func (s *sends) EndSend(_ context.Context, k [32]byte, st inbox.SendState) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.endErr != nil {
+		return s.endErr
+	}
 	if s.m[k] = st; st == inbox.NotSent {
 		delete(s.m, k)
 	}
@@ -176,7 +193,8 @@ func TestTake_LooksAgain(t *testing.T) {
 	}{
 		"no answer, but done":     {true, lost, nil, nil},
 		"no answer, not done":     {false, lost, nil, ErrUnsure},
-		"refused":                 {false, &chatwoot.APIError{Status: 422}, nil, nil},
+		"refused":                 {false, &chatwoot.APIError{Status: 404}, nil, nil},
+		"failed on the way":       {false, &chatwoot.APIError{Status: 422}, nil, ErrUnsure},
 		"a colleague right after": {true, nil, func(r *room) { r.chat.AssigneeID, r.chat.Assignee = nok, "Nok" }, ErrTaken},
 	} {
 		// Arrange
@@ -374,10 +392,27 @@ func TestSend_NoAnswerIsNeverSentAgain(t *testing.T) {
 	}
 }
 
+// Chatwoot answers 422 for whatever goes wrong, also when it has the message.
+func TestSend_AnUnknownFailureIsNotARefusal(t *testing.T) {
+	// Arrange
+	r, d, who := setup(mine)
+	r.err = &chatwoot.APIError{Status: 422, Body: "answer not shown"}
+
+	// Act
+	first := d.Send(context.Background(), who, 42, reply("hello"))
+	r.err = nil
+	again := d.Send(context.Background(), who, 42, reply("hello"))
+
+	// Assert
+	if !errors.Is(first, ErrUnsure) || !errors.Is(again, ErrUnsure) || len(r.wrote) != 1 {
+		t.Fatalf("%v, %v, wrote %v", first, again, r.wrote)
+	}
+}
+
 func TestSend_ARefusedOneCanBeSentAgain(t *testing.T) {
 	// Arrange
 	r, d, who := setup(mine)
-	r.err = &chatwoot.APIError{Status: 422}
+	r.err = &chatwoot.APIError{Status: 422, Body: "Too many messages"}
 	ctx := context.Background()
 
 	// Act
@@ -388,6 +423,56 @@ func TestSend_ARefusedOneCanBeSentAgain(t *testing.T) {
 	// Assert
 	if first == nil || errors.Is(first, ErrUnsure) || again != nil || len(r.wrote) != 2 {
 		t.Fatalf("%v, %v, wrote %v", first, again, r.wrote)
+	}
+}
+
+// A file can take longer than a second request waits for the chat. "Nothing was
+// sent, try again" would be untrue then, and send the customer a second copy.
+func TestSend_TheSameFormWhileTheFirstIsSlow(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		// Arrange
+		r, d, who := setup(mine)
+		r.slow = 2 * time.Minute
+		file := reply("the plan")
+		file.File = &File{Name: "plan.pdf", Type: "a/b", Size: 1, Sum: "s", Body: strings.NewReader("a")}
+		first := make(chan error, 1)
+		go func() { first <- d.Send(context.Background(), who, 42, file) }()
+		time.Sleep(time.Second)
+
+		// Act: the same form, another message, and the same form when the store is away.
+		again := d.Send(context.Background(), who, 42, file)
+		other := d.Send(context.Background(), who, 42, reply("other words"))
+		store := d.Sends.(*sends)
+		store.mu.Lock()
+		store.err = errors.New("database away")
+		store.mu.Unlock()
+		away := d.Send(context.Background(), who, 42, file)
+
+		// Assert
+		if !errors.Is(again, ErrUnsure) || !errors.Is(other, ErrBusy) || !errors.Is(away, ErrUnsure) {
+			t.Errorf("again %v, other %v, away %v", again, other, away)
+		}
+		if err := <-first; err != nil || !slices.Equal(r.wrote, []string{"reply the plan"}) {
+			t.Errorf("first %v, wrote %q", err, r.wrote)
+		}
+	})
+}
+
+func TestSend_ANoteThatIsNotKeptIsLogged(t *testing.T) {
+	// Arrange
+	r, d, who := setup(mine)
+	var log bytes.Buffer
+	d.Logger = slog.New(slog.NewTextHandler(&log, nil))
+	d.Sends = &sends{m: map[[32]byte]inbox.SendState{}, endErr: errors.New("database away")}
+
+	// Act
+	err := d.Send(context.Background(), who, 42, reply("secret words"))
+
+	// Assert: it was sent, and the log has ids only.
+	got := log.String()
+	if err != nil || len(r.wrote) != 1 || !strings.Contains(got, "database away") || strings.Contains(got, "secret") ||
+		!strings.Contains(got, "user_id=1") || !strings.Contains(got, "account_id=3") || !strings.Contains(got, "conversation_id=42") {
+		t.Fatalf("%v, log %q", err, got)
 	}
 }
 

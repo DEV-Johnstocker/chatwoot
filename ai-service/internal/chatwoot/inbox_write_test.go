@@ -2,6 +2,7 @@ package chatwoot
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"mime"
@@ -133,7 +134,7 @@ func TestInboxBot(t *testing.T) {
 // Only when Chatwoot cannot have got a message may it be sent again.
 func TestUnsure(t *testing.T) {
 	ctx := context.Background()
-	for status, want := range map[int]bool{400: false, 401: false, 404: false, 408: true, 413: false, 422: false, 429: false, 500: true, 502: true, 504: true} {
+	for status, want := range map[int]bool{400: false, 401: false, 404: false, 408: true, 413: false, 422: true, 429: false, 500: true, 502: true, 504: true} {
 		// Arrange
 		client, _ := writeServer(t, status, `{"error":"สวัสดี a@example.com"}`)
 
@@ -171,6 +172,42 @@ func TestUnsure(t *testing.T) {
 	// Assert
 	if nobody == nil || Unsure(nobody) || upload == nil || Unsure(upload) || !Unsure(hungUp) || !Unsure(silent) || Unsure(nil) {
 		t.Fatalf("nobody %v, upload %v, hung up %v, silent %v", nobody, upload, hungUp, silent)
+	}
+}
+
+// A refusal in the words of a Thai account, and a failure that came after the
+// message was saved, which Chatwoot answers with the same status.
+func TestUnsure_OnlyAKnownRefusalIsCertain(t *testing.T) {
+	for said, want := range map[string]bool{
+		"Validation failed: Too many messages":                              false,
+		"Validation failed: Attachments file type not supported":            false,
+		"ไม่ผ่านการตรวจสอบ: Too many messages":                              false,
+		"ไม่ผ่านการตรวจสอบ: Attachments file type not supported":            false,
+		"ไม่ผ่านการตรวจสอบ: Attachments file size is too big":               false,
+		"La validation a échoué : Too many messages":                        false,
+		"验证失败：Too many messages":                                            false,
+		"ไม่ผ่านการตรวจสอบ: Content ยาวเกินไป":                              true,
+		"Error connecting to Redis":                                         true,
+		"Too many messages":                                                 true,
+		"a customer wrote: hello, and then: Too many messages":              true,
+		"Validation failed: Too many messages, Content is too long":         true,
+		"PG::Error: " + strings.Repeat("long ", 30) + ": Too many messages": true,
+		"": true,
+	} {
+		// Arrange
+		body, _ := json.Marshal(map[string]string{"error": said})
+		client, _ := writeServer(t, 422, string(body))
+
+		// Act
+		err := client.Post(context.Background(), 3, 42, Outgoing{Text: "a"})
+
+		// Assert
+		if err == nil || Unsure(err) != want || (Why(err) == OtherRefusal) != want {
+			t.Errorf("%q: %v, unsure %v, why %v", said, err, Unsure(err), Why(err))
+		}
+		if strings.Contains(err.Error(), "customer") || strings.Contains(err.Error(), "ไม่ผ่าน") {
+			t.Errorf("%q: its words are kept in %v", said, err)
+		}
 	}
 }
 

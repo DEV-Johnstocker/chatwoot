@@ -1,8 +1,10 @@
 package inbox
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -141,15 +143,12 @@ func TestSends_WhatWasNotSentMayBeSentAgain(t *testing.T) {
 
 	// Act: one is refused, one got no answer, and one's process died.
 	err := errors.Join(db.EndSend(ctx, key, NotSent), db.EndSend(ctx, unsure, MaybeSent))
-	if _, err := db.Pool.Exec(ctx, "UPDATE pronto_inbox_sends SET created_at = now() - interval '6 minutes' WHERE key = $1", died[:]); err != nil {
-		t.Fatal(err)
-	}
 	again, errAgain := db.BeginSend(ctx, key)
 	stillUnsure, errUnsure := db.BeginSend(ctx, unsure)
 	afterDeath, errDied := db.BeginSend(ctx, died)
 
 	// Assert
-	if errors.Join(err, errAgain, errUnsure, errDied) != nil || again != ToSend || stillUnsure != MaybeSent || afterDeath != MaybeSent {
+	if errors.Join(err, errAgain, errUnsure, errDied) != nil || again != ToSend || stillUnsure != MaybeSent || afterDeath != Sending {
 		t.Fatalf("%v %v %v, errors %v", again, stillUnsure, afterDeath, errors.Join(err, errAgain, errUnsure, errDied))
 	}
 }
@@ -172,6 +171,52 @@ func TestSends_AreForgottenAfterMonths(t *testing.T) {
 	var left int
 	if err2 := db.Pool.QueryRow(ctx, "SELECT count(*) FROM pronto_inbox_sends WHERE key = ANY($1)", [][]byte{old[:], recent[:]}).Scan(&left); err2 != nil || err != nil || left != 1 {
 		t.Fatalf("%d left, %v %v", left, err, err2)
+	}
+}
+
+// Tidying up is no reason to stop somebody's message.
+func TestSends_CleaningUpMayFail(t *testing.T) {
+	// Arrange: an old row that cannot be deleted.
+	db := testDB(t)
+	ctx := context.Background()
+	var log bytes.Buffer
+	db.Logger = slog.New(slog.NewTextHandler(&log, nil))
+	old := SendKey(1, 3, 42, "reply", time.Now().String(), "old")
+	run := func(sql string, args ...any) {
+		if _, err := db.Pool.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run("INSERT INTO pronto_inbox_sends (key, state, created_at) VALUES ($1, 'sent', now() - interval '91 days')", old[:])
+	run("CREATE FUNCTION no_delete() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'locked'; END $$")
+	run("CREATE TRIGGER no_delete BEFORE DELETE ON pronto_inbox_sends FOR EACH ROW EXECUTE FUNCTION no_delete()")
+	t.Cleanup(func() { run("DROP FUNCTION no_delete CASCADE") })
+
+	// Act
+	state, err := db.BeginSend(ctx, SendKey(1, 3, 42, "reply", time.Now().String(), "new"))
+
+	// Assert
+	if state != ToSend || err != nil || !strings.Contains(log.String(), "locked") {
+		t.Fatalf("%v %v, log %q", state, err, log.String())
+	}
+}
+
+func TestSends_Lookup(t *testing.T) {
+	// Arrange
+	db := testDB(t)
+	ctx := context.Background()
+	key := SendKey(1, 3, 42, "reply", time.Now().String(), "looked up")
+
+	// Act: looking begins nothing.
+	before, err := db.SendStateOf(ctx, key)
+	begun, err2 := db.BeginSend(ctx, key)
+	during, err3 := db.SendStateOf(ctx, key)
+	err4 := db.EndSend(ctx, key, Sent)
+	after, err5 := db.SendStateOf(ctx, key)
+
+	// Assert
+	if errors.Join(err, err2, err3, err4, err5) != nil || before != ToSend || begun != ToSend || during != Sending || after != Sent {
+		t.Fatalf("%v %v %v %v, %v", before, begun, during, after, errors.Join(err, err2, err3, err4, err5))
 	}
 }
 

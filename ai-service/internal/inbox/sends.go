@@ -1,10 +1,12 @@
 package inbox
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
+	"log/slog"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -16,17 +18,15 @@ type SendState string
 // The states. Only ToSend may be sent, by whoever got it.
 const (
 	ToSend    SendState = "send"
-	Sending   SendState = "sending" // another request is at it
+	Sending   SendState = "sending" // another request is at it, or died at it
 	Sent      SendState = "sent"
 	MaybeSent SendState = "unsure" // no answer came: Chatwoot may have it
 	NotSent   SendState = "refused"
 )
 
 const (
-	// abandoned is longer than any send takes: who began it is gone, and
-	// nobody knows how far it came.
-	abandoned = 5 * time.Minute
 	keepSends = 90 * 24 * time.Hour
+	tidyTime  = 2 * time.Second
 )
 
 // SendKey names one message: who sends it where, the random part of the form
@@ -47,19 +47,35 @@ func SendKey(person, acct, chat int64, parts ...string) [32]byte {
 // BeginSend is ToSend for the first who asks. Everybody after them learns how it
 // went.
 func (p *Postgres) BeginSend(ctx context.Context, key [32]byte) (SendState, error) {
-	if _, err := p.Pool.Exec(ctx, "DELETE FROM pronto_inbox_sends WHERE created_at < now() - make_interval(secs => $1)", keepSends.Seconds()); err != nil {
-		return "", err
-	}
+	p.forgetOldSends(ctx)
 	var state SendState
 	err := p.Pool.QueryRow(ctx, `INSERT INTO pronto_inbox_sends (key, state) VALUES ($1, 'sending')
 		ON CONFLICT (key) DO NOTHING RETURNING 'send'`, key[:]).Scan(&state)
 	if err == nil || !errors.Is(err, pgx.ErrNoRows) {
 		return state, err
 	}
-	err = p.Pool.QueryRow(ctx, `SELECT CASE WHEN state = 'sending' AND created_at < now() - make_interval(secs => $2) THEN 'unsure' ELSE state END
-		FROM pronto_inbox_sends WHERE key = $1`, key[:], abandoned.Seconds()).Scan(&state)
-	if errors.Is(err, pgx.ErrNoRows) { // refused just now: the person sees that, and may try again
-		return Sending, nil
+	if state, err = p.SendStateOf(ctx, key); state == ToSend { // refused just now: the person sees that, and may try again
+		return Sending, err
+	}
+	return state, err
+}
+
+// forgetOldSends only tidies up, so it neither stops a message nor holds one up
+// for long.
+func (p *Postgres) forgetOldSends(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, tidyTime)
+	defer cancel()
+	if _, err := p.Pool.Exec(ctx, "DELETE FROM pronto_inbox_sends WHERE created_at < now() - make_interval(secs => $1)", keepSends.Seconds()); err != nil {
+		cmp.Or(p.Logger, slog.Default()).Warn("inbox: old sends not cleaned up", "error", err)
+	}
+}
+
+// SendStateOf is BeginSend without beginning: ToSend when nobody has.
+func (p *Postgres) SendStateOf(ctx context.Context, key [32]byte) (SendState, error) {
+	var state SendState
+	err := p.Pool.QueryRow(ctx, "SELECT state FROM pronto_inbox_sends WHERE key = $1", key[:]).Scan(&state)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ToSend, nil
 	}
 	return state, err
 }

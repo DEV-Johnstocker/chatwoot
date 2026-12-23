@@ -15,9 +15,11 @@
 package desk
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"sync"
 	"time"
 
@@ -115,6 +117,7 @@ type File struct {
 
 // Sends remembers which messages were sent (inbox.Postgres).
 type Sends interface {
+	SendStateOf(ctx context.Context, key [32]byte) (inbox.SendState, error)
 	BeginSend(ctx context.Context, key [32]byte) (inbox.SendState, error)
 	EndSend(ctx context.Context, key [32]byte, state inbox.SendState) error
 }
@@ -132,7 +135,8 @@ const (
 type Desk struct {
 	Sends Sends
 	// Turns shares Chatwoot's threads; nil for no limit.
-	Turns *turns.Pool
+	Turns  *turns.Pool
+	Logger *slog.Logger // nil for the default one
 
 	mu    sync.Mutex
 	locks map[place]*lock
@@ -366,12 +370,12 @@ func (d *Desk) Send(ctx context.Context, w Who, chat int64, m Message) error {
 	if err := m.check(); err != nil {
 		return err
 	}
+	key := m.key(w, chat)
 	unlock, err := d.lock(ctx, place{w.Account, chat})
 	if err != nil {
-		return err
+		return d.whileBusy(ctx, key, err)
 	}
 	defer unlock()
-	key := m.key(w, chat)
 	state, err := d.Sends.BeginSend(ctx, key)
 	switch {
 	case err != nil:
@@ -396,8 +400,25 @@ func (d *Desk) Send(ctx context.Context, w Who, chat int64, m Message) error {
 	ending, cancel := context.WithTimeout(context.WithoutCancel(ctx), endLimit)
 	defer cancel()
 	// A row that cannot be changed reads as unsure later, which sends nothing.
-	_ = d.Sends.EndSend(ending, key, state)
+	if failed := d.Sends.EndSend(ending, key, state); failed != nil {
+		cmp.Or(d.Logger, slog.Default()).Error("inbox: how a message went was not kept",
+			"user_id", w.Person, "account_id", w.Account, "conversation_id", chat, "error", failed)
+	}
 	return err
+}
+
+// whileBusy is what to say when the chat did not become free: the message may be
+// on its way from the same form, and then "nothing was sent" is not true.
+func (d *Desk) whileBusy(ctx context.Context, key [32]byte, busy error) error {
+	switch state, err := d.Sends.SendStateOf(ctx, key); {
+	case err != nil:
+		return errors.Join(ErrUnsure, err)
+	case state == inbox.Sent:
+		return ErrAlready
+	case state != inbox.ToSend:
+		return ErrUnsure
+	}
+	return busy
 }
 
 func (m Message) check() error {

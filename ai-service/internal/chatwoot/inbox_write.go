@@ -16,7 +16,10 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/textproto"
+	"regexp"
+	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/inbox"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/liquid"
@@ -111,14 +114,17 @@ func (c *Client) Post(ctx context.Context, accountID, chatID int64, m Outgoing) 
 var errNotSent = errors.New("not sent")
 
 // Unsure reports whether Chatwoot may have done what was asked although the
-// answer is an error: none came, or it failed on the way.
+// answer is an error: none came, or it failed on the way. Chatwoot answers 422
+// for every failure of a message, also for one after it was saved, so that is a
+// refusal only in the words of one that comes before (notTaken).
 func Unsure(err error) bool {
 	if err == nil || errors.Is(err, errNotSent) {
 		return false
 	}
 	var refused *APIError
 	if errors.As(err, &refused) {
-		return refused.Status >= http.StatusInternalServerError || refused.Status == http.StatusRequestTimeout
+		return refused.Status >= http.StatusInternalServerError || refused.Status == http.StatusRequestTimeout ||
+			refused.Status == http.StatusUnprocessableEntity && !slices.Contains(refusedMessages, refused.Body)
 	}
 	return true
 }
@@ -135,10 +141,27 @@ const (
 )
 
 const (
-	tooManyMessages = "Validation failed: Too many messages"
-	wrongFileType   = "Validation failed: Attachments file type not supported"
-	fileTooBig      = "Validation failed: Attachments file size is too big"
+	tooManyMessages = "Too many messages"
+	wrongFileType   = "Attachments file type not supported"
+	fileTooBig      = "Attachments file size is too big"
 )
+
+var (
+	refusedMessages = []string{tooManyMessages, wrongFileType, fileTooBig}
+	// Chatwoot puts "Validation failed:" before them in the account's language
+	// and leaves the rest in English. A language that writes it without a colon
+	// is not known here, which makes the message uncertain, not lost.
+	validation = regexp.MustCompile(`^[^:：]{1,60}[:：] ?(` + strings.Join(refusedMessages, "|") + `)$`)
+)
+
+// notTaken is why Chatwoot refused a message before saving it, "" when these are
+// other words.
+func notTaken(said string) string {
+	if m := validation.FindStringSubmatch(said); m != nil {
+		return m[1]
+	}
+	return ""
+}
 
 // Why reads a refusal.
 func Why(err error) Refusal {

@@ -73,6 +73,9 @@ var chatInPath = regexp.MustCompile(`/conversations/(\d+)`)
 
 type noSends struct{}
 
+func (noSends) SendStateOf(context.Context, [32]byte) (inbox.SendState, error) {
+	return inbox.ToSend, nil
+}
 func (noSends) BeginSend(context.Context, [32]byte) (inbox.SendState, error) {
 	return inbox.ToSend, nil
 }

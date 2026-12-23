@@ -6,6 +6,7 @@ package chatwoot
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -32,8 +33,8 @@ const notPermissible = "Non permissible resource"
 
 // kept are the only refusals whose words are kept. The second and third are
 // Chatwoot's for a record that is not there: Rails' own, which the Platform API
-// uses, and the one of its other controllers. The rest are for messages.
-var kept = []string{notPermissible, "Not Found", "Resource could not be found", tooManyMessages, wrongFileType, fileTooBig}
+// uses, and the one of its other controllers. notTaken adds those for messages.
+var kept = []string{notPermissible, "Not Found", "Resource could not be found"}
 
 const notShown = "answer not shown"
 
@@ -238,7 +239,7 @@ func ask(ctx context.Context, hc *http.Client, baseURL, token, method, path stri
 		_ = json.NewDecoder(limited).Decode(&refusal)
 		said := strings.TrimSpace(refusal.Error)
 		if !slices.Contains(kept, said) {
-			said = notShown
+			said = cmp.Or(notTaken(said), notShown)
 		}
 		return &APIError{Path: path, Status: resp.StatusCode, Body: said}
 	}

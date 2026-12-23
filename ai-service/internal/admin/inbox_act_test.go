@@ -81,6 +81,15 @@ type memSends struct {
 	m  map[[32]byte]inbox.SendState
 }
 
+func (s *memSends) SendStateOf(_ context.Context, k [32]byte) (inbox.SendState, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if st, ok := s.m[k]; ok {
+		return st, nil
+	}
+	return inbox.ToSend, nil
+}
+
 func (s *memSends) BeginSend(_ context.Context, k [32]byte) (inbox.SendState, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -528,7 +537,9 @@ func TestSend_FailedKeepsTheText(t *testing.T) {
 	}{
 		"no answer":   {-1, "", 502, "It is not certain that your message was sent. Look for it in the chat before you send it again."},
 		"server":      {500, "", 502, "It is not certain that your message was sent."},
-		"refused":     {422, `{"error":"customer words"}`, 502, "Your message was not sent. Try again in a moment."},
+		"failed":      {422, `{"error":"customer words"}`, 502, "It is not certain that your message was sent."},
+		"refused":     {400, `{"error":"customer words"}`, 502, "Your message was not sent. Try again in a moment."},
+		"thai":        {422, `{"error":"ไม่ผ่านการตรวจสอบ: Too many messages"}`, 429, "Very many messages were sent in this chat."},
 		"too many":    {422, `{"error":"Validation failed: Too many messages"}`, 429, "Very many messages were sent in this chat. Yours was not sent. Wait a minute and try again."},
 		"not allowed": {401, `{"error":"You are not authorized to do this action"}`, 403, "You cannot write in this channel. Ask the Pronto team."},
 	} {

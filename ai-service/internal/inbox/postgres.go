@@ -3,6 +3,7 @@ package inbox
 import (
 	"context"
 	"errors"
+	"log/slog"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -11,7 +12,10 @@ import (
 // Postgres reads who a person is in Chatwoot, whose row internal/identity makes
 // when they first act; looking at the Inbox never makes one. It also remembers
 // which messages were sent (sends.go).
-type Postgres struct{ Pool *pgxpool.Pool }
+type Postgres struct {
+	Pool   *pgxpool.Pool
+	Logger *slog.Logger // nil for the default one
+}
 
 // ChatUser is the person's Chatwoot user, or 0 when they have none yet.
 func (p *Postgres) ChatUser(ctx context.Context, person int64) (int64, error) {

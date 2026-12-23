@@ -894,7 +894,7 @@ func adminInbox(cfg config.Config, profiles *profile.Postgres, stages *leads.Pos
 		page.Users = &inbox.Postgres{Pool: profiles.Pool}
 		page.Quotes = &inventory.Postgres{Pool: profiles.Pool}
 		// Without a database nothing could tell a message that was sent already.
-		page.Desk = &desk.Desk{Sends: &inbox.Postgres{Pool: profiles.Pool}, Turns: pool}
+		page.Desk = &desk.Desk{Sends: &inbox.Postgres{Pool: profiles.Pool, Logger: logger}, Turns: pool, Logger: logger}
 	}
 	return page
 }
