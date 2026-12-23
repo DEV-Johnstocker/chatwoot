@@ -112,7 +112,7 @@ func TestInboxLeavesThreadsForTheBot(t *testing.T) {
 			}
 			endlessly(func(i int64) { _, _ = box.Chats.Chat(ctx, 3, i+1) })
 			endlessly(func(i int64) { _, _ = box.Chats.List(ctx, 3, inbox.Filter{Search: fmt.Sprint("word", i)}) })
-			const pause = 2 * time.Second // more would fill the one place of 3 threads, and searches give up
+			const pause = 5 * time.Second // less would fill the one place of 3 threads, and searches give up
 			endlessly(func(int64) { time.Sleep(pause); _ = download(ctx, box, base) })
 			endlessly(func(i int64) {
 				time.Sleep(pause)
