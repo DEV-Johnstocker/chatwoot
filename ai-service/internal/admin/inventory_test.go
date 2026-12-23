@@ -30,7 +30,8 @@ type fakeInventory struct {
 	writes      []string
 	imported    []inventory.Item
 	actors      []string
-	calls       int // every call, reads included
+	calls       int       // every call, reads included
+	since       time.Time // what Rejections was asked for
 }
 
 func (f *fakeInventory) Collections(_ context.Context, acct int64) ([]inventory.Collection, error) {
@@ -66,7 +67,7 @@ func (f *fakeInventory) UpdateCollection(_ context.Context, acct int64, c invent
 		}
 		items, _ := f.Items(context.Background(), acct, c.ID)
 		if old.SizeUnit != c.SizeUnit && len(items) > 0 {
-			return inventory.Collection{}, fmt.Errorf("%w: the size unit can only change before any items are added", inventory.ErrInvalid)
+			return inventory.Collection{}, inventory.ErrUnitLocked
 		}
 		c.AccountID = acct
 		f.collections[i] = c
@@ -117,6 +118,9 @@ func (f *fakeInventory) Propose(_ context.Context, acct, plotID, price int64, no
 	if i < 0 {
 		return inventory.Proposal{}, inventory.ErrNotFound
 	}
+	if f.items[i].PriceBaht == price {
+		return inventory.Proposal{}, inventory.ErrSamePrice
+	}
 	pr := inventory.Proposal{ID: int64(len(f.proposals) + 1), AccountID: acct, ItemID: plotID, ItemCode: f.items[i].Code,
 		OldPrice: f.items[i].PriceBaht, NewPrice: price, Note: note, ProposedBy: actor, Status: inventory.ProposalPending, ProposedAt: time.Now()}
 	f.proposals = append(f.proposals, pr)
@@ -146,9 +150,32 @@ func (f *fakeInventory) decide(acct, id int64, actor string, confirm bool) error
 	return inventory.ErrNotFound
 }
 
-func (f *fakeInventory) Confirm(_ context.Context, acct, id int64, actor string) error {
+func (f *fakeInventory) Confirm(_ context.Context, acct, id int64, actor string, checked bool) (inventory.Proposal, error) {
 	f.calls++
-	return f.decide(acct, id, actor, true)
+	var found inventory.Proposal
+	for _, pr := range f.proposals {
+		if pr.AccountID != acct || pr.ID != id {
+			continue
+		}
+		found = pr
+		_, _, big := inventory.PriceMove(pr.OldPrice, pr.NewPrice)
+		if own := strings.EqualFold(pr.ProposedBy, actor); big && !checked && !own && pr.Status == inventory.ProposalPending {
+			return inventory.Proposal{}, inventory.ErrCheckPrice
+		}
+	}
+	return found, f.decide(acct, id, actor, true)
+}
+
+func (f *fakeInventory) Rejections(_ context.Context, acct int64, since time.Time) ([]inventory.Proposal, error) {
+	f.calls++
+	f.since = since
+	var out []inventory.Proposal
+	for _, pr := range f.proposals {
+		if pr.AccountID == acct && pr.Status == inventory.ProposalRejected && !strings.EqualFold(pr.ProposedBy, pr.DecidedBy) {
+			out = append(out, pr)
+		}
+	}
+	return out, nil
 }
 
 func (f *fakeInventory) Reject(_ context.Context, acct, id int64, actor string) error {
@@ -698,7 +725,7 @@ func TestInventory_CarBranchUsesCarWords(t *testing.T) {
 
 	// Act
 	en := serve(mux, gapGet("/admin/inventory?account=3&collection=3")).Body.String()
-	thReq := gapGet("/admin/inventory?account=3&collection=3&done=status&n=2")
+	thReq := gapGet("/admin/inventory?account=3&collection=3&done=imported&n=2")
 	thReq.Header.Set("Accept-Language", "th")
 	th := serve(mux, thReq).Body.String()
 
@@ -716,7 +743,7 @@ func TestInventory_CarBranchUsesCarWords(t *testing.T) {
 			t.Errorf("car page shows %q", unwanted)
 		}
 	}
-	for _, want := range []string{"เลขไมล์ (กม.)", "รุ่น Civic", "รถทั้งหมด", "เปลี่ยนสถานะแล้ว 2 คัน", "รหัสรถ"} {
+	for _, want := range []string{"เลขไมล์ (กม.)", "รุ่น Civic", "รถทั้งหมด", "นำเข้าแล้ว 2 คัน", "รหัสรถ"} {
 		if !strings.Contains(th, want) {
 			t.Errorf("Thai page lacks %q", want)
 		}

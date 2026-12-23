@@ -39,6 +39,8 @@ type Store struct {
 	ListErr    error // List fails with it
 	LinkErr    error // NewLink fails with it
 	EmailsErr  error // Emails and ClientEmails fail with it
+
+	EmailsTimed bool // the last ClientEmails call had a time limit
 }
 
 type Person struct {
@@ -156,9 +158,10 @@ func (m *Store) Emails(_ context.Context, ids []int64) (map[int64]string, error)
 	return out, nil
 }
 
-func (m *Store) ClientEmails(_ context.Context, emails []string) ([]string, error) {
+func (m *Store) ClientEmails(ctx context.Context, emails []string) ([]string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	_, m.EmailsTimed = ctx.Deadline()
 	if m.EmailsErr != nil {
 		return nil, m.EmailsErr
 	}

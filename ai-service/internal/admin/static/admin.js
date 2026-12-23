@@ -73,18 +73,34 @@
   }
 
   // <p role="status" data-picked="NAME" data-text="{n} selected" hidden> in a
-  // form counts the form's ticked boxes of that name, wherever they are.
+  // form counts the form's ticked boxes of that name, wherever they are. The
+  // form's button stands out only once there is something to send; it works
+  // before that too, and the page then says what is missing.
   for (const count of document.querySelectorAll('[data-picked]')) {
     const form = count.closest('form');
+    const button = form.querySelector('button[type=submit]');
     const show = () => {
       const n = [...form.elements].filter((box) => box.name === count.dataset.picked && box.checked).length;
       const text = count.dataset.text.replace('{n}', String(n));
       if (count.textContent !== text) count.textContent = text; // else it is read out again
+      button.classList.toggle('primary', n > 0);
     };
     show();
     count.hidden = false;
     document.addEventListener('change', show);
     window.addEventListener('pageshow', show); // Back brings the ticks back
+  }
+
+  // The bar that stays at the bottom of the window (.bulk-bar): tell the items
+  // above it how tall it is, so a focused one is scrolled clear of it. A bar
+  // that would fill most of the window (large text) does not stay.
+  for (const bar of document.querySelectorAll('.pick-area .bulk-bar')) {
+    const fit = () => {
+      bar.closest('.pick-area').style.setProperty('--bar', bar.offsetHeight + 'px');
+      bar.classList.toggle('tall', bar.offsetHeight > window.innerHeight * 0.4);
+    };
+    new ResizeObserver(fit).observe(bar);
+    window.addEventListener('resize', fit);
   }
 
   // <textarea data-enter-send>: Enter sends the form, Shift+Enter adds a new
@@ -284,6 +300,8 @@
     .filter((form) => form.querySelector(fillable));
   const drawn = new Map(savingForms.map((form) => [form, fieldsOf(form)]));
   const formAfter = (alert) => {
+    const own = alert.closest('form');
+    if (own) return savingForms.includes(own) ? own : undefined;
     const area = alert.closest('section, .card') || alert.parentElement;
     return savingForms.find((form) => area.contains(form) && (alert.compareDocumentPosition(form) & Node.DOCUMENT_POSITION_FOLLOWING));
   };
@@ -334,7 +352,7 @@
   const dropDoneFromAddress = () => {
     const address = new URL(location.href);
     if (!address.searchParams.has('done') && !address.searchParams.has('saved')) return;
-    for (const key of ['done', 'saved', 'chunks', 'count', 'outcome']) address.searchParams.delete(key);
+    for (const key of ['done', 'saved', 'chunks', 'count', 'outcome', 'items', 'to', 'n']) address.searchParams.delete(key);
     history.replaceState(history.state, '', address);
   };
   const floatIfOutOfSight = () => {

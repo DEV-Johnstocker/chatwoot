@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/knowledge"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -182,9 +183,9 @@ func TestPostgres_PriceChangeNeedsASecondPerson(t *testing.T) {
 	}
 
 	// Act
-	selfErr := db.Confirm(ctx, acctA, pr.ID, staff)
+	_, selfErr := db.Confirm(ctx, acctA, pr.ID, staff, false)
 	before, _ := db.Item(ctx, acctA, p.ID)
-	okErr := db.Confirm(ctx, acctA, pr.ID, boss)
+	_, okErr := db.Confirm(ctx, acctA, pr.ID, boss, false)
 	after, _ := db.Item(ctx, acctA, p.ID)
 	list, _ := db.Proposals(ctx, acctA, ProposalConfirmed)
 	ev, _ := db.Events(ctx, acctA, p.ID, 10)
@@ -204,6 +205,159 @@ func TestPostgres_PriceChangeNeedsASecondPerson(t *testing.T) {
 	}
 }
 
+func TestPostgres_BigPriceChangeNeedsTheTick(t *testing.T) {
+	// The item costs 390,000: 30% of it is exactly 117,000.
+	cases := map[string]struct {
+		price int64
+		big   bool
+	}{
+		"29% down":         {276900, false},
+		"just under, down": {273001, false},
+		"30% down":         {273000, true},
+		"a zero lost":      {39000, true},
+		"to nothing":       {0, true},
+		"29% up":           {503100, false},
+		"just under, up":   {506999, false},
+		"30% up":           {507000, true},
+		"a zero too many":  {3900000, true},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			db := openDB(t)
+			// Arrange
+			ctx := context.Background()
+			p := seed(t, db, acctA)
+			pr, err := db.Propose(ctx, acctA, p.ID, c.price, "", staff)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			// Act
+			_, plainErr := db.Confirm(ctx, acctA, pr.ID, boss, false)
+			after, _ := db.Item(ctx, acctA, p.ID)
+			pending, _ := db.Proposals(ctx, acctA, ProposalPending)
+			ev, _ := db.Events(ctx, acctA, p.ID, 10)
+
+			// Assert
+			if !c.big {
+				if plainErr != nil || after.PriceBaht != c.price || len(pending) != 0 {
+					t.Fatalf("err %v, price %d, waiting %d", plainErr, after.PriceBaht, len(pending))
+				}
+				return
+			}
+			if !errors.Is(plainErr, ErrCheckPrice) {
+				t.Fatalf("err %v, want ErrCheckPrice", plainErr)
+			}
+			if after.PriceBaht != p.PriceBaht || after.Version != p.Version || after.UpdatedBy != p.UpdatedBy || len(ev) != 1 ||
+				len(pending) != 1 || pending[0].ID != pr.ID || pending[0].DecidedBy != "" {
+				t.Fatalf("refused, but something changed: item %+v, waiting %+v, events %+v", after, pending, ev)
+			}
+			done, tickErr := db.Confirm(ctx, acctA, pr.ID, boss, true)
+			after, _ = db.Item(ctx, acctA, p.ID)
+			if tickErr != nil || after.PriceBaht != c.price || done.ItemID != p.ID {
+				t.Fatalf("with the tick: err %v, price %d, proposal %+v", tickErr, after.PriceBaht, done)
+			}
+		})
+	}
+}
+
+func TestPostgres_TheTickOpensNothingElse(t *testing.T) {
+	db := openDB(t)
+	// Arrange
+	ctx := context.Background()
+	p := seed(t, db, acctA)
+	pr, err := db.Propose(ctx, acctA, p.ID, 39000, "", staff)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Act: the proposer, the shared password and another business, all ticked.
+	_, own := db.Confirm(ctx, acctA, pr.ID, " Staff@Example.com", true)
+	_, shared := db.Confirm(ctx, acctA, pr.ID, SharedActor, true)
+	_, other := db.Confirm(ctx, acctB, pr.ID, boss, true)
+	after, _ := db.Item(ctx, acctA, p.ID)
+	pending, _ := db.Proposals(ctx, acctA, ProposalPending)
+	ev, _ := db.Events(ctx, acctA, p.ID, 10)
+
+	// Assert
+	if !errors.Is(own, ErrOwnProposal) || !errors.Is(shared, ErrNoPerson) || !errors.Is(other, ErrNotFound) {
+		t.Fatalf("own %v, shared %v, other %v", own, shared, other)
+	}
+	if after.PriceBaht != 390000 || len(pending) != 1 || len(ev) != 1 {
+		t.Fatalf("something changed: price %d, waiting %d, events %d", after.PriceBaht, len(pending), len(ev))
+	}
+}
+
+func TestPostgres_RejectionsAreRecentNewestAndNotWithdrawn(t *testing.T) {
+	db := openDB(t)
+	// Arrange: each item's proposals in order; "since" is 14 days ago.
+	ctx := context.Background()
+	first := seed(t, db, acctA)
+	theirs := seed(t, db, acctB)
+	item := func(code string) int64 {
+		it, err := db.AddItem(ctx, acctA, Item{CollectionID: first.CollectionID, Code: code, Size: 50, PriceBaht: 390000, Status: StatusAvailable}, staff)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return it.ID
+	}
+	propose := func(acct, id, price int64) int64 {
+		pr, err := db.Propose(ctx, acct, id, price, "", staff)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pr.ID
+	}
+	must := func(err error) {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	rejected, withdrawn, again, confirmed, old := first.ID, item("withdrawn"), item("again"), item("confirmed"), item("old")
+	must(db.Reject(ctx, acctA, propose(acctA, rejected, 400000), boss))
+	must(db.Reject(ctx, acctA, propose(acctA, rejected, 410000), boss))
+	must(db.Withdraw(ctx, acctA, propose(acctA, withdrawn, 400000), " STAFF@example.com"))
+	must(db.Reject(ctx, acctA, propose(acctA, again, 400000), boss))
+	propose(acctA, again, 420000)
+	must(db.Reject(ctx, acctA, propose(acctA, confirmed, 400000), boss))
+	_, err := db.Confirm(ctx, acctA, propose(acctA, confirmed, 420000), boss, false)
+	must(err)
+	oldID := propose(acctA, old, 400000)
+	must(db.Reject(ctx, acctA, oldID, boss))
+	_, err = db.Pool.Exec(ctx, `UPDATE inventory_price_proposals SET decided_at = now() - interval '15 days' WHERE id = $1`, oldID)
+	must(err)
+	must(db.Reject(ctx, acctB, propose(acctB, theirs.ID, 400000), boss))
+
+	// Act
+	got, err := db.Rejections(ctx, acctA, time.Now().Add(-14*24*time.Hour))
+
+	// Assert
+	if err != nil || len(got) != 1 || got[0].ItemID != rejected || got[0].NewPrice != 410000 || got[0].DecidedBy != boss || got[0].DecidedAt.IsZero() {
+		t.Fatalf("err %v, rejections %+v", err, got)
+	}
+}
+
+func TestPriceMove(t *testing.T) {
+	cases := []struct {
+		old, new, percent int64
+		up, big           bool
+	}{
+		{100, 71, 29, false, false}, {100, 70, 30, false, true}, {100, 129, 29, true, false}, {100, 130, 30, true, true},
+		{1000, 701, 29, false, false}, {2900000, 290000, 90, false, true}, {3000000, 2090000, 30, false, true},
+		{290000, 2900000, 900, true, true}, {100, 100, 0, false, false}, {0, 0, 0, false, false}, {0, 5, 0, true, true},
+		{1, 1e12, 99999999999900, true, true},
+	}
+	for _, c := range cases {
+		// Act
+		percent, up, big := PriceMove(c.old, c.new)
+
+		// Assert
+		if percent != c.percent || up != c.up || big != c.big {
+			t.Errorf("%d to %d: %d%% up %v big %v, want %d%% %v %v", c.old, c.new, percent, up, big, c.percent, c.up, c.big)
+		}
+	}
+}
+
 func TestPostgres_ConfirmIsOnceAndScoped(t *testing.T) {
 	db := openDB(t)
 	// Arrange
@@ -212,9 +366,9 @@ func TestPostgres_ConfirmIsOnceAndScoped(t *testing.T) {
 	pr, _ := db.Propose(ctx, acctA, p.ID, 420000, "", staff)
 
 	// Act
-	otherErr := db.Confirm(ctx, acctB, pr.ID, boss)
-	first := db.Confirm(ctx, acctA, pr.ID, boss)
-	second := db.Confirm(ctx, acctA, pr.ID, boss)
+	_, otherErr := db.Confirm(ctx, acctB, pr.ID, boss, false)
+	_, first := db.Confirm(ctx, acctA, pr.ID, boss, false)
+	_, second := db.Confirm(ctx, acctA, pr.ID, boss, false)
 	reject := db.Reject(ctx, acctA, pr.ID, boss)
 
 	// Assert
@@ -253,7 +407,7 @@ func TestPostgres_ProposeRefusesSamePriceAndOtherBusiness(t *testing.T) {
 	open, _ := db.Proposals(ctx, acctA, ProposalPending)
 
 	// Assert
-	if !errors.Is(same, ErrInvalid) || !errors.Is(other, ErrNotFound) || !errors.Is(negative, ErrInvalid) || !errors.Is(nobody, ErrInvalid) || len(open) != 0 {
+	if !errors.Is(same, ErrSamePrice) || !errors.Is(same, ErrInvalid) || !errors.Is(other, ErrNotFound) || !errors.Is(negative, ErrInvalid) || !errors.Is(nobody, ErrInvalid) || len(open) != 0 {
 		t.Fatalf("same %v other %v negative %v nobody %v open %d", same, other, negative, nobody, len(open))
 	}
 }
@@ -315,7 +469,7 @@ func TestPostgres_WithdrawRefusedChangesNothing(t *testing.T) {
 		"nobody":           {db.Withdraw(ctx, acctA, pr.ID, " "), ErrInvalid},
 	}
 	open, _ := db.Proposals(ctx, acctA, ProposalPending)
-	confirmed := db.Confirm(ctx, acctA, pr.ID, boss)
+	_, confirmed := db.Confirm(ctx, acctA, pr.ID, boss, false)
 	late := db.Withdraw(ctx, acctA, pr.ID, staff)
 	got, _ := db.Item(ctx, acctA, p.ID)
 	list, _ := db.Proposals(ctx, acctA, ProposalConfirmed)
@@ -346,7 +500,7 @@ func TestPostgres_ConfirmOfAnOutdatedProposalIsStale(t *testing.T) {
 	}
 
 	// Act
-	err := db.Confirm(ctx, acctA, pr.ID, boss)
+	_, err := db.Confirm(ctx, acctA, pr.ID, boss, false)
 	got, _ := db.Item(ctx, acctA, p.ID)
 	stale, _ := db.Proposals(ctx, acctA, ProposalStale)
 
@@ -586,7 +740,7 @@ func TestPostgres_SharedPasswordCannotProposeOrConfirm(t *testing.T) {
 
 	// Act
 	_, proposeErr := db.Propose(ctx, acctA, p.ID, 1, "", " Admin Password ")
-	confirmErr := db.Confirm(ctx, acctA, pr.ID, SharedActor)
+	_, confirmErr := db.Confirm(ctx, acctA, pr.ID, SharedActor, false)
 	after, _ := db.Item(ctx, acctA, p.ID)
 	open, _ := db.Proposals(ctx, acctA, ProposalPending)
 

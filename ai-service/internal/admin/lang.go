@@ -112,6 +112,15 @@ func (h *Handler) dayIn(lang string, t time.Time) string {
 	return fmt.Sprintf("%d %s %d", t.Day(), thaiMonths[t.Month()-1], t.Year()+543)
 }
 
+// dayMonthIn is a day of the last weeks, without the year: "23 Dec", "23 ธ.ค.".
+func (h *Handler) dayMonthIn(lang string, t time.Time) string {
+	t = t.In(h.loc())
+	if lang != langTH {
+		return t.Format("2 Jan")
+	}
+	return fmt.Sprintf("%d %s", t.Day(), thaiMonths[t.Month()-1])
+}
+
 // whenIn is a date and time.
 func (h *Handler) whenIn(lang string, t time.Time) string {
 	if lang != langTH {
