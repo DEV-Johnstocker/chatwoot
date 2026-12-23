@@ -76,6 +76,7 @@ func inventoryForm(action string) []string {
 // appPaths are the pages of the client address.
 var appPaths = []string{"/", "/admin", "/admin/inventory", "/admin/static/admin.js", "/admin/theme", "/admin/lang",
 	"/admin/inbox", "/admin/inbox/changed", "/admin/inbox/{chat}", "/admin/inbox/{chat}/customer", "/admin/inbox/{chat}/files/{message}/{file}",
+	"/admin/inbox/{chat}/take", "/admin/inbox/{chat}/give", "/admin/inbox/{chat}/close", "/admin/inbox/{chat}/name", "/admin/inbox/{chat}/send",
 	"/admin/signin", "/admin/signin/code", "/admin/signin/setup", "/admin/signin/lang", "/admin/welcome", "/admin/forgot", "/admin/signout"}
 
 // registeredPaths reads every path this package registers from its own code,

@@ -26,6 +26,7 @@ import (
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/comments"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/config"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/corrections"
+	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/desk"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/embed"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/gaps"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/handoff"
@@ -886,6 +887,8 @@ func adminInbox(cfg config.Config, profiles *profile.Postgres, stages *leads.Pos
 	if profiles != nil {
 		page.Users = &inbox.Postgres{Pool: profiles.Pool}
 		page.Quotes = &inventory.Postgres{Pool: profiles.Pool}
+		// Without a database nothing could tell a message that was sent already.
+		page.Desk = &desk.Desk{Sends: &inbox.Postgres{Pool: profiles.Pool}}
 	}
 	return page
 }

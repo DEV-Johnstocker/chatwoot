@@ -15,6 +15,7 @@
 package admin
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -31,6 +32,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/desk"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/inbox"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/inventory"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/leads"
@@ -75,8 +77,12 @@ type InboxPage struct {
 		Quotes(ctx context.Context, acct, chat int64) ([]inventory.Quote, error)
 	}
 
-	files    fileQueue
-	searches ratelimit.Limiter // by person
+	// Desk does what people do with chats. Nil: the Inbox is read only.
+	Desk *desk.Desk
+
+	files          fileQueue
+	uploads        uploadSlots
+	searches, acts ratelimit.Limiter // by person
 }
 
 // inboxRoutes registers the pages through each address's own checks.
@@ -315,18 +321,28 @@ func (h *Handler) today() string { return time.Now().In(h.loc()).Format(time.Dat
 
 // showInbox serves the list, a chat and a chat's customer.
 func (h *Handler) showInbox(w http.ResponseWriter, r *http.Request) {
+	h.showInboxSaying(w, r, inboxSay{})
+}
+
+// showInboxSaying is the page after an action that was not done, also at that
+// action's own address.
+func (h *Handler) showInboxSaying(w http.ResponseWriter, r *http.Request, say inboxSay) {
 	lang := langOf(r)
 	a, ok := h.readAsk(r)
 	if !ok {
 		http.NotFound(w, r)
 		return
 	}
-	data := inboxData{AccountID: a.acct, Page: "list", ListURL: a.link(inboxPath)}
+	data := inboxData{AccountID: a.acct, Page: "list", ListURL: a.link(inboxPath), Kept: say.Text}
+	data.fill(lang, r)
 	switch {
 	case a.customer:
 		data.Page = "customer"
 	case a.chat != 0:
 		data.Page = "chat"
+	}
+	if say.Status != 0 {
+		data.Self = a.link(a.chatPath(a.chat))
 	}
 	if h.Inbox == nil {
 		data.Problem = tr(lang, "This business is not connected to the Inbox yet. Ask the Pronto team.")
@@ -344,7 +360,7 @@ func (h *Handler) showInbox(w http.ResponseWriter, r *http.Request) {
 	read := h.readInbox(ctx, r, a)
 	h.logFailures(a, read)
 	data.ChangedURL = a.changedURL(read.version(a, h.today()))
-	data.RetryURL = r.URL.RequestURI()
+	data.RetryURL = cmp.Or(data.Self, r.URL.RequestURI())
 	status := http.StatusOK
 	switch {
 	case read.notConnected():
@@ -356,6 +372,11 @@ func (h *Handler) showInbox(w http.ResponseWriter, r *http.Request) {
 		h.fillInbox(ctx, r, lang, a, read, &data)
 		if read.Missing {
 			status = http.StatusNotFound
+		}
+		if read.Chat != nil {
+			data.Chat.Write = h.writeView(r, lang, a, read, say)
+			data.Chat.Write.Done = data.Done
+			status, data.Kept = cmp.Or(say.Status, status), ""
 		}
 		if tooMany {
 			status, data.Held = http.StatusTooManyRequests, false
@@ -420,6 +441,10 @@ type inboxData struct {
 	ChangedURL string
 	Problem    string // the whole page is this message
 	RetryURL   string
+	Self       string // the address to come back to, when this one was an action's
+	Done       string // what the last action did
+	Kept       string // a text that was not sent, when there is no chat to show it in
+	Person     int64  // whose drafts the browser may keep
 
 	Views, Channels, Chips []inboxView
 	Search                 string
@@ -437,6 +462,15 @@ type inboxData struct {
 	Missing                bool
 	Chat                   *inboxChatView
 	Customer               *inboxCustomer
+}
+
+// fill says what the address says about the last action, and who is looking.
+func (d *inboxData) fill(lang string, r *http.Request) {
+	p, _ := personOf(r)
+	d.Person = p.ID
+	if text, ok := inboxDone[r.URL.Query().Get("done")]; ok {
+		d.Done = tr(lang, text)
+	}
 }
 
 type inboxField struct{ Name, Value string }
@@ -463,6 +497,7 @@ type inboxChatView struct {
 	BackURL, CustomerURL  string
 	Lines                 []inboxLine
 	EarlierURL, NewestURL string
+	Write                 *inboxWrite
 }
 
 // inboxLine is a day, an event or a message.
@@ -474,6 +509,7 @@ type inboxLine struct {
 	Cut                      bool   // only the beginning of the text
 	Quiet                    string // said instead of the text: deleted, cannot be shown
 	Failed                   bool
+	FailedWhy                string
 	Files                    []inboxFileView
 }
 
@@ -840,8 +876,17 @@ func (h *Handler) chatView(lang string, a inboxAsk, d inboxRead) *inboxChatView 
 	return v
 }
 
+// failedWhy says why a channel did not deliver a message, when that is known.
+var failedWhy = map[string]string{
+	inbox.TooLate: "too long after the customer's last message", inbox.Away: "the customer cannot be reached",
+	inbox.Disconnected: "the channel is not connected any more. Ask the Pronto team",
+}
+
 func (h *Handler) lineView(lang string, a inboxAsk, c inbox.Chat, m inbox.Message) inboxLine {
 	l := inboxLine{Key: strconv.FormatInt(m.ID, 10), When: m.At.In(h.loc()).Format("15:04"), Text: strings.TrimSpace(m.Text), Failed: m.Failed, Cut: m.Cut}
+	if why, ok := failedWhy[m.Undelivered]; ok {
+		l.FailedWhy = tr(lang, why)
+	}
 	switch m.From {
 	case inbox.Event:
 		l.Kind = "event"

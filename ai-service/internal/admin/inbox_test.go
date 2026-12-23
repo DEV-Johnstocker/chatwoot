@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/identity"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/inbox"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/inventory"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/leads"
@@ -310,7 +311,8 @@ func TestInbox_AChatOfAnotherBusinessIsNotFound(t *testing.T) {
 	}
 }
 
-var versionRE = regexp.MustCompile(`v=[0-9a-f]{16}`)
+// The version and the person looking differ between any two pages here.
+var versionRE = regexp.MustCompile(`v=[0-9a-f]{16}|data-person="\d+"`)
 
 func withoutVersion(s string) string { return versionRE.ReplaceAllString(s, "") }
 
@@ -785,7 +787,7 @@ func TestInbox_ChangedIsJSON(t *testing.T) {
 func TestInbox_EveryWordHasThai(t *testing.T) {
 	// Arrange
 	keys := []string{}
-	for _, name := range []string{"inbox.go", "inbox_file.go"} {
+	for _, name := range []string{"inbox.go", "inbox_file.go", "inbox_act.go", "inbox_upload.go"} {
 		for _, m := range regexp.MustCompile(`tr\(lang, "((?:[^"\\]|\\.)*)"`).FindAllStringSubmatch(readFile(t, name), -1) {
 			keys = append(keys, m[1])
 		}
@@ -793,7 +795,17 @@ func TestInbox_EveryWordHasThai(t *testing.T) {
 	for _, v := range viewLabels {
 		keys = append(keys, v)
 	}
-	for _, m := range []map[string]string{fileKinds, handoffReasons} {
+	for _, re := range []string{`saying\([\w.]+, "((?:[^"\\]|\\.)*)"`, `refuse\([\w.]+, "((?:[^"\\]|\\.)*)"`, `return "((?:[A-Z][^"\\]|\\.)[^"]*)"`, `emptyFile = "([^"]*)"`} {
+		for _, name := range []string{"inbox_act.go", "inbox_upload.go"} {
+			for _, m := range regexp.MustCompile(re).FindAllStringSubmatch(readFile(t, name), -1) {
+				keys = append(keys, m[1])
+			}
+		}
+	}
+	for _, err := range []error{identity.ErrNotAllowed, identity.ErrNotConnected, identity.ErrRefused, identity.ErrUnavailable} {
+		keys = append(keys, identity.Reason(err))
+	}
+	for _, m := range []map[string]string{fileKinds, handoffReasons, failedWhy, inboxDone} {
 		for _, v := range m {
 			keys = append(keys, v)
 		}

@@ -82,6 +82,59 @@
   .paper span { color: var(--muted); font-weight: 400; font-size: .8rem; }
   .inbox-more { text-align: center; padding: 8px 16px 0; }
   .inbox-off { margin: 0; padding: 8px 16px; background: var(--warn-bg); color: var(--warn-text); font-size: .85rem; }
+  .inbox-head { flex-wrap: wrap; }
+  .inbox-head > div:not(.inbox-acts) { flex: 1 1 140px; }
+  .inbox-head > .inbox-acts { flex: none; display: flex; flex-wrap: wrap; gap: 8px; }
+  .inbox-acts button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 36px; padding: 0 12px; font-size: .82rem; font-weight: 600; }
+  .inbox svg { flex: none; }
+  .inbox-write { margin: 0 16px 16px; }
+  .inbox-done, .inbox-wrong { margin: 0 0 8px; padding: 10px 14px; border-radius: 10px; font-size: .85rem; overflow-wrap: anywhere; }
+  .inbox-done { background: var(--ok-bg); color: var(--ok-text); }
+  .inbox-list > .inbox-done { margin: 14px 14px 0; }
+  .inbox-wrong { background: var(--err-bg); color: var(--err-text); }
+  .inbox-news { margin: 0 0 8px; text-align: center; }
+  .inbox-news button { border-radius: 999px; background: var(--info-bg); color: var(--info-text); }
+  .inbox-kept { width: 100%; max-width: 560px; text-align: start; margin: 0 0 8px; }
+  .inbox-kept label { display: block; font-size: .8rem; color: var(--muted); margin-bottom: 4px; }
+  .inbox-box, .inbox-name, .inbox-write > .inbox-why { border: 1px solid var(--border); border-radius: 12px; background: var(--card); }
+  .inbox-box:focus-within { border-color: var(--accent); }
+  .inbox-why { margin: 0; padding: 18px 14px; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; }
+  .inbox-why > span { flex: 1 1 200px; }
+  .inbox-why.bot { color: var(--info-text); }
+  .inbox-tabs { display: flex; gap: 18px; margin: 0; padding: 0 14px; border: 0; border-bottom: 1px solid var(--border); }
+  .inbox-tabs label { display: flex; align-items: center; min-height: 40px; margin: 0; padding: 0 4px; border-bottom: 2px solid transparent; font-size: .875rem; font-weight: 600; cursor: pointer; }
+  .inbox-tabs svg { display: none; }
+  .inbox-tabs input:checked + label { border-bottom-color: var(--accent); }
+  .inbox-tabs input:focus-visible + label { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 6px; }
+  .inbox-box:has(#tab-note:checked) { background: var(--warn-bg); }
+  .inbox-box:has(#tab-note:checked) .inbox-panel.reply, .inbox-box:not(:has(#tab-note:checked)) .inbox-panel.note { display: none; }
+  .inbox-panel form { padding: 10px 14px; margin: 0; }
+  .inbox-panel textarea { display: block; width: 100%; box-sizing: border-box; min-height: 58px; height: 58px; max-height: 200px; field-sizing: content; padding: 0; border: 0; background: transparent; color: var(--text); font: inherit; font-size: .875rem; line-height: 22px; resize: none; }
+  .inbox-panel textarea:focus { outline: none; box-shadow: none; }
+  .inbox-panel.note textarea::placeholder { color: var(--warn-text); opacity: 1; }
+  @supports (field-sizing: content) { .inbox-panel textarea { height: auto; } }
+  .inbox-send { display: flex; align-items: center; gap: 8px; }
+  .inbox-send button[type="submit"] { margin-left: auto; min-height: 40px; padding: 0 16px; font-size: .875rem; font-weight: 600; }
+  .inbox-send button[type="submit"] svg { display: none; }
+  .inbox-send .clip { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; min-width: 0; margin: 0; font-size: .8rem; font-weight: 500; cursor: pointer; border-radius: 8px; padding: 0 4px; }
+  .inbox-send .clip:focus-within { outline: 2px solid var(--accent); }
+  .inbox-send .clip > input { width: 150px; min-width: 0; padding: 0; border: 0; min-height: 0; background: transparent; color: var(--muted); font-size: .8rem; }
+  .inbox-send .clip > input::file-selector-button { display: none; }
+  .scripted .inbox-send .clip > input { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); } /* the name shows beside it */
+  .inbox-send .chosen { display: inline-flex; align-items: center; gap: 6px; min-width: 0; font-size: .8rem; }
+  .inbox-send .chosen[hidden] { display: none; }
+  .inbox-send .chosen bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 180px; }
+  .inbox-send .chosen.bad { color: var(--err-text); }
+  .inbox-send .chosen.bad bdi { white-space: normal; max-width: none; }
+  .inbox [aria-busy="true"] button { opacity: .7; cursor: progress; animation: inbox-busy 1s ease-in-out infinite alternate; }
+  @keyframes inbox-busy { to { opacity: .4; } }
+  @media (prefers-reduced-motion: reduce) { .inbox [aria-busy="true"] button { animation: none; } }
+  .inbox-name { padding: 14px; display: block; }
+  .inbox-name p { margin: 2px 0 8px; font-size: .85rem; color: var(--muted); }
+  .inbox-name > div { display: flex; gap: 8px; }
+  .inbox-name input { min-width: 0; }
+  .inbox-name button { flex: none; }
+  .inbox-name .error { margin: 8px 0 0; color: var(--err-text); }
   .inbox-customer { background: var(--card); }
   .inbox-customer .inbox-head { display: none; }
   .inbox-about { padding: 20px 16px; display: grid; gap: 20px; }
@@ -124,6 +177,36 @@
       main.inbox.none .inbox-list h1 { margin-bottom: 12px; }
     main.inbox.none { grid-template-rows: auto minmax(0, 1fr); }
     .inbox-find input { font-size: 1rem; }
+    .inbox-head > .inbox-acts { flex: 1 0 100%; }
+    .inbox-acts form { flex: 1; }
+    .inbox-acts button { width: 100%; min-height: 44px; font-size: .9rem; }
+    .inbox-write { margin: 0; padding: 10px 12px max(12px, env(safe-area-inset-bottom)); background: var(--card); border-top: 1px solid var(--border); }
+    .inbox-write:has(#tab-note:checked) { background: var(--warn-bg); }
+    .inbox-box, .inbox-box:focus-within, .inbox-write > .inbox-why, .inbox-name { border: 0; border-radius: 0; background: transparent; }
+    .inbox-name { padding: 0; }
+    .inbox-why { padding: 8px 4px; }
+    /* One row: a button for the other box, a file, the text and Send. */
+    .inbox-box { display: flex; gap: 8px; align-items: flex-end; }
+    .inbox-panel { flex: 1; min-width: 0; }
+    .inbox-tabs { padding: 0; border: 0; gap: 0; }
+    .inbox-tabs label { justify-content: center; width: 44px; height: 44px; padding: 0; border: 1px solid var(--border); border-radius: 50%; background: var(--card); }
+    .inbox-tabs svg { display: block; width: 20px; height: 20px; }
+    .inbox-tabs label span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+    .inbox-tabs input:checked + label { display: none; }
+    .inbox-tabs span:has(> input:focus-visible) ~ span label, .inbox-tabs span:has(~ span > input:focus-visible) label { outline: 2px solid var(--accent); }
+    .inbox-panel form { padding: 0; display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; }
+    .inbox-panel textarea { flex: 1 1 0; width: 0; min-height: 44px; max-height: 132px; padding: 10px 16px; border: 1px solid var(--field-border); border-radius: 22px; background: var(--card); font-size: 1rem; }
+    .inbox-panel textarea:focus { border-color: var(--accent); }
+    .inbox-send { display: contents; }
+    .inbox-send .clip { order: -1; justify-content: center; width: 44px; height: 44px; padding: 0; }
+    .inbox-send .clip svg { width: 20px; height: 20px; }
+    .inbox-send .clip > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+    html:not(.scripted) .inbox-send .clip { flex: 1 0 100%; justify-content: flex-start; order: -2; } /* room for the file's name */
+    .inbox-send .chosen { flex: 1 0 100%; order: -2; }
+    .inbox-send .chosen button { min-width: 44px; min-height: 44px; }
+    .inbox-send button[type="submit"] { flex: none; margin: 0; width: 44px; height: 44px; min-height: 44px; padding: 0; border-radius: 50%; display: grid; place-items: center; }
+    .inbox-send button[type="submit"] svg { display: block; width: 20px; height: 20px; }
+    .inbox-send button[type="submit"] span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
   }
   @media (forced-colors: active) {
     .inbox a[aria-current="true"], .inbox a[aria-current="page"] { forced-color-adjust: none; background: Highlight; color: HighlightText; }
@@ -135,10 +218,10 @@
 <body{{if client}} class="client"{{end}}>
 <div class="shell">
 {{template "nav" "inbox"}}
-<main id="main" class="inbox{{if .AllQuiet}} none{{end}}" data-page="{{.Page}}"{{with .ChangedURL}} data-changed="{{.}}"{{end}}>
+<main id="main" class="inbox{{if .AllQuiet}} none{{end}}" data-page="{{.Page}}"{{with .ChangedURL}} data-changed="{{.}}"{{end}}{{with .Self}} data-self="{{.}}"{{end}} data-person="{{.Person}}">
 {{if .Problem}}
   <section class="all" aria-label="{{T "Inbox"}}" data-part="problem">
-    <div class="inbox-quiet"><h1>{{T "Inbox"}}</h1><p role="alert">{{.Problem}}</p>{{with .RetryURL}}<a class="btn" href="{{.}}">{{T "Try again"}}</a>{{end}}</div>
+    <div class="inbox-quiet"><h1>{{T "Inbox"}}</h1><p role="alert">{{.Problem}}</p>{{with .RetryURL}}<a class="btn" href="{{.}}">{{T "Try again"}}</a>{{end}}{{template "inbox-kept" .Kept}}</div>
   </section>
 {{else}}
   <section class="inbox-views" aria-label="{{T "Views"}}">
@@ -150,6 +233,7 @@
   </section>
   <section class="inbox-list" aria-label="{{T "Conversations"}}">
     <h1>{{T "Inbox"}}</h1>
+    {{if not (or .Chat .AllQuiet)}}{{with .Done}}<p class="inbox-done" role="status" data-flash>{{.}}</p>{{end}}{{end}}
     {{if not .AllQuiet}}
     <form class="inbox-find" role="search" method="get" action="/admin/inbox">
       {{range .Keep}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">{{end}}
@@ -183,16 +267,17 @@
   <section class="wide" aria-label="{{T "Chat"}}" data-part="chat">
     <div class="inbox-quiet">
       <svg aria-hidden="true" width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8 12.5l3 3 5-6"/></svg>
+      {{with .Done}}<p class="inbox-done" role="status" data-flash>{{.}}</p>{{end}}
       <h2>{{T "No customer is waiting"}}</h2><p>{{.AllQuiet.Text}}</p>{{with .AllQuiet.MineURL}}<a class="btn" href="{{.}}">{{T "See my chats"}}</a>{{end}}
     </div>
   </section>
   {{else if .Missing}}
   <section class="rest" aria-label="{{T "Chat"}}" data-part="chat">
-    <div class="inbox-quiet"><h2>{{T "This chat is not here"}}</h2><p>{{T "It may have been closed or given back to the bot, or the address is wrong."}}</p><a class="btn" href="{{.ListURL}}">{{T "Back to the chats"}}</a></div>
+    <div class="inbox-quiet"><h2>{{T "This chat is not here"}}</h2><p>{{T "It may have been closed or given back to the bot, or the address is wrong."}}</p><a class="btn" href="{{.ListURL}}">{{T "Back to the chats"}}</a>{{template "inbox-kept" .Kept}}</div>
   </section>
   {{else if .ChatProblem}}
   <section class="rest" aria-label="{{T "Chat"}}" data-part="chat">
-    <div class="inbox-quiet"><p role="alert">{{.ChatProblem}}</p><a class="btn" href="{{.RetryURL}}">{{T "Try again"}}</a><a href="{{.ListURL}}">{{T "Back to the chats"}}</a></div>
+    <div class="inbox-quiet"><p role="alert">{{.ChatProblem}}</p><a class="btn" href="{{.RetryURL}}">{{T "Try again"}}</a><a href="{{.ListURL}}">{{T "Back to the chats"}}</a>{{template "inbox-kept" .Kept}}</div>
   </section>
   {{else if .Chat}}
   {{template "inbox-chat" .Chat}}
@@ -220,6 +305,11 @@
       <span class="face" aria-hidden="true">{{th .Initial}}</span>
       <div><h2><bdi>{{th .Name}}</bdi></h2><p>{{th .Holder}}</p></div>
       <a class="icon about" href="{{.CustomerURL}}" aria-label="{{T "Customer details"}}"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.5-6.5 8-6.5s8 2.5 8 6.5"/></svg></a>
+      {{with .Write}}{{if or .Take .Give .Close}}<div class="inbox-acts">
+        {{with .Give}}<form method="post" action="{{.}}" data-sends="{{T "Giving…"}}" data-no-warn><button type="submit">{{template "inbox-icon" "bot"}}<span>{{T "Give back to bot"}}</span></button></form>{{end}}
+        {{with .Take}}<form method="post" action="{{.}}" data-sends="{{T "Taking…"}}" data-no-warn><input type="hidden" name="from" value="{{$.Write.From}}"><button type="submit" class="primary">{{template "inbox-icon" "user"}}<span>{{T "Take over"}}</span></button></form>{{end}}
+        {{with .Close}}<form method="post" action="{{.}}" data-sends="{{T "Closing…"}}" data-no-warn><button type="submit">{{template "inbox-icon" "check"}}<span>{{T "Resolve"}}</span></button></form>{{end}}
+      </div>{{end}}{{end}}
     </header>
     <p class="inbox-off" role="status" data-live-off hidden>{{T "New messages cannot be fetched right now. Trying again."}}</p>
     <div class="inbox-scroll" tabindex="0" role="group" aria-label="{{T "Messages"}}"><div>
@@ -238,7 +328,7 @@
               {{- with .Text}}<div class="say" dir="auto">{{th .}}</div>{{end}}
               {{- if .Cut}}<span class="by">{{T "This is only the beginning of a very long message."}}</span>{{end}}
               {{- with .Quiet}}<div class="say quiet">{{.}}</div>{{end -}}
-              <span class="by"><bdi>{{th .Who}}</bdi>{{if .Private}} · {{T "Only your team sees this"}}{{end}} · {{.When}}{{if .Failed}} · <span class="bad">{{T "Not delivered"}}</span>{{end}}</span>
+              <span class="by"><bdi>{{th .Who}}</bdi>{{if .Private}} · {{T "Only your team sees this"}}{{end}} · {{.When}}{{if .Failed}} · <span class="bad">{{T "Not delivered"}}{{with .FailedWhy}}: {{.}}{{end}}</span>{{end}}</span>
             {{- end}}</li>
           {{end}}
         </ol>
@@ -246,7 +336,62 @@
         {{with .NewestURL}}<p class="inbox-more"><a href="{{.}}">{{T "Back to the newest messages"}}</a></p>{{end}}
       </div>
     </div></div>
+    <p class="inbox-news" data-news hidden><button type="button" class="small">{{T "There is something new in this chat. Show it"}}</button></p>
+    {{with .Write}}{{template "inbox-write" .}}{{end}}
   </section>
+{{end}}
+
+{{define "inbox-icon"}}<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+{{- if eq . "bot"}}<rect x="4" y="8" width="16" height="11" rx="3"/><path d="M12 4v4M9 13h.01M15 13h.01"/>
+{{- else if eq . "user"}}<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.5-6.5 8-6.5s8 2.5 8 6.5"/>
+{{- else if eq . "check"}}<path d="M5 12.5l4.5 4.5L19 7.5"/>
+{{- else if eq . "clip"}}<path d="M20 11.5l-8 8a5 5 0 0 1-7-7l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7L9.7 17.2a1.7 1.7 0 0 1-2.4-2.4l7.6-7.6"/>
+{{- else if eq . "note"}}<path d="M5 4h14v10l-5 6H5zM14 20v-6h5M8.500 9h7"/>
+{{- else if eq . "back"}}<path d="M4 5h16v11H9l-5 4z"/>
+{{- else}}<path d="M4 12l16-8-5 16-3.500-6.500z"/>{{end}}</svg>{{end}}
+
+{{/* A text that has no box to stand in: to copy, not to send. */}}
+{{define "inbox-kept"}}{{with .}}<div class="inbox-kept"><label for="kept">{{T "Your text, which was not sent"}}</label><textarea id="kept" readonly rows="3" dir="auto">{{.}}</textarea></div>{{end}}{{end}}
+
+{{define "inbox-write"}}
+    <div class="inbox-write" data-part="write"{{with .Sent}} data-sent="{{.}}"{{end}}>
+      {{with .Done}}<p class="inbox-done" role="status" data-flash>{{.}}</p>{{end}}
+      {{with .Error}}<p class="inbox-wrong" role="alert" data-focus>{{th .}}</p>{{end}}
+      {{template "inbox-kept" .Kept}}
+      {{if .Why}}<p class="inbox-why">{{.Why}}{{with .SignInURL}} <a href="{{.}}">{{T "Sign in as yourself"}}</a>{{end}}</p>
+      {{else if .NameURL}}
+      <form class="inbox-name" method="post" action="{{.NameURL}}" data-sends="{{T "Saving…"}}" data-no-warn>
+        <label for="my-name">{{T "Your name"}}</label>
+        <p id="my-name-hint">{{T "Say who you are before you write. Your team sees this name, and in some channels customers do too."}}</p>
+        <div><input id="my-name" name="name" type="text" autocomplete="name" required value="{{.Name}}"{{if .NameError}} aria-invalid="true"{{end}} aria-describedby="my-name-hint{{if .NameError}} my-name-error{{end}}">
+        <button type="submit" class="primary"><span>{{T "Save name"}}</span></button></div>
+        {{with .NameError}}<p class="error" id="my-name-error" role="alert">{{.}}</p>{{end}}
+      </form>
+      {{else}}
+      <div class="inbox-box">
+        <fieldset class="inbox-tabs"><legend class="visually-hidden">{{T "What do you want to write?"}}</legend>
+          <span><input class="visually-hidden" type="radio" name="inbox-tab" id="tab-reply" value="reply" data-held{{if not .NoteFirst}} checked{{end}}><label for="tab-reply">{{template "inbox-icon" "back"}}<span>{{T "Reply"}}</span></label></span>
+          <span><input class="visually-hidden" type="radio" name="inbox-tab" id="tab-note" value="note" data-held{{if .NoteFirst}} checked{{end}}><label for="tab-note">{{template "inbox-icon" "note"}}<span>{{T "Private note"}}</span></label></span>
+        </fieldset>
+        <div class="inbox-panel reply">
+          {{if .Reply}}{{template "inbox-form" .Reply}}{{else}}<p class="inbox-why{{if .BotIcon}} bot{{end}}">{{if .BotIcon}}{{template "inbox-icon" "bot"}}{{end}}<span>{{th .NoReply}} <span data-draft-kept="{{.NoReplyDraft}}" hidden>{{T "Your unsent reply is kept in this tab."}}</span></span></p>{{end}}
+        </div>
+        <div class="inbox-panel note">{{template "inbox-form" .Note}}</div>
+      </div>
+      {{end}}
+    </div>
+{{end}}
+
+{{define "inbox-form"}}
+          <form method="post" enctype="multipart/form-data" action="{{.URL}}" data-sends="{{.Busy}}" data-kind="{{.Kind}}" data-draft="{{.Draft}}" data-no-warn>
+            <input type="hidden" name="kind" value="{{.Kind}}"><input type="hidden" name="id" value="{{.ID}}" data-held>
+            <textarea name="text" rows="1" aria-label="{{.Label}}" placeholder="{{.Hint}}" dir="auto" data-held>{{.Text}}</textarea>
+            <div class="inbox-send">
+              <label class="clip" title="{{T "Attach a file"}}">{{template "inbox-icon" "clip"}}<span>{{T "Attach a file"}}</span><input type="file" name="file" data-max="{{.MaxFile}}" data-too-big="{{.TooBig}}"></label>
+              <span class="chosen" data-chosen data-held hidden><bdi></bdi><button type="button" class="small" aria-label="{{T "Remove the file"}}">×</button></span>
+              <button type="submit" class="primary" aria-label="{{.Button}}">{{template "inbox-icon" "send"}}<span>{{.Button}}</span></button>
+            </div>
+          </form>
 {{end}}
 
 {{define "inbox-customer"}}

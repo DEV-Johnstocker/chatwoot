@@ -21,10 +21,10 @@ func TestAdminInbox(t *testing.T) {
 	if off != nil {
 		t.Error("without the reader's token there is no Inbox")
 	}
-	if bare == nil || bare.Chats == nil || bare.Chats.Logger == nil || bare.Files == nil || bare.Users != nil || bare.Stages != nil || bare.Quotes != nil {
+	if bare == nil || bare.Chats == nil || bare.Chats.Logger == nil || bare.Files == nil || bare.Users != nil || bare.Stages != nil || bare.Quotes != nil || bare.Desk != nil {
 		t.Errorf("without a database: %+v", bare)
 	}
-	if full.Users == nil || full.Stages == nil || full.Quotes == nil {
+	if full.Users == nil || full.Stages == nil || full.Quotes == nil || full.Desk == nil || full.Desk.Sends == nil {
 		t.Errorf("with a database: %+v", full)
 	}
 }

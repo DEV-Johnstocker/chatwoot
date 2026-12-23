@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/audit"
+	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/identity"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/people"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/people/peopletest"
 )
@@ -386,6 +387,11 @@ func TestTeam_RemoveIsRecorded(t *testing.T) {
 
 // removedUsers notes whom internal/identity was told about.
 type removedUsers []int64
+
+func (*removedUsers) Drop(int64, int64) {}
+func (*removedUsers) Agent(context.Context, people.Person, int64) (identity.Agent, error) {
+	return identity.Agent{}, identity.ErrRefused
+}
 
 func (r *removedUsers) Removed(person int64) { *r = append(*r, person) }
 

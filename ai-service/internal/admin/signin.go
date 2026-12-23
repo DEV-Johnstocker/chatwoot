@@ -97,7 +97,7 @@ func (h *Handler) requirePerson(side people.Side, next http.Handler) http.Handle
 		case err != nil:
 			unreadable(w)
 		case !ok:
-			http.Redirect(w, r, signInPath, http.StatusSeeOther)
+			signInAgain(w, r)
 		case !sess.CodeOK:
 			http.Redirect(w, r, codeStepPath(sess.Person), http.StatusSeeOther)
 		default:

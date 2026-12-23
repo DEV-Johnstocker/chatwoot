@@ -141,3 +141,52 @@ func TestPostgres_HistoryAndEntryAreAccountScoped(t *testing.T) {
 		t.Fatalf("cross-account %v, bad source %v: want ErrNotFound", crossErr, badSrc)
 	}
 }
+
+// What people do with single chats is kept, but would push everything else off
+// the short lists of changes.
+func TestPostgres_ChatActionsAreKeptButNotListed(t *testing.T) {
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("TEST_DATABASE_URL not set")
+	}
+	// Arrange
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if err := (&knowledge.Postgres{Pool: pool}).Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	const acct = 880003
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM admin_events WHERE account_id = 880003`)
+	})
+	db := &Postgres{Pool: pool}
+	_ = db.Record(ctx, Event{AccountID: acct, Actor: "x@example.com", Action: "knowledge edited", Summary: "promo"})
+	for range 5 {
+		_ = db.Record(ctx, Event{AccountID: acct, Actor: "x@example.com", Action: "chat reply sent", Summary: "chat #41"})
+	}
+
+	// Act
+	recent, err1 := db.Recent(ctx, acct, 3)
+	history, err2 := db.History(ctx, acct, 3)
+
+	// Assert
+	if err1 != nil || err2 != nil {
+		t.Fatal(err1, err2)
+	}
+	for _, e := range recent {
+		if e.Action == "chat reply sent" {
+			t.Errorf("recent has %+v", e)
+		}
+	}
+	if len(history) != 1 || history[0].Action != "knowledge edited" {
+		t.Errorf("history %+v", history)
+	}
+	var n int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM admin_events WHERE account_id = 880003`).Scan(&n); err != nil || n != 6 {
+		t.Errorf("%d kept, %v", n, err)
+	}
+}

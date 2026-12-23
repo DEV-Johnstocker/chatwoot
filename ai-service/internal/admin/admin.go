@@ -29,6 +29,7 @@ import (
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/brand"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/cfaccess"
 	embedclient "github.com/DEV-Johnstocker/chatwoot/ai-service/internal/embed"
+	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/identity"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/images"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/knowledge"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/llm"
@@ -213,9 +214,14 @@ type Handler struct {
 	// People keeps each person's own sign-in (signin.go). Nil: /admin is
 	// opened by Cloudflare Access or the shared password only.
 	People *people.Service
-	// ChatUsers is told when a person was disabled or lost a business, so that
-	// they leave Chatwoot too (internal/identity). Nil: nobody has a user there.
-	ChatUsers interface{ Removed(person int64) }
+	// ChatUsers gives a person their own Chatwoot user (internal/identity). It
+	// is told when they were disabled or lost a business, so that they leave
+	// Chatwoot too. Nil: nobody has a user there, and the Inbox is read only.
+	ChatUsers interface {
+		Removed(person int64)
+		Agent(ctx context.Context, p people.Person, account int64) (identity.Agent, error)
+		Drop(person, account int64)
+	}
 	// firstTeam lets the shared password make only one team person (team.go).
 	firstTeam sync.Mutex
 
@@ -327,6 +333,8 @@ func (h *Handler) Routes(mux *http.ServeMux) {
 	mux.Handle("GET /admin/inventory", wrap(h.keepAccount(h.showInventory)))
 	mux.Handle("POST /admin/inventory", wrap(h.submitInventory))
 	h.inboxRoutes(func(pattern string, f http.HandlerFunc) { mux.Handle(pattern, wrap(h.keepAccount(f))) })
+	direct := func(pattern string, f http.HandlerFunc) { mux.Handle(pattern, wrap(f)) } // they read the business from the address only
+	h.inboxActRoutes(direct, direct)
 	if h.People != nil {
 		mux.Handle("GET /admin/team", wrap(h.keepAccount(h.showTeam)))
 		mux.Handle("POST /admin/team", wrap(h.submitTeam))
@@ -710,11 +718,11 @@ func (h *Handler) requireAuth(next http.Handler) http.Handler {
 				http.Redirect(w, r, signInPath, http.StatusSeeOther)
 				return
 			case !asksPassword && (opensPage(r) || postsWithoutPassword(r)):
-				to := signInPath
 				if signedIn {
-					to = codeStepPath(sess.Person)
+					http.Redirect(w, r, codeStepPath(sess.Person), http.StatusSeeOther)
+				} else {
+					signInAgain(w, r)
 				}
-				http.Redirect(w, r, to, http.StatusSeeOther)
 				return
 			}
 		}
