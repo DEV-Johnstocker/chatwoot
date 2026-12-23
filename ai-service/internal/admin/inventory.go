@@ -135,6 +135,7 @@ type invWords struct {
 	SizeHead, PerUnitHead     string
 	HasSize, PerUnit          bool
 	ByStatus, All, NoneYet    string
+	NoneClient                string // NoneYet for someone who cannot import
 	NoMatch, ShowAll          string
 	ChangeTicked, TickHint    string
 	ImportHead                string
@@ -182,7 +183,12 @@ type invData struct {
 	// Form values kept after a refused change.
 	Form invForm
 	Edit invForm
+	// may says what the person viewing may do; see May.
+	may func(action string) bool
 }
+
+// May reports whether the page offers the action (approutes.go).
+func (d invData) May(action string) bool { return d.may(action) }
 
 // invFilter is the page's view: which collection, group and status.
 type invFilter struct {
@@ -217,10 +223,18 @@ func readInvFilter(q url.Values, statusKey string) invFilter {
 }
 
 func (h *Handler) showInventory(w http.ResponseWriter, r *http.Request) {
+	if !inventoryAllowed(r, "view") {
+		inventoryRefused(w, r)
+		return
+	}
 	acct := accountParam(r.URL.Query().Get("account"))
 	data := h.loadInventory(r, acct, readInvFilter(r.URL.Query(), "status"))
 	data.Done = invDone(langOf(r), r.URL.Query(), data.Collection.Words())
 	h.renderPage(w, r, http.StatusOK, "inventory.html", data)
+}
+
+func inventoryRefused(w http.ResponseWriter, r *http.Request) {
+	http.Error(w, tr(langOf(r), "Your role cannot do this."), http.StatusForbidden)
 }
 
 // inEN lower-cases a word in the middle of an English sentence; Thai has no
@@ -266,6 +280,7 @@ func pageWords(lang string, c inventory.Collection) invWords {
 		ByStatus:     tr(lang, "%s by status", items),
 		All:          tr(lang, "All %s", lower),
 		NoneYet:      tr(lang, "No %s here yet. Import them from a CSV file below.", lower),
+		NoneClient:   tr(lang, "No %s here yet. The Pronto team adds them.", lower),
 		NoMatch:      tr(lang, "No %s match this filter.", lower),
 		ShowAll:      tr(lang, "Show all %s", lower),
 		ChangeTicked: tr(lang, "Change the ticked %s to", lower),
@@ -352,7 +367,12 @@ func (h *Handler) anyItems(ctx context.Context, acct int64, list []inventory.Col
 func (h *Handler) loadInventory(r *http.Request, acct int64, f invFilter) invData {
 	lang := langOf(r)
 	me := actor(r)
-	data := invData{Enabled: h.Inventory != nil, AccountID: acct, Me: me, SharedPass: me == sharedActor}
+	data := invData{Enabled: h.Inventory != nil, AccountID: acct, Me: me, SharedPass: me == sharedActor,
+		may: func(action string) bool { return inventoryAllowed(r, action) }}
+	unread := tr(lang, "Could not read the inventory. Check the database connection.")
+	if _, ok := clientOf(r); ok {
+		unread = tr(lang, "Something went wrong. Try again in a moment.")
+	}
 	data.Form = invForm{Kind: inventory.KindLand, Unit: "default"}
 	data.Kinds, data.Units = kindOptions(lang, data.Form.Kind), unitOptions(lang, data.Form.Unit, true)
 	data.W = pageWords(lang, data.Collection)
@@ -364,7 +384,7 @@ func (h *Handler) loadInventory(r *http.Request, acct int64, f invFilter) invDat
 	list, err := h.Inventory.Collections(ctx, acct)
 	if err != nil {
 		h.Logger.Error("list inventory collections", "account_id", acct, "error", err)
-		data.Error = tr(lang, "Could not read the inventory. Check the database connection.")
+		data.Error = unread
 		return data
 	}
 	data.Collections = list
@@ -388,13 +408,13 @@ func (h *Handler) loadInventory(r *http.Request, acct int64, f invFilter) invDat
 	items, err := h.Inventory.Items(ctx, acct, c.ID)
 	if err != nil {
 		h.Logger.Error("list inventory items", "account_id", acct, "error", err)
-		data.Error = tr(lang, "Could not read the inventory. Check the database connection.")
+		data.Error = unread
 		return data
 	}
 	pending, err := h.Inventory.Proposals(ctx, acct, inventory.ProposalPending)
 	if err != nil {
 		h.Logger.Error("list price changes", "account_id", acct, "error", err)
-		data.Error = tr(lang, "Could not read the inventory. Check the database connection.")
+		data.Error = unread
 	}
 	h.fillInventory(lang, &data, f, items, pending)
 	return data
@@ -529,6 +549,10 @@ func (h *Handler) submitInventory(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.MultipartForm != nil {
 		defer func() { _ = r.MultipartForm.RemoveAll() }()
+	}
+	if !inventoryAllowed(r, r.FormValue("action")) {
+		inventoryRefused(w, r)
+		return
 	}
 	acct, err := strconv.ParseInt(strings.TrimSpace(r.FormValue("account")), 10, 64)
 	if err != nil || acct < 1 {

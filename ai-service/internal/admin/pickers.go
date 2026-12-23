@@ -31,12 +31,17 @@ type pickers struct {
 	lang     string // the page language, for "Account 3" and "Inbox 5"
 	h        *Handler
 	accounts []places.Place
+	only     []int64 // a client's own businesses; nil lists every one
 	loaded   bool
 	inboxes  map[int64][]places.Place
 }
 
 func (h *Handler) newPickers(r *http.Request) *pickers {
-	return &pickers{ctx: r.Context(), lang: langOf(r), h: h, inboxes: map[int64][]places.Place{}}
+	p := &pickers{ctx: r.Context(), lang: langOf(r), h: h, inboxes: map[int64][]places.Place{}}
+	if c, ok := clientOf(r); ok {
+		p.only = append([]int64{}, c.Accounts...) // never nil
+	}
+	return p
 }
 
 // accountOptions lists known accounts with current selected; current is
@@ -53,8 +58,27 @@ func (p *pickers) accountOptions(current int64) []option {
 			}
 			p.accounts = list
 		}
+		if p.only != nil {
+			p.accounts = onlyPlaces(p.accounts, p.only)
+		}
 	}
 	return options(p.accounts, strconv.FormatInt(current, 10), tr(p.lang, "Account"))
+}
+
+// onlyPlaces is the places with these ids, in their order; one that is not
+// known yet has no name.
+func onlyPlaces(list []places.Place, ids []int64) []places.Place {
+	out := make([]places.Place, 0, len(ids))
+	for _, id := range ids {
+		pl := places.Place{ID: id}
+		for _, known := range list {
+			if known.ID == id {
+				pl = known
+			}
+		}
+		out = append(out, pl)
+	}
+	return out
 }
 
 // inboxOptions lists the account's known inboxes; current ("" = all) is

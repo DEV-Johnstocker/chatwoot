@@ -28,6 +28,8 @@
   .bulk-bar { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 12px; padding: 12px 14px; margin: 0 0 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
   .bulk-bar label { margin: 0; }
   .bulk-bar select { width: auto; min-width: 160px; }
+  .pick-hit { margin: 0; }
+  .client .pick-hit { display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; margin: -8px 0; cursor: pointer; }
   .bulk-bar .hint { flex-basis: 100%; margin: 0; }
   table.items td.num, table.items th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
   table.items td.pick { width: 1%; }
@@ -57,12 +59,14 @@
     table.items td.item-status { grid-row: 1; grid-column: 3; }
     table.items td.num { text-align: left; }
     table.items td:not(.pick):not(.item-code):not(.item-status) { grid-column: 2 / 4; }
+    .client table.items tr:has(td.pick) { grid-template-columns: 44px minmax(0, 1fr) max-content; padding-left: 4px; }
+    .client table.items td.pick { width: 44px; }
     .change-row { grid-template-columns: 1fr; }
     .bulk-bar select, .bulk-bar button { width: 100%; }
   }
 </style>
 </head>
-<body>
+<body{{if client}} class="client"{{end}}>
 <div class="shell">
 {{template "nav" "inventory"}}
 <main>
@@ -70,6 +74,7 @@
     <div>
       <h1>{{T "Inventory & prices"}}</h1>
       <p class="lead">{{T "What you sell, one unit at a time: land plots, houses, condo units, cars, machines or rental spaces, each with its price and status. A status change is live for the bot at once; a price change waits until a second person confirms it."}}</p>
+      {{if client}}<p class="hint">{{if .May "propose"}}{{T "You can change statuses and propose prices. An owner approves price changes."}}{{else}}{{T "You approve or reject price changes. Your staff change statuses and propose prices."}}{{end}}</p>{{end}}
     </div>
     {{template "account-picker" (dict "Action" "/admin/inventory" "Current" .AccountID)}}
   </div>
@@ -124,12 +129,14 @@
 
   {{if not .Collections}}
   {{if not .Error}}
-  <p class="empty">{{T "Nothing here yet. Add what you sell first (a land project, a car branch, a condo building), then import its items from a CSV file."}}</p>
+  <p class="empty">{{if .May "add_collection"}}{{T "Nothing here yet. Add what you sell first (a land project, a car branch, a condo building), then import its items from a CSV file."}}{{else}}{{T "Nothing here yet. The Pronto team adds what you sell."}}{{end}}</p>
   {{end}}
+  {{if .May "add_collection"}}
   <section class="card" aria-labelledby="coll-h">
     <h2 id="coll-h">{{T "Add what you sell"}}</h2>
     {{template "inv-collection-form" (dict "D" . "F" .Form "Kinds" .Kinds "Units" .Units "Action" "add_collection" "Key" "new" "Locked" false)}}
   </section>
+  {{end}}
   {{else}}
 
   <div class="collection-bar">
@@ -159,14 +166,16 @@
         <span class="prices"><s>{{.Old}}</s> → <strong>{{.New}}</strong> <span class="hint">{{.Change}}</span></span>
         <span class="who">{{T "Proposed by %s, %s" .By .At}}{{with .Note}} · “{{.}}”{{end}}</span>
       </div>
+      {{if or ($.May "confirm") ($.May "reject")}}
       <div class="acts">
         <form method="post" action="/admin/inventory">
           {{template "inv-view-fields" $}}
           <input type="hidden" name="proposal" value="{{.ID}}">
-          <button type="submit" name="action" value="confirm" class="primary"{{if or .Mine $.SharedPass}} disabled aria-describedby="mine-{{.ID}}"{{end}}>{{T "Confirm"}}<span class="visually-hidden">: {{.Label}}</span></button>
-          <button type="submit" name="action" value="reject">{{if .Mine}}{{T "Withdraw"}}{{else}}{{T "Reject"}}{{end}}<span class="visually-hidden">: {{.Label}}</span></button>
+          {{if $.May "confirm"}}<button type="submit" name="action" value="confirm" class="primary"{{if or .Mine $.SharedPass}} disabled aria-describedby="mine-{{.ID}}"{{end}}>{{T "Confirm"}}<span class="visually-hidden">: {{.Label}}</span></button>{{end}}
+          {{if $.May "reject"}}<button type="submit" name="action" value="reject">{{if .Mine}}{{T "Withdraw"}}{{else}}{{T "Reject"}}{{end}}<span class="visually-hidden">: {{.Label}}</span></button>{{end}}
         </form>
       </div>
+      {{end}}
       {{if $.SharedPass}}<p class="hint" id="mine-{{.ID}}">{{T "Confirming needs someone signed in with their own email (Cloudflare Access), not the shared admin password."}}</p>{{else if .Mine}}<p class="hint" id="mine-{{.ID}}">{{T "You proposed this; someone else must confirm it."}}</p>{{end}}
     </div>
     {{end}}
@@ -176,10 +185,11 @@
   <section class="card" aria-labelledby="items-h">
     <h2 id="items-h">{{.W.Items}} <span class="badge">{{len .Rows}}</span></h2>
     {{if not .Total}}
-    <p class="empty">{{.W.NoneYet}}</p>
+    <p class="empty">{{if .May "import"}}{{.W.NoneYet}}{{else}}{{.W.NoneClient}}{{end}}</p>
     {{else if not .Rows}}
     <p class="empty">{{.W.NoMatch}} <a href="{{.AllURL}}">{{.W.ShowAll}}</a></p>
     {{else}}
+    {{if .May "status"}}
     <form id="bulk" method="post" action="/admin/inventory" class="bulk-bar">
       {{template "inv-view-fields" .}}
       <input type="hidden" name="action" value="status">
@@ -193,19 +203,20 @@
       <button type="submit" class="primary">{{T "Change status"}}</button>
       <p class="hint">{{.W.TickHint}}</p>
     </form>
+    {{end}}
     {{if .SharedPass}}<p class="hint shared-note">{{T "Price changes need someone signed in with their own email, not the shared admin password."}}</p>{{end}}
     <table class="items">
       <thead><tr>
-        <th scope="col"><span class="visually-hidden">{{T "Select"}}</span></th>
+        {{if .May "status"}}<th scope="col"><span class="visually-hidden">{{T "Select"}}</span></th>{{end}}
         <th scope="col">{{.W.Item}}</th>{{if .HasGroups}}<th scope="col">{{.W.Group}}</th>{{end}}
         {{if .W.HasSize}}<th scope="col" class="num">{{.W.SizeHead}}</th>{{end}}<th scope="col" class="num">{{T "Price"}}</th>{{if .W.PerUnit}}<th scope="col" class="num">{{.W.PerUnitHead}}</th>{{end}}
         <th scope="col">{{T "Status"}}</th><th scope="col">{{T "Last change"}}</th>
-        <th scope="col"><span class="visually-hidden">{{T "Actions"}}</span></th>
+        {{if .May "propose"}}<th scope="col"><span class="visually-hidden">{{T "Actions"}}</span></th>{{end}}
       </tr></thead>
       <tbody>
       {{range .Rows}}
         <tr>
-          <td class="pick"><input type="checkbox" form="bulk" name="item" value="{{.ID}}" id="pick-{{.ID}}"><label for="pick-{{.ID}}" class="visually-hidden">{{T "Select"}}: {{$.W.Item}} {{.Code}}</label></td>
+          {{if $.May "status"}}<td class="pick"><label class="pick-hit"><input type="checkbox" form="bulk" name="item" value="{{.ID}}"><span class="visually-hidden">{{T "Select"}}: {{$.W.Item}} {{.Code}}</span></label></td>{{end}}
           <td class="item-code"><strong>{{.Code}}</strong>{{with .Details}}<span class="item-details">{{.}}</span>{{end}}</td>
           {{if $.HasGroups}}<td data-label="{{$.W.Group}}">{{.Group}}</td>{{end}}
           {{if $.W.HasSize}}<td class="num" data-label="{{$.W.SizeHead}}">{{.Size}}</td>{{end}}
@@ -213,7 +224,7 @@
           {{if $.W.PerUnit}}<td class="num" data-label="{{$.W.PerUnitHead}}">{{.PerUnit}}</td>{{end}}
           <td class="item-status"><span class="status-pill {{.Status}}">{{.StatusLabel}}</span></td>
           <td data-label="{{T "Last change"}}">{{.ChangedAt}}<span class="who">{{.ChangedBy}}</span></td>
-          <td class="row-actions">
+          {{if $.May "propose"}}<td class="row-actions">
             {{if and (not .Waiting) (not $.SharedPass)}}
             <details class="price-form"{{if .Open}} open{{end}}>
               <summary>{{T "Change price"}}<span class="visually-hidden">: {{$.W.Item}} {{.Code}}</span></summary>
@@ -229,7 +240,7 @@
               </form>
             </details>
             {{end}}
-          </td>
+          </td>{{end}}
         </tr>
       {{end}}
       </tbody>
@@ -237,6 +248,7 @@
     {{end}}
   </section>
 
+  {{if .May "import"}}
   <section class="card" aria-labelledby="imp-h">
     <h2 id="imp-h">{{.W.ImportHead}}</h2>
     <p class="hint csv-cols">{{.W.CSVNeed}} {{.W.CSVOptional}}</p>
@@ -251,16 +263,21 @@
       <button type="submit">{{T "Check file"}}</button>
     </form>
   </section>
+  {{end}}
 
+  {{if .May "edit_collection"}}
   <details class="card">
     <summary>{{.W.SettingsFor}}</summary>
     {{template "inv-collection-form" (dict "D" . "F" .Edit "Kinds" .EditKinds "Units" .EditUnits "Action" "edit_collection" "Key" "edit" "Locked" (gt .Total 0))}}
   </details>
+  {{end}}
 
+  {{if .May "add_collection"}}
   <details class="card">
     <summary>{{T "Add something else you sell"}}</summary>
     {{template "inv-collection-form" (dict "D" . "F" .Form "Kinds" .Kinds "Units" .Units "Action" "add_collection" "Key" "new" "Locked" false)}}
   </details>
+  {{end}}
   {{end}}
   {{end}}
 </main>

@@ -79,7 +79,11 @@
     <a class="btn primary" href="{{.Home}}">{{T "Continue"}}</a>
     {{end}}
 
-    {{if eq .Step "signout"}}
+    {{if eq .Step "nobusiness"}}
+    <p>{{T "Your account has no business yet. Contact the Pronto team to be added to yours."}}</p>
+    {{end}}
+
+    {{if or (eq .Step "signout") (eq .Step "nobusiness")}}
     <form method="post" action="/admin/signout">
       <button type="submit" class="primary">{{T "Sign out"}}</button>
     </form>
@@ -131,6 +135,6 @@
 </body>
 </html>
 
-{{define "signin-title"}}{{if eq .Step "signin"}}{{T "Sign in"}}{{else if eq .Step "code"}}{{T "Enter your code"}}{{else if eq .Step "setup"}}{{T "Set up your one-time code"}}{{else if eq .Step "codes"}}{{T "Save your backup codes"}}{{else if eq .Step "forgot"}}{{T "Reset your password"}}{{else if eq .Step "signout"}}{{T "Sign out"}}{{else}}{{T "Set your password"}}{{end}}{{end}}
+{{define "signin-title"}}{{if eq .Step "signin"}}{{T "Sign in"}}{{else if eq .Step "code"}}{{T "Enter your code"}}{{else if eq .Step "setup"}}{{T "Set up your one-time code"}}{{else if eq .Step "codes"}}{{T "Save your backup codes"}}{{else if eq .Step "forgot"}}{{T "Reset your password"}}{{else if eq .Step "signout"}}{{T "Sign out"}}{{else if eq .Step "nobusiness"}}{{T "No business yet"}}{{else}}{{T "Set your password"}}{{end}}{{end}}
 
 {{define "signin-error"}}{{if eq . "bad"}}{{T "Email or password is wrong."}}{{else if eq . "code"}}{{T "That code is not right."}}{{else if eq . "password"}}{{T "Use 12 to 128 characters."}}{{else if eq . "limit"}}{{T "Too many tries. Wait a few minutes and try again."}}{{else if eq . "busy"}}{{T "Busy right now. Try again in a moment."}}{{else}}{{T "Something went wrong. Try again in a moment."}}{{end}}{{end}}

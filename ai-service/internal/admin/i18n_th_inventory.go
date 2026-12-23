@@ -5,9 +5,14 @@ package admin
 // are filled into the %s. Issue: DEV-Johnstocker/chatwoot#1
 func init() {
 	addThai(map[string]string{
-		"Inventory & prices":          "สินค้าและราคา",
-		"Inventory & prices · Pronto": "สินค้าและราคา · Pronto",
-		"Inventory & prices is off.":  "หน้าสินค้าและราคาใช้งานไม่ได้",
+		"Inventory & prices":        "สินค้าและราคา",
+		"Your role cannot do this.": "สิทธิ์ของคุณทำรายการนี้ไม่ได้",
+		"You can change statuses and propose prices. An owner approves price changes.":        "คุณเปลี่ยนสถานะและเสนอราคาใหม่ได้ เจ้าของธุรกิจเป็นผู้อนุมัติการเปลี่ยนราคา",
+		"You approve or reject price changes. Your staff change statuses and propose prices.": "คุณเป็นผู้อนุมัติหรือไม่อนุมัติการเปลี่ยนราคา ทีมงานของคุณเปลี่ยนสถานะและเสนอราคาใหม่ได้",
+		"Nothing here yet. The Pronto team adds what you sell.":                               "ยังไม่มีข้อมูล ทีม Pronto จะเพิ่มสิ่งที่คุณขายให้",
+		"No %s here yet. The Pronto team adds them.":                                          "ยังไม่มี%s ทีม Pronto จะเพิ่มให้",
+		"Inventory & prices · Pronto":                                                         "สินค้าและราคา · Pronto",
+		"Inventory & prices is off.":                                                          "หน้าสินค้าและราคาใช้งานไม่ได้",
 		"What you sell, one unit at a time: land plots, houses, condo units, cars, machines or rental spaces, each with its price and status. A status change is live for the bot at once; a price change waits until a second person confirms it.": "สิ่งที่คุณขายทีละชิ้น เช่น ที่ดินจัดสรร บ้าน ห้องชุด รถ เครื่องจักร หรือพื้นที่ให้เช่า พร้อมราคาและสถานะ เปลี่ยนสถานะแล้วบอตใช้ได้ทันที ส่วนการเปลี่ยนราคาต้องรอให้อีกคนยืนยันก่อน",
 		"Check before importing":              "ตรวจก่อนนำเข้า",
 		"Nothing is saved yet. File: %s → %s": "ยังไม่ได้บันทึกอะไร ไฟล์: %s → %s",

@@ -62,6 +62,10 @@ var pages = template.Must(template.New("pages").Funcs(template.FuncMap{
 	"lang": func() string { return langEN },
 	// person names who is signed in as themselves, for the menu; replaced per request.
 	"person": func() string { return "" },
+	// client is a page for a client's own staff: their menu, no team links
+	// (approutes.go). canSwitch offers the business picker. Replaced per request.
+	"client":    func() bool { return false },
+	"canSwitch": func() bool { return true },
 	// pageAccount is the ?account= of the page, carried by the theme and
 	// language switches; replaced per request.
 	"pageAccount": func() string { return "" },
@@ -542,14 +546,26 @@ func (h *Handler) render(w http.ResponseWriter, r *http.Request, status int, dat
 func (h *Handler) renderPage(w http.ResponseWriter, r *http.Request, status int, name string, data any) {
 	theme, lang, pageAcct := themeOf(r), langOf(r), r.URL.Query().Get("account")
 	acct := currentAccount(r) // the menu's account: this page's, else the remembered one
+	client, isClient := clientOf(r)
 	t, err := pages.Clone()
 	if err == nil {
 		pk := h.newPickers(r)
 		t.Funcs(template.FuncMap{"theme": func() string { return theme }, "accounts": pk.accountOptions, "inboxes": pk.inboxOptions,
 			"lang": func() string { return lang }, "person": func() string { return personName(r) }, "T": func(s string, args ...any) string { return tr(lang, s, args...) },
-			"pageAccount": func() string { return pageAcct }, "spendWarnings": func() []capView { return h.spendWarnings(lang) },
+			"pageAccount": func() string { return pageAcct }, "spendWarnings": func() []capView {
+				if isClient { // caps are Pronto's, and name other businesses
+					return nil
+				}
+				return h.spendWarnings(lang)
+			},
 			// The menu is drawn twice (sidebar and phone menu); count once.
-			"navCounts":  sync.OnceValue(func() navCounts { return h.menuCounts(r.Context(), acct) }),
+			"navCounts": sync.OnceValue(func() navCounts {
+				if isClient { // the counts are of pages clients do not have
+					return navCounts{}
+				}
+				return h.menuCounts(r.Context(), acct)
+			}),
+			"client": func() bool { return isClient }, "canSwitch": func() bool { return !isClient || len(client.Accounts) > 1 },
 			"navAccount": func() int64 { return acct }, "navHref": navHrefFunc(acct),
 			"navOpen": navOpenFunc(foldedGroups(r))})
 		var buf bytes.Buffer

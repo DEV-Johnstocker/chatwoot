@@ -47,6 +47,8 @@ var thai = map[string]string{
 	"Something went wrong. Try again in a moment.":                                                            "เกิดข้อผิดพลาด กรุณาลองใหม่ในอีกสักครู่",
 	"The Pronto team also enters a one-time code. No account yet? Ask your Pronto contact for an invitation.": "ทีม Pronto ต้องใส่รหัสครั้งเดียวด้วย ยังไม่มีบัญชี? ขอคำเชิญจากผู้ติดต่อ Pronto ของคุณ",
 	"Enter your code": "ใส่รหัสของคุณ",
+	"No business yet": "ยังไม่มีธุรกิจ",
+	"Your account has no business yet. Contact the Pronto team to be added to yours.":       "บัญชีของคุณยังไม่มีธุรกิจ ติดต่อทีม Pronto เพื่อเพิ่มธุรกิจของคุณ",
 	"Open your authenticator app and type the 6 digits. The code changes every 30 seconds.": "เปิดแอปยืนยันตัวตนแล้วพิมพ์ตัวเลข 6 หลัก รหัสเปลี่ยนทุก 30 วินาที",
 	"Type one of the backup codes you saved. Each works once.":                              "พิมพ์รหัสสำรองที่บันทึกไว้หนึ่งรหัส แต่ละรหัสใช้ได้ครั้งเดียว",
 	"Code":                      "รหัส",

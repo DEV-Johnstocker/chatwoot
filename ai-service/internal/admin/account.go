@@ -38,10 +38,14 @@ func rememberedAccount(r *http.Request) (int64, bool) {
 }
 
 // currentAccount is the account the page is about: ?account=, else the
-// remembered one, else 1 (the default every page already used).
+// remembered one, else 1 (the default every page already used). A client's is
+// always in the address (scopeAccount), or 0 when they have no business.
 func currentAccount(r *http.Request) int64 {
 	if n, ok := formAccount(r.URL.Query().Get("account")); ok {
 		return n
+	}
+	if _, ok := clientOf(r); ok {
+		return 0
 	}
 	if n, ok := rememberedAccount(r); ok {
 		return n

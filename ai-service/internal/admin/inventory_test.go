@@ -30,9 +30,11 @@ type fakeInventory struct {
 	writes      []string
 	imported    []inventory.Item
 	actors      []string
+	calls       int // every call, reads included
 }
 
 func (f *fakeInventory) Collections(_ context.Context, acct int64) ([]inventory.Collection, error) {
+	f.calls++
 	var out []inventory.Collection
 	for _, c := range f.collections {
 		if c.AccountID == acct {
@@ -43,6 +45,7 @@ func (f *fakeInventory) Collections(_ context.Context, acct int64) ([]inventory.
 }
 
 func (f *fakeInventory) AddCollection(_ context.Context, acct int64, c inventory.Collection) (inventory.Collection, error) {
+	f.calls++
 	if strings.TrimSpace(c.Name) == "" {
 		return inventory.Collection{}, inventory.ErrInvalid
 	}
@@ -56,6 +59,7 @@ func (f *fakeInventory) AddCollection(_ context.Context, acct int64, c inventory
 }
 
 func (f *fakeInventory) UpdateCollection(_ context.Context, acct int64, c inventory.Collection) (inventory.Collection, error) {
+	f.calls++
 	for i, old := range f.collections {
 		if old.AccountID != acct || old.ID != c.ID {
 			continue
@@ -73,6 +77,7 @@ func (f *fakeInventory) UpdateCollection(_ context.Context, acct int64, c invent
 }
 
 func (f *fakeInventory) Items(_ context.Context, acct, collection int64) ([]inventory.Item, error) {
+	f.calls++
 	var out []inventory.Item
 	for _, it := range f.items {
 		if it.AccountID == acct && it.CollectionID == collection {
@@ -92,6 +97,7 @@ func (f *fakeInventory) find(acct, id int64) int {
 }
 
 func (f *fakeInventory) SetStatus(_ context.Context, acct int64, ids []int64, st inventory.Status, actor string) (int, error) {
+	f.calls++
 	for _, id := range ids {
 		if f.find(acct, id) < 0 {
 			return 0, inventory.ErrNotFound
@@ -106,6 +112,7 @@ func (f *fakeInventory) SetStatus(_ context.Context, acct int64, ids []int64, st
 }
 
 func (f *fakeInventory) Propose(_ context.Context, acct, plotID, price int64, note, actor string) (inventory.Proposal, error) {
+	f.calls++
 	i := f.find(acct, plotID)
 	if i < 0 {
 		return inventory.Proposal{}, inventory.ErrNotFound
@@ -140,14 +147,17 @@ func (f *fakeInventory) decide(acct, id int64, actor string, confirm bool) error
 }
 
 func (f *fakeInventory) Confirm(_ context.Context, acct, id int64, actor string) error {
+	f.calls++
 	return f.decide(acct, id, actor, true)
 }
 
 func (f *fakeInventory) Reject(_ context.Context, acct, id int64, actor string) error {
+	f.calls++
 	return f.decide(acct, id, actor, false)
 }
 
 func (f *fakeInventory) Proposals(_ context.Context, acct int64, st inventory.ProposalStatus) ([]inventory.Proposal, error) {
+	f.calls++
 	var out []inventory.Proposal
 	for _, pr := range f.proposals {
 		if pr.AccountID == acct && pr.Status == st {
@@ -158,6 +168,7 @@ func (f *fakeInventory) Proposals(_ context.Context, acct int64, st inventory.Pr
 }
 
 func (f *fakeInventory) Import(_ context.Context, acct, project int64, list []inventory.Item, actor string) (inventory.ImportResult, error) {
+	f.calls++
 	ok := false
 	for _, c := range f.collections {
 		ok = ok || (c.AccountID == acct && c.ID == project)
