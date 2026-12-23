@@ -15,10 +15,10 @@
   /* Gaps, not spaces, between the groups: a copied key has none. */
   .auth .key span { display: inline-block; margin-right: .5em; }
   .auth .key-row { display: flex; gap: 12px; align-items: center; justify-content: space-between; }
-  .auth .steps { margin: 0; padding-left: 1.4em; }
-  .auth .steps > li + li { margin-top: 24px; }
-  .auth .steps > li::marker { font-weight: 650; }
-  .auth .steps > li > p:first-child, .auth .steps label { margin-top: 0; }
+  .auth .setup-steps { margin: 0; padding-left: 1.4em; }
+  .auth .setup-steps > li + li { margin-top: 24px; }
+  .auth .setup-steps > li::marker { font-weight: 650; }
+  .auth .setup-steps > li > p:first-child, .auth .setup-steps label { margin-top: 0; }
   .auth .qr { width: 200px; max-width: 100%; margin: 16px auto 0; }
   .auth .qr svg { display: block; width: 100%; height: auto; border-radius: 8px; }
   .auth .copy-all { display: flex; justify-content: center; margin-top: 12px; }
@@ -27,7 +27,7 @@
   .auth .pw { display: flex; gap: 8px; }
   .auth .pw input { flex: 1; min-width: 0; }
   .auth .pw button { width: auto; margin: 0; }
-  .auth .codes { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; text-align: center; }
+  .auth .codes { list-style: none; margin: 16px 0 0; padding: 0; display: grid; gap: 4px; text-align: center; }
   .auth form.lang button { width: auto; margin: 0; min-height: 44px; }
   .auth .key-label { font-weight: 600; font-size: .9rem; margin: 14px 0 6px; }
 </style>
@@ -74,7 +74,7 @@
     {{end}}
 
     {{if and (eq .Step "setup") .Key}}
-    <ol class="steps">
+    <ol class="setup-steps">
       <li>
         <p>{{T "Scan this with an authenticator app. On this phone, use the button below, or type the key into the app."}}</p>
         {{with .QR}}<div class="qr" role="img" aria-label="{{T "QR code for your authenticator app. It holds the same key as below."}}">{{.}}</div>{{end}}
