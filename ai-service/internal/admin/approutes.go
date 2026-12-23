@@ -34,7 +34,6 @@ func (h *Handler) AppRoutes(mux *http.ServeMux) {
 	start := http.RedirectHandler(invPath, http.StatusSeeOther)
 	mux.Handle("GET /{$}", person(start))
 	mux.Handle("GET /admin", person(start))
-	mux.Handle("GET /admin/static/admin.js", person(http.HandlerFunc(serveScript)))
 	mux.Handle("POST /admin/theme", person(h.scopeAccount(h.setTheme)))
 	mux.Handle("POST /admin/lang", person(h.scopeAccount(h.setLang)))
 	mux.Handle("GET /admin/inventory", person(h.scopeAccount(h.showInventory)))
@@ -59,7 +58,7 @@ func (h *Handler) scopeAccount(next http.HandlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p, _ := personOf(r)
 		if len(p.Accounts) == 0 {
-			h.renderPage(w, r, http.StatusForbidden, "signin.html", signInView{Step: "nobusiness", Back: invPath})
+			h.renderPage(w, r, http.StatusForbidden, "signin.html", signInView{Step: "nobusiness", Email: p.Email, Back: invPath})
 			return
 		}
 		if r.Method == http.MethodPost {

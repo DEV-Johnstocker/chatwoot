@@ -1,10 +1,12 @@
 package admin
 
 import (
+	"bytes"
 	"context"
 	"encoding/base32"
 	"errors"
 	"html"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -18,6 +20,8 @@ import (
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/cfaccess"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/people"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/people/peopletest"
+	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/places"
+	"rsc.io/qr"
 )
 
 // People signing in to /admin as themselves, over the real people.Service.
@@ -145,14 +149,11 @@ func TestSignIn_Page(t *testing.T) {
 	rec := e.do(page("/admin/signin"))
 	client := e.client().do(page("/admin/signin"))
 
-	// Assert: it needs no cookie and no script, and carries the headers.
+	// Assert: it needs no cookie and carries the headers.
 	wantText(t, rec, http.StatusOK, "Sign in", `autocomplete="username"`, `autocomplete="current-password"`,
 		"Forgot your password?", "/admin?basic=1", "Use the shared admin password", `action="/admin/signin/lang"`)
 	if h := rec.Header(); h.Get("Content-Security-Policy") != csp || h.Get("Cache-Control") != "no-store" || h.Get("Referrer-Policy") != "no-referrer" {
 		t.Fatalf("headers %v", h)
-	}
-	if strings.Contains(rec.Body.String(), "<script") {
-		t.Fatal("a sign-in page loads a script")
 	}
 	if strings.Contains(client.Body.String(), "shared admin password") {
 		t.Fatal("the client address offers the shared password")
@@ -408,7 +409,7 @@ func TestSignIn_Setup(t *testing.T) {
 	done := e.do(signed(submit("/admin/signin/setup", "code", peopletest.AppCode(secret, time.Now())), token))
 
 	// Assert
-	grouped := strings.Join(regexp.MustCompile(`.{1,4}`).FindAllString(text, -1), " ")
+	grouped := "<span>" + strings.Join(regexp.MustCompile(`.{1,4}`).FindAllString(text, -1), "</span><span>") + "</span>"
 	wantText(t, form, http.StatusOK, grouped, "Open in authenticator app", `autocomplete="one-time-code"`)
 	wantText(t, wrong, http.StatusUnprocessableEntity, "That code is not right.", grouped)
 	wantText(t, done, http.StatusOK, "Save your backup codes", "Continue")
@@ -1084,5 +1085,304 @@ func TestForgot_NoMail(t *testing.T) {
 		if strings.Contains(rec, "we sent a link") || strings.Contains(rec, "We email you a link") {
 			t.Fatalf("the page promises a link:\n%s", rec)
 		}
+	}
+}
+
+// The script only adds comfort, so the pages may load it, but it has to be
+// there for someone who is not signed in yet, on both addresses.
+func TestSignIn_ScriptIsServedToAnyone(t *testing.T) {
+	// Arrange
+	e := newSignInEnv(t)
+	for name, mux := range map[string]*env{"team": e.env, "client": e.client()} {
+		t.Run(name, func(t *testing.T) {
+			// Act
+			signIn := mux.do(page("/admin/signin"))
+			script := mux.do(page("/admin/static/admin.js"))
+
+			// Assert
+			wantText(t, signIn, http.StatusOK, `<script src="/admin/static/admin.js" defer></script>`)
+			if strings.Count(signIn.Body.String(), "<script") != 1 {
+				t.Fatal("more than our own script")
+			}
+			if h := script.Header(); script.Code != http.StatusOK || h.Get("Content-Security-Policy") != csp || !strings.HasPrefix(h.Get("Content-Type"), "text/javascript") {
+				t.Fatalf("script %d %v", script.Code, h)
+			}
+		})
+	}
+}
+
+// A sign-in form is not a draft: leaving it must not ask "Leave site?".
+func TestSignIn_FormsDoNotWarnAboutUnsavedChanges(t *testing.T) {
+	// Arrange
+	src, err := pageFS.ReadFile("signin.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Act
+	forms := regexp.MustCompile(`<form method="post" action="/admin/(?:signin|signin/code|signin/setup|welcome|forgot)"[^>]*>`).FindAllString(string(src), -1)
+
+	// Assert
+	if len(forms) != 5 {
+		t.Fatalf("%d forms", len(forms))
+	}
+	for _, f := range forms {
+		if !strings.Contains(f, "data-no-warn") {
+			t.Errorf("%s warns", f)
+		}
+	}
+}
+
+// drawnModules reads a QR code back from qrSVG's path, quiet zone included.
+func drawnModules(t *testing.T, svg string) (dark map[[2]int]bool, side int) {
+	t.Helper()
+	box := regexp.MustCompile(`viewBox="0 0 (\d+) (\d+)"`).FindStringSubmatch(svg)
+	path := regexp.MustCompile(`fill="#000" d="([^"]+)"`).FindStringSubmatch(svg)
+	if box == nil || box[1] != box[2] || path == nil || !strings.Contains(svg, `fill="#fff" d="M0 0h`+box[1]+`v`+box[1]+`H0z"`) {
+		t.Fatalf("not a black on white square:\n%s", svg)
+	}
+	side, _ = strconv.Atoi(box[1])
+	dark = map[[2]int]bool{}
+	for _, m := range regexp.MustCompile(`M(\d+) (\d+)h(\d+)v1h-(\d+)z`).FindAllStringSubmatch(path[1], -1) {
+		x, _ := strconv.Atoi(m[1])
+		y, _ := strconv.Atoi(m[2])
+		n, _ := strconv.Atoi(m[3])
+		for i := range n {
+			dark[[2]int{x + i, y}] = true
+		}
+	}
+	return dark, side
+}
+
+func TestSignIn_SetupQRCodeIsThisSessionsLink(t *testing.T) {
+	// Arrange: two people setting up, so two different links.
+	e := newSignInEnv(t)
+	appLink := regexp.MustCompile(`href="(otpauth://[^"]+)"`)
+	var links []string
+	for _, email := range []string{"first@example.com", "second+x@example.com"} {
+		token := e.session(t, e.person(email, people.RoleTeam), false)
+
+		// Act
+		rec := e.do(signed(page("/admin/signin/setup"), token))
+
+		// Assert: module for module what the encoder makes of this link.
+		body := rec.Body.String()
+		link := html.UnescapeString(appLink.FindStringSubmatch(body)[1])
+		links = append(links, link)
+		want, err := qr.Encode(link, qr.M)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dark, side := drawnModules(t, body[strings.Index(body, `<div class="qr"`):])
+		if side != want.Size+8 {
+			t.Fatalf("side %d, want %d with a quiet zone of 4", side, want.Size+8)
+		}
+		for y := range side {
+			for x := range side {
+				if dark[[2]int{x, y}] != want.Black(x-4, y-4) {
+					t.Fatalf("module %d,%d differs", x, y)
+				}
+			}
+		}
+		if rec.Header().Get("Cache-Control") != "no-store" || rec.Header().Get("Location") != "" {
+			t.Fatalf("headers %v", rec.Header())
+		}
+		wantText(t, rec, http.StatusOK, `role="img" aria-label="QR code for your authenticator app.`, `data-copy="setup-key"`)
+		// The link is in the button only: no picture address carries it.
+		if n := strings.Count(body, "otpauth:"); n != 1 || strings.Contains(body, "<img") {
+			t.Fatalf("the link is on the page %d times", n)
+		}
+	}
+	if links[0] == links[1] {
+		t.Fatal("two people got one link")
+	}
+}
+
+func TestSignIn_SetupLeavesNoSecretInTheLog(t *testing.T) {
+	// Arrange
+	e := newSignInEnv(t)
+	var log bytes.Buffer
+	e.h.Logger = slog.New(slog.NewTextHandler(&log, nil))
+	e.h.People.Logger = e.h.Logger
+	token := e.session(t, e.person("new@example.com", people.RoleTeam), false)
+
+	// Act
+	body := e.do(signed(page("/admin/signin/setup"), token)).Body.String()
+
+	// Assert
+	secret := regexp.MustCompile(`secret=([A-Z2-7]+)`).FindStringSubmatch(body)
+	if secret == nil || strings.Contains(log.String(), secret[1]) || strings.Contains(log.String(), "otpauth") {
+		t.Fatalf("log: %s", log.String())
+	}
+}
+
+func TestSignIn_BackupCodesPage(t *testing.T) {
+	// Arrange
+	e := newSignInEnv(t)
+	p := e.person("new@example.com", people.RoleTeam)
+	token := e.session(t, p, false)
+	e.do(signed(page("/admin/signin/setup"), token))
+	secret, err := e.h.People.Sealer.Open(p.Sealed, p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Act
+	rec := e.do(signed(submit("/admin/signin/setup", "code", peopletest.AppCode(secret, time.Now())), token))
+
+	// Assert: what Copy all copies (the text of the list) is ten lines.
+	wantText(t, rec, http.StatusOK, `data-copy="backup-codes"`, "Copy all")
+	body := rec.Body.String()
+	list := regexp.MustCompile(`(?s)<ul[^>]*id="backup-codes">(.*?)</ul>`).FindStringSubmatch(body)
+	if list == nil {
+		t.Fatal("no list")
+	}
+	text := regexp.MustCompile(`<[^>]+>`).ReplaceAllString(list[1], "")
+	if !regexp.MustCompile(`^([a-z2-7-]{19}\n){9}[a-z2-7-]{19}$`).MatchString(text) {
+		t.Fatalf("copied text %q", text)
+	}
+	// Continue is a plain form that sends nothing but needs the tick.
+	form := regexp.MustCompile(`(?s)<form method="get" action="/admin">.*?</form>`).FindString(body)
+	if !strings.Contains(form, `<input id="saved" type="checkbox" required>I saved these codes`) || strings.Contains(form, "name=") {
+		t.Fatalf("form %q", form)
+	}
+}
+
+func TestSignIn_CodePageSaysWhoCanReset(t *testing.T) {
+	// Arrange
+	e := newSignInEnv(t)
+	p, _ := e.enrolled("team@example.com")
+	token := e.session(t, p, false)
+
+	for _, path := range []string{"/admin/signin/code", "/admin/signin/code?backup=1"} {
+		// Act
+		rec := e.do(signed(page(path), token))
+
+		// Assert
+		wantText(t, rec, http.StatusOK, "Lost your phone and your backup codes? Ask a Pronto teammate to reset your code.")
+	}
+}
+
+func TestSignIn_ShowPasswordNeedsScript(t *testing.T) {
+	// Arrange
+	e := newSignInEnv(t)
+	invited := e.db.Add("invited@example.com", people.RoleTeam, "")
+
+	for path, autocomplete := range map[string]string{"/admin/signin": "current-password", "/admin/welcome?t=" + e.link(t, invited): "new-password"} {
+		// Act
+		rec := e.do(page(path))
+
+		// Assert: a password field for password managers, the button hidden.
+		wantText(t, rec, http.StatusOK, `type="password" autocomplete="`+autocomplete+`"`,
+			`<button type="button" data-show-password="password" hidden>Show password</button>`)
+	}
+}
+
+func TestWelcome_SaysWhatTheInvitationIsTo(t *testing.T) {
+	for name, c := range map[string]struct {
+		role     people.Role
+		accounts []int64
+		want     string
+	}{
+		"staff":              {people.RoleStaff, []int64{3}, "You are invited to Real Estate Demo as Client staff."},
+		"owner of two":       {people.RoleOwner, []int64{3, 5}, "You are invited to Real Estate Demo, <Shop> as Client owner."},
+		"no known name":      {people.RoleStaff, []int64{9}, "You are invited as Client staff."},
+		"one of two known":   {people.RoleStaff, []int64{3, 9}, "You are invited to Real Estate Demo as Client staff."},
+		"the Pronto team":    {people.RoleTeam, nil, "You are invited to the Pronto team."},
+		"no business at all": {people.RoleStaff, nil, "You are invited as Client staff."},
+	} {
+		t.Run(name, func(t *testing.T) {
+			// Arrange
+			e := newSignInEnv(t)
+			e.h.Places = &fakePlaces{accounts: []places.Place{{ID: 3, Name: "Real Estate Demo"}, {ID: 4, Name: "Rival Co"}, {ID: 5, Name: "<Shop>"}}}
+			p := e.db.Add("invited@example.com", c.role, "")
+			p.Accounts = c.accounts
+			mux := e.client()
+			if c.role == people.RoleTeam {
+				mux = e.env
+			}
+			token := e.link(t, p)
+
+			// Act
+			open := mux.do(page("/admin/welcome?t=" + token))
+			short := mux.do(submit("/admin/welcome", "t", token, "password", "short"))
+
+			// Assert
+			wantText(t, open, http.StatusOK, c.want)
+			wantText(t, short, http.StatusUnprocessableEntity, c.want)
+			if body := open.Body.String(); strings.Contains(body, "Rival Co") || strings.Contains(body, "<Shop>") || strings.Contains(body, "Business 9") {
+				t.Fatal("the page names another business or a number, or a name is not escaped")
+			}
+		})
+	}
+}
+
+func TestWelcome_BusinessNamesUnreadable(t *testing.T) {
+	// Arrange
+	e := newSignInEnv(t)
+	e.h.Places = &fakePlaces{err: errors.New("database gone")}
+	p := e.db.Add("invited@example.com", people.RoleStaff, "")
+	p.Accounts = []int64{3}
+
+	// Act
+	rec := e.client().do(page("/admin/welcome?t=" + e.link(t, p)))
+
+	// Assert
+	wantText(t, rec, http.StatusOK, "You are invited as Client staff.", `autocomplete="new-password"`)
+}
+
+func TestWelcome_OnlyAWorkingInvitationSaysAnything(t *testing.T) {
+	// Arrange
+	e := newSignInEnv(t)
+	e.h.Places = &fakePlaces{accounts: []places.Place{{ID: 3, Name: "Real Estate Demo"}}}
+	p := e.db.Add("owner@example.com", people.RoleOwner, "")
+	p.Accounts = []int64{3}
+	c := e.client()
+	used, expired := e.link(t, p), e.link(t, p)
+	e.db.Links[people.HashToken(used)].Used = true
+	e.db.Links[people.HashToken(expired)].Used, e.db.Links[people.HashToken(expired)].Expired = false, true
+	reset, hash := people.NewToken()
+	if err := e.db.NewLink(context.Background(), p.ID, people.LinkReset, hash, p.Email, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+
+	// Act
+	gone := map[string]*httptest.ResponseRecorder{
+		"used":       c.do(page("/admin/welcome?t=" + used)),
+		"expired":    c.do(page("/admin/welcome?t=" + expired)),
+		"invented":   c.do(page("/admin/welcome?t=made-up")),
+		"other side": e.do(page("/admin/welcome?t=" + reset)),
+	}
+	resetPage := c.do(page("/admin/welcome?t=" + reset))
+
+	// Assert
+	wantText(t, resetPage, http.StatusOK, "owner@example.com", `autocomplete="new-password"`)
+	if body := resetPage.Body.String(); strings.Contains(body, "invited") || strings.Contains(body, "Real Estate Demo") {
+		t.Fatal("a reset link speaks of an invitation")
+	}
+	for name, rec := range gone {
+		wantText(t, rec, http.StatusGone, "This link has been used or has expired.")
+		for _, secret := range []string{"Real Estate Demo", "owner@example.com", "invited", "Client owner"} {
+			if strings.Contains(rec.Body.String(), secret) {
+				t.Errorf("%s: the page shows %q", name, secret)
+			}
+		}
+	}
+}
+
+func TestForgot_SentPageReplacesTheForm(t *testing.T) {
+	// Arrange
+	e := newSignInEnv(t)
+	e.enrolled("team@example.com")
+
+	// Act
+	rec := e.do(submit("/admin/forgot", "email", "team@example.com"))
+	_ = e.h.People.Close(context.Background())
+
+	// Assert
+	wantText(t, rec, http.StatusOK, "<h1>Check your email</h1>", "If this email has an account, we sent a link. It works for 1 hour.",
+		"Look in the spam folder too.", `<a href="/admin/forgot">Use another email</a>`, `<a href="/admin/signin">Back to sign in</a>`)
+	if body := rec.Body.String(); strings.Contains(body, "team@example.com") || strings.Contains(body, `type="email"`) || rec.Header().Get("Location") != "" {
+		t.Fatal("the email is repeated or the form is still there")
 	}
 }

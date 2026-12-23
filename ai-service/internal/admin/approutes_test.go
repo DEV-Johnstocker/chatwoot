@@ -164,7 +164,7 @@ func TestApp_NoOtherWayIn(t *testing.T) {
 	nobody := func(r *http.Request) *http.Request { return r }
 
 	for name, as := range map[string]func(*http.Request) *http.Request{"shared password": basic, "access owner": access, "team session": teamSession, "nobody": nobody} {
-		for _, path := range []string{"/", "/admin", "/admin?basic=1", "/admin/inventory", "/admin/inventory?account=3", "/admin/static/admin.js"} {
+		for _, path := range []string{"/", "/admin", "/admin?basic=1", "/admin/inventory", "/admin/inventory?account=3"} {
 			t.Run(name+" "+path, func(t *testing.T) {
 				// Act and Assert
 				wantRedirect(t, serve(e.app, as(page(path))), "/admin/signin")
@@ -590,7 +590,7 @@ func TestApp_NoBusinessLeft(t *testing.T) {
 
 	// Assert
 	for _, rec := range []*httptest.ResponseRecorder{shown, asked, posted} {
-		wantText(t, rec, http.StatusForbidden, "Your account has no business yet.", "Contact the Pronto team", `action="/admin/signout"`)
+		wantText(t, rec, http.StatusForbidden, "Your account has no business yet.", "Contact the Pronto team", "Signed in as owner@example.com", `action="/admin/signout"`)
 		wantNothingOfRival(t, rec.Body.String())
 	}
 	e.untouched(t)

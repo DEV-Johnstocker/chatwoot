@@ -270,7 +270,9 @@ func (h *Handler) Routes(mux *http.ServeMux) {
 	mux.Handle("POST /admin/providers", wrap(h.submit))
 	mux.Handle("POST /admin/theme", wrap(h.setTheme))
 	mux.Handle("POST /admin/lang", wrap(h.setLang))
-	mux.Handle("GET /admin/static/admin.js", wrap(serveScript))
+	if h.People == nil { // else the open sign-in pages serve it (signin.go)
+		mux.Handle("GET /admin/static/admin.js", wrap(serveScript))
+	}
 	mux.Handle("GET /admin/connections", wrap(h.keepAccount(h.showConnections)))
 	mux.Handle("POST /admin/connections", wrap(h.submitConnections))
 	mux.Handle("GET /admin/test", wrap(h.keepAccount(h.showTest)))

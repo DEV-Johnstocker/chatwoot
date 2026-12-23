@@ -1,6 +1,6 @@
 // fallow-ignore-file unused-file -- loaded by layout.html, embedded with go:embed
 // Small enhancements for the ai-service admin pages. Every page works
-// without this file; it only adds Copy buttons, "are you sure?" checks, text previews,
+// without this file; it only adds Copy and Show password buttons, "are you sure?" checks, text previews,
 // Enter-to-send, a "bot is replying" state in the test chat and folding menu groups.
 // Rules: never build HTML from strings, no eval, no inline handlers (the CSP allows
 // only this file and enforces Trusted Types).
@@ -15,6 +15,10 @@
     'Attached:': 'แนบ:',
     'Bot is replying': 'บอตกำลังตอบ',
     'Unsaved changes': 'ยังไม่ได้บันทึก',
+    'Show': 'แสดง',
+    'Hide': 'ซ่อน',
+    'Show password': 'แสดงรหัสผ่าน',
+    'Hide password': 'ซ่อนรหัสผ่าน',
   };
   const t = (text) => (document.documentElement.lang === 'th' && thai[text]) || text;
   const status = document.createElement('p');
@@ -47,6 +51,25 @@
         }
       });
     }
+  }
+
+  // <button type="button" data-show-password="ID" hidden> shows and hides what
+  // is typed in the password field with that id. It is hidden again when the
+  // form is sent, so the browser saves it as a password, and when Back brings
+  // the page up as it was left.
+  for (const button of document.querySelectorAll('button[data-show-password]')) {
+    const box = document.getElementById(button.dataset.showPassword);
+    if (!box) continue;
+    const show = (on) => {
+      box.type = on ? 'text' : 'password';
+      button.textContent = t(on ? 'Hide' : 'Show');
+      button.setAttribute('aria-label', t(on ? 'Hide password' : 'Show password'));
+    };
+    show(false);
+    button.hidden = false;
+    button.addEventListener('click', () => show(box.type === 'password'));
+    box.form?.addEventListener('submit', () => show(false));
+    window.addEventListener('pageshow', () => show(false));
   }
 
   // <textarea data-enter-send>: Enter sends the form, Shift+Enter adds a new

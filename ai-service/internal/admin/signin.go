@@ -1,7 +1,7 @@
 // The sign-in pages and the personal session behind them. The same pages serve
 // the Pronto team at /admin and clients on their own address; signInRoutes is
-// told which side it is. The pages are open to anyone, need no script, and use
-// no cookie but their own.
+// told which side it is. The pages are open to anyone, work without script (it
+// only adds Copy and Show password), and use no cookie but their own.
 //
 // The session cookie holds a random token; only its hash is stored. The flows
 // and their limits are in internal/people, the per-address limits in admin.go.
@@ -138,14 +138,24 @@ type signInView struct {
 	Email         string
 	Token         string // the welcome link's
 	Backup        bool   // the code page asks for a backup code
-	Secret        string // the key to type into an app
+	Invite        *inviteView
+	Key           []string      // the key to type into an app, in groups of four
+	QR            template.HTML // AppLink as a picture; "" when it cannot be drawn
 	AppLink       template.URL
 	Codes         []string
 	Home          string
 	Back          string // where the language switch returns; "" hides it
 }
 
-// signInRoutes registers the open pages. People must be set.
+// inviteView is what an invitation is to.
+type inviteView struct {
+	Team     bool
+	Business string // "" when not known
+	Role     string // a teamRoles label
+}
+
+// signInRoutes registers the open pages, and the script they share with the
+// rest: it holds nothing private. People must be set.
 func (h *Handler) signInRoutes(mux *http.ServeMux, side people.Side) {
 	s := &signInPages{h: h, side: side}
 	protect := http.NewCrossOriginProtection()
@@ -164,6 +174,7 @@ func (h *Handler) signInRoutes(mux *http.ServeMux, side people.Side) {
 	open("POST /admin/forgot", s.forgot)
 	open("POST /admin/signout", s.signOut)
 	open("POST /admin/signin/lang", s.setLang)
+	open("GET /admin/static/admin.js", serveScript)
 }
 
 func (s *signInPages) render(w http.ResponseWriter, r *http.Request, status int, v signInView) {
@@ -366,14 +377,18 @@ func (s *signInPages) setupView(ctx context.Context, token string) (signInView, 
 	if err != nil {
 		return v, err
 	}
-	var groups []string
 	for ; len(text) > 4; text = text[4:] {
-		groups = append(groups, text[:4])
+		v.Key = append(v.Key, text[:4])
 	}
-	v.Secret = strings.Join(append(groups, text), " ")
+	v.Key = append(v.Key, text)
 	// html/template blocks the otpauth scheme. This address is safe to allow:
 	// people.TOTPURL built it, with the email escaped.
 	v.AppLink = template.URL(link)
+	if v.QR, err = qrSVG(link); err != nil {
+		// The key and the button still work. The error stays out of the log:
+		// it is about the link, which holds the secret.
+		s.h.Logger.Error("admin: QR code not drawn")
+	}
 	return v, nil
 }
 
@@ -417,7 +432,7 @@ func (s *signInPages) setup(w http.ResponseWriter, r *http.Request) {
 // link for the other side reads as gone.
 func (s *signInPages) link(w http.ResponseWriter, r *http.Request, token string) (signInView, bool) {
 	v := signInView{Step: "welcome", Token: token, Back: "/admin/welcome"}
-	p, _, err := s.h.People.Store.Link(r.Context(), people.HashToken(token))
+	p, kind, err := s.h.People.Store.Link(r.Context(), people.HashToken(token))
 	switch {
 	case errors.Is(err, people.ErrNotFound) || errors.Is(err, people.ErrLinkUsed):
 		s.gone(w, r)
@@ -427,9 +442,36 @@ func (s *signInPages) link(w http.ResponseWriter, r *http.Request, token string)
 		s.gone(w, r)
 	default:
 		v.Email = p.Email
+		if kind == people.LinkInvite {
+			v.Invite = s.invitation(r.Context(), p)
+		}
 		return v, true
 	}
 	return v, false
+}
+
+// invitation says what the person was invited to. A business we have no name
+// for is left out: our number for it means nothing to them.
+func (s *signInPages) invitation(ctx context.Context, p people.Person) *inviteView {
+	v := &inviteView{Team: p.Role == people.RoleTeam, Role: roleOf(p.Role).Label}
+	if v.Team || s.h.Places == nil {
+		return v
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	known, err := s.h.Places.Accounts(ctx)
+	if err != nil {
+		s.h.Logger.Warn("list accounts failed", "error", err)
+		return v
+	}
+	var names []string
+	for _, pl := range onlyPlaces(known, p.Accounts) {
+		if pl.Name != "" {
+			names = append(names, pl.Name)
+		}
+	}
+	v.Business = strings.Join(names, ", ")
+	return v
 }
 
 func (s *signInPages) gone(w http.ResponseWriter, r *http.Request) {
@@ -481,7 +523,8 @@ func (s *signInPages) showForgot(w http.ResponseWriter, r *http.Request) {
 	s.render(w, r, http.StatusOK, s.forgotView())
 }
 
-// forgot answers the same page whether or not the email has an account.
+// forgot answers the same page whether or not the email has an account. It does
+// not repeat the email, so the two answers are the same to the byte.
 func (s *signInPages) forgot(w http.ResponseWriter, r *http.Request) {
 	if !s.form(w, r) {
 		return
@@ -494,8 +537,8 @@ func (s *signInPages) forgot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.h.People.Forgot(r.Context(), r.PostForm.Get("email"), s.side)
-	if v.Notice == "" {
-		v.Notice = "sent"
+	if s.h.People.Mail != nil {
+		v.Step = "sent"
 	}
 	s.render(w, r, http.StatusOK, v)
 }

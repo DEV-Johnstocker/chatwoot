@@ -62,6 +62,8 @@ type Link struct {
 	Kind string
 	TTL  time.Duration
 	Used bool
+	// Expired is set by tests; no time passes here.
+	Expired bool
 }
 
 func NewStore() *Store {
@@ -297,7 +299,7 @@ func (m *Store) NewInviteLink(ctx context.Context, id int64, hash [32]byte, by s
 func (m *Store) readLink(hash [32]byte) (*Link, error) {
 	l := m.Links[hash]
 	switch {
-	case l == nil:
+	case l == nil || l.Expired:
 		return nil, people.ErrNotFound
 	case l.Used:
 		return nil, people.ErrLinkUsed
