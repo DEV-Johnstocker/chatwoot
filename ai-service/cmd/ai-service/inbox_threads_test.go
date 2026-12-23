@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -81,6 +82,26 @@ func (noSends) BeginSend(context.Context, [32]byte) (inbox.SendState, error) {
 }
 func (noSends) EndSend(context.Context, [32]byte, inbox.SendState) error { return nil }
 
+func TestInboxTurns_AWrongNumberIsLogged(t *testing.T) {
+	for name, c := range map[string]struct {
+		wrong bool
+		token string
+		want  bool
+	}{"wrong": {true, "t", true}, "right": {false, "t", false}, "no Inbox": {true, "", false}} {
+		// Arrange
+		var said bytes.Buffer
+		cfg := config.Config{ChatwootWebThreads: 3, ChatwootWebThreadsWrong: c.wrong, ChatwootReaderToken: c.token}
+
+		// Act
+		pool := inboxTurns(cfg, slog.New(slog.NewJSONHandler(&said, nil)))
+
+		// Assert
+		if pool == nil || strings.Contains(said.String(), `"level":"ERROR","msg":"CHATWOOT_WEB_THREADS`) != c.want {
+			t.Errorf("%s: %q", name, &said)
+		}
+	}
+}
+
 func TestInboxLeavesThreadsForTheBot(t *testing.T) {
 	for _, c := range []struct{ threads, inbox int }{{3, 2}, {5, 3}} {
 		t.Run(fmt.Sprint(c.threads, " threads"), func(t *testing.T) {
@@ -91,7 +112,7 @@ func TestInboxLeavesThreadsForTheBot(t *testing.T) {
 			defer srv.Close()
 			base := strings.Replace(srv.URL, "127.0.0.1", "localhost", 1) // files come over http only from a name without a dot
 			cfg := config.Config{ChatwootBaseURL: base, ChatwootReaderToken: "t", ChatwootWebThreads: c.threads}
-			pool := inboxTurns(cfg)
+			pool := inboxTurns(cfg, slog.New(slog.DiscardHandler))
 			box := adminInbox(cfg, &profile.Postgres{}, nil, pool, slog.New(slog.DiscardHandler))
 			box.Desk.Sends = noSends{}
 			hands := chatwoot.NewPlatform(base, "p").Through(pool.Through).As("person")

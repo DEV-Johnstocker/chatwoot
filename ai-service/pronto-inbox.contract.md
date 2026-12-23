@@ -87,8 +87,8 @@ and what people write.
   Chatwoot does not notice, and works on (rack-timeout ends it after 15 s).
 - A file is read from Chatwoot whole before the phone gets any of it, up to 1 MB
   in memory, else in a temporary file without a name. A slow phone therefore
-  holds none of Chatwoot's threads. At most 6 such files, 4 for each business and
-  2 for each person. A phone has a minute for each 256 KB and ten minutes for the
+  holds none of Chatwoot's threads. At most 6 files are on disk, 4 for each
+  business and 2 for each person, and 18 in memory, 12 and 6. More of them wait. A phone has a minute for each 256 KB and ten minutes for the
   whole file, so the largest one (40 MB) needs about 70 KB a second.
 - A file waits up to 15 s for its turn before it is refused, a text 15 s, a
   message with a file a minute.
@@ -102,7 +102,9 @@ WhatsApp 1,600, TikTok 6,000; a note 10,000 (`internal/inbox/acting.go`). A file
 has at most 25 MB, on TikTok 3 MB. Files on their way: 2 for each person, 4 for
 each business, 6 in all; a person sends at most 3 messages at once. Whether
 somebody may send is asked before the form is read. Of a refused upload at most
-1 MB more is read, and of one without a sign-in 256 KB.
+1 MB more is read, and of one without a sign-in 256 KB. A refused action draws
+the chat again and so counts as a page; past that limit the page says only what
+went wrong and keeps the text.
 
 ## Acceptance gates
 
@@ -132,7 +134,7 @@ go test -v -run TestLimits ./internal/inbox     # prints the table above
 | Search: filtered before it is cut, says what is missing, limited for each person, stops with its reader, never repeated by a refresh | `TestSearch_StaffSeeTheirsBehindWhatIsHidden`, `TestInbox_SearchSaysWhatIsMissing`, `TestInbox_SearchesOfOnePersonAreLimited`, `TestSearch_StopsWhenItsReaderHasLeft`, `TestInbox_ARefreshNeverSearches` |
 | A reader token that Chatwoot refuses is a logged outage | `TestInboxReader_WhatARefusalMeans`, `TestInbox_TheReadersTokenIsAnOutage` |
 | Staff notes say "Only your team sees this"; the bot's technical notes stay out | `TestInbox_NotesOfStaff` |
-| Nobody who may not see every note can notice one: not by search, preview, time, order, counts, "changed", the length of a chat or a file's address (one limit: "Known and accepted", pages of 25) | `TestInbox_AHiddenNoteIsNotFoundBySearch`, `TestInboxFind_NamesOnlyNeverLooksInMessages`, `TestSearch_NamesOnly`, `TestInbox_AHiddenNoteChangesNothing`, `TestList_ANoteLeavesNoTrace`, `TestInbox_AHiddenNotesFileIsLikeNone` |
+| Nobody who may not see every note can notice one: not by search, preview, time, order, counts, "changed", the length of a chat or a file's address (two limits: "Known and accepted", pages of 25 and rows without words) | `TestInbox_AHiddenNoteIsNotFoundBySearch`, `TestInboxFind_NamesOnlyNeverLooksInMessages`, `TestSearch_NamesOnly`, `TestInbox_AHiddenNoteChangesNothing`, `TestList_ANoteLeavesNoTrace`, `TestInbox_AHiddenNotesFileIsLikeNone` |
 | A slow phone's file has an end, and one business leaves places for others | `TestSendSlowly_HasAnEnd`, `TestInbox_OneBusinessLeavesPlacesForFiles` |
 | A client's people see only notes written by a person of Pronto, and only those notes' files; when the writers cannot be read, none | `TestInbox_NotesOnlyFromPeopleOfPronto`, `TestPostgres_ChatUserIsOnlyRead` |
 | What an open page asks by itself does not keep a session alive | `TestPeekSession_IsNoUse`, `TestPeekSession_RefusesWhatSessionRefuses`, `TestInbox_AnOpenPageIsNoUseOfTheSession` |
@@ -157,6 +159,10 @@ page's own word:
 | After a refusal the page says that the file has to be chosen again, only when there was one | `TestSend_SaysThatTheFileIsGone` |
 | The note box says that a note stops the reply the bot is writing, only while the bot has the chat | `TestInbox_ANoteStopsTheBotsAnswerAndSaysSo` |
 | Too long, too late, empty: said before Chatwoot is asked | `TestSend_Limits` |
+| Refused actions count as pages, and what went wrong is said also without the chat | `TestAct_RefusedOnesCountAsPages`, `TestSend_SaysHowItWentWithoutTheChat` |
+| Slow phones do not fill the memory the bot needs | `TestInbox_SlowPhonesDoNotFillTheMemory` |
+| Nobody holds a turn while they wait to be set up in Chatwoot | `TestHands_AreWaitedForWithoutATurn` |
+| A wrong `CHATWOOT_WEB_THREADS` does not keep the service from starting | `TestLoad_ChatwootWebThreads`, `TestInboxTurns_AWrongNumberIsLogged` |
 | A refused upload is not read to its end; one business leaves places for the others | `TestSend_ARefusedUploadIsNotReadToItsEnd`, `TestSend_TheWholeBodyHasAnEnd`, `TestSignInAgain_ReadsLittleOfAStranger`, `TestSlots` |
 | The bot's answer to a `#fix` note is for whoever may read that note, and leaves no trace for others | `TestInbox_TheAnswerToANote`, `TestInbox_AHiddenNoteChangesNothing` |
 | Every signed-in page says whose drafts may stay | `TestPages_SayWhoseDraftsMayStay` |
@@ -208,6 +214,9 @@ people taking one chat, files, a phone without script, both languages.
 - For everybody a chat's preview, time and place in the list are those of the
   last public words, not of a note. When they cannot be read, the list shows no
   words and the time the customer has waited since, or the chat's beginning.
+- When Chatwoot is busy the words before a note may not be read in time, and the
+  chat's row then shows none. Somebody may guess from it that a note was written.
+  Rows after one of the bot's own notes look the same.
 - Chatwoot cuts a list into pages of 25 by its own time, which a note moves. A
   chat with a new note can thus stand on an earlier page than its shown time
   suggests, in the views Mine, Bot is answering, All open and the channels, when

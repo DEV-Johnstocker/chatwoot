@@ -95,7 +95,8 @@ a chat.
   `MAILER_SENDER_EMAIL` when `MAIL_FROM` is empty.
 - `CHATWOOT_WEB_THREADS` is set in the compose file, always to the same number
   as `RAILS_MAX_THREADS` (a test compares them): the Inbox leaves 2 of 5
-  threads, or 1 of 3, to the bot. Not for Dokploy's environment.
+  threads, or 1 of 3, to the bot. Not for Dokploy's environment. A missing or
+  wrong number is logged as an error and taken as 3; the service starts.
 - `CHATWOOT_PLATFORM_TOKEN` (optional, needs sign-in): the token of a Chatwoot
   Platform App made for this environment and given each business. People then
   answer chats under their own names; empty means a read-only Inbox. It can act

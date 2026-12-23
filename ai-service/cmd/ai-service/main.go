@@ -283,7 +283,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	pool := inboxTurns(cfg)
+	pool := inboxTurns(cfg, logger)
 	chatUsers := newIdentity(cfg, profiles, pool, logger)
 	if chatUsers != nil {
 		go chatUsers.Run(context.Background())
@@ -872,7 +872,12 @@ func adminInventory(profiles *profile.Postgres) admin.InventoryBook {
 const maxInboxFile = 40 << 20
 
 // inboxTurns shares Chatwoot's threads between everything the Inbox does.
-func inboxTurns(cfg config.Config) *turns.Pool { return turns.New(cfg.ChatwootWebThreads) }
+func inboxTurns(cfg config.Config, logger *slog.Logger) *turns.Pool {
+	if cfg.ChatwootWebThreadsWrong && cfg.ChatwootReaderToken != "" {
+		logger.Error("CHATWOOT_WEB_THREADS is missing or not 3 to 100; the Inbox takes it as the smallest. Set it to Chatwoot's RAILS_MAX_THREADS", "used", cfg.ChatwootWebThreads)
+	}
+	return turns.New(cfg.ChatwootWebThreads)
+}
 
 // adminInbox shows the chats; nil without the reader's token, which is what
 // sees them. Without a database the customer column has fewer facts and nobody
