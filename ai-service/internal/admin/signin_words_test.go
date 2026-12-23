@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/people"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/places"
@@ -76,6 +78,69 @@ func TestForgot_LimitSaysHowLongToWait(t *testing.T) {
 	wantText(t, rec, http.StatusTooManyRequests, "Too many tries. Wait 10 minutes, then try again.")
 	wantText(t, thai, http.StatusTooManyRequests, "ลองหลายครั้งเกินไป กรุณารอ 10 นาทีแล้วลองใหม่")
 	wantNoText(t, rec, "Even the right password")
+}
+
+// The wait is what is left for this address, not the whole window again.
+func TestLimits_SayTheTimeReallyLeft(t *testing.T) {
+	const addr = "203.0.113.5:1000"
+	wrong := func() *http.Request {
+		return from(submit("/admin/signin", "email", "nobody@example.com", "password", "wrong"), addr)
+	}
+	forgot := func() *http.Request {
+		return from(submit("/admin/forgot", "email", "nobody@example.com"), addr)
+	}
+	shared := func() *http.Request {
+		r := from(get(false), addr)
+		r.SetBasicAuth(Username, "wrong")
+		return r
+	}
+	cases := map[string]struct {
+		ask   func() *http.Request
+		tries int
+		words bool // the page says the wait; the shared password has no page
+	}{
+		"sign-in": {wrong, loginMaxFails, true}, "forgot": {forgot, maxForgotFrom, true}, "shared password": {shared, loginMaxFails, false},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				// Arrange
+				e := newSignInEnv(t)
+				for range c.tries {
+					e.do(c.ask())
+				}
+
+				// Act
+				atOnce := e.do(c.ask())
+				time.Sleep(9*time.Minute - 30*time.Second)
+				later := e.do(c.ask())
+				time.Sleep(30 * time.Second)
+				last := e.do(c.ask())
+				time.Sleep(59*time.Second + 900*time.Millisecond)
+				end := e.do(c.ask())
+				time.Sleep(100 * time.Millisecond)
+				over := e.do(c.ask())
+				_ = e.h.People.Close(context.Background())
+
+				// Assert
+				for i, want := range []struct {
+					rec   *httptest.ResponseRecorder
+					retry string
+					says  string
+				}{{atOnce, "600", "Wait 10 minutes,"}, {later, "90", "Wait 2 minutes,"}, {last, "60", "Wait 1 minute,"}, {end, "1", "Wait 1 minute,"}} {
+					if want.rec.Code != http.StatusTooManyRequests || want.rec.Header().Get("Retry-After") != want.retry {
+						t.Errorf("answer %d: code %d, Retry-After %q, want %s", i+1, want.rec.Code, want.rec.Header().Get("Retry-After"), want.retry)
+					}
+					if c.words && !strings.Contains(text(want.rec), want.says) {
+						t.Errorf("answer %d does not say %q", i+1, want.says)
+					}
+				}
+				if over.Code == http.StatusTooManyRequests {
+					t.Error("still refused after the time it gave")
+				}
+			})
+		})
+	}
 }
 
 func TestWaitMinutes_RoundsUp(t *testing.T) {

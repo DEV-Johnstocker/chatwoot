@@ -230,6 +230,32 @@ func TestKnowledge_RejectsUnsupportedOrBinaryFiles(t *testing.T) {
 	}
 }
 
+func TestKnowledge_RefusedUploadNamesTheFileType(t *testing.T) {
+	cases := map[string]struct {
+		lang, file, want string
+	}{
+		"English": {langEN, "price.docx", "file type “.docx” is not supported"},
+		"Thai":    {langTH, "price.docx", "ไม่รองรับไฟล์ประเภท “.docx” อัปโหลด .txt"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			// Arrange
+			mux, ms := knowledgeEnv(t, true)
+			r := upload(t, c.file, "PK\x03\x04")
+			r.AddCookie(&http.Cookie{Name: langCookie, Value: c.lang})
+
+			// Act
+			rec := serve(mux, r)
+
+			// Assert
+			wantText(t, rec, http.StatusUnprocessableEntity, c.want)
+			if body := rec.Body.String(); strings.Contains(body, "\x00") || strings.Contains(body, `\x00`) || strings.Contains(body, "\uFFFD") || len(ms.docs) != 0 {
+				t.Errorf("a NUL reached the page, or %d documents were saved", len(ms.docs))
+			}
+		})
+	}
+}
+
 func TestKnowledge_DeleteIsAccountScoped(t *testing.T) {
 	// Arrange
 	mux, ms := knowledgeEnv(t, true)

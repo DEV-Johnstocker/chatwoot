@@ -252,6 +252,34 @@ func TestInventory_SuccessAddressCannotSayAnything(t *testing.T) {
 	}
 }
 
+// Only the first few ids are looked up, however many the address holds.
+func TestInventory_SuccessAddressWithAVeryLongList(t *testing.T) {
+	long := strings.Repeat("999999,", 20000)
+	for name, c := range map[string]struct {
+		items string
+		says  string
+	}{
+		"ours first":        {"10," + long, "115-01 is now Available."},
+		"ours last":         {long + "10", ""},
+		"the same id often": {strings.Repeat("10,", 20000), "115-01 is now Available."},
+		"one long number":   {strings.Repeat("9", 100000), ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			// Act
+			rec := serve(invEnv(t, sampleInventory()), gapGet("/admin/inventory?account=3&collection=1&done=status&to=available&n=20000&items="+c.items))
+
+			// Assert
+			body := text(rec)
+			if rec.Code != http.StatusOK || strings.Contains(body, "999999") || strings.Contains(body, " more") {
+				t.Fatalf("code %d, or the address speaks", rec.Code)
+			}
+			if got := strings.Contains(body, `class="alert ok"`); got != (c.says != "") || !strings.Contains(body, c.says) {
+				t.Errorf("message shown: %v, want %q", got, c.says)
+			}
+		})
+	}
+}
+
 func TestInventory_RejectedPriceIsShownOnItsItem(t *testing.T) {
 	// Arrange: item 10's price was rejected; 11 has a rejected one and a newer
 	// one waiting; 12's proposer took it back.
@@ -261,7 +289,8 @@ func TestInventory_RejectedPriceIsShownOnItsItem(t *testing.T) {
 	old := func(id, item int64, by string) inventory.Proposal {
 		return inventory.Proposal{ID: id, AccountID: 3, ItemID: item, OldPrice: 990000, NewPrice: 2900000, ProposedBy: "staff@example.com", DecidedBy: by, DecidedAt: at, Status: inventory.ProposalRejected}
 	}
-	e.inv.proposals = []inventory.Proposal{old(1, 10, "owner@example.com"), old(3, 12, "staff@example.com")}
+	e.inv.proposals = []inventory.Proposal{old(1, 10, "owner@example.com"), old(2, 11, "owner@example.com"), old(3, 12, "staff@example.com"),
+		{ID: 4, AccountID: 3, ItemID: 11, ItemCode: "115-02", OldPrice: 1050000, NewPrice: 1100000, ProposedBy: "staff@example.com", Status: inventory.ProposalPending}}
 
 	// Act
 	en, th := text(e.open(t, staff, page("/admin/inventory"))), text(e.open(t, staff, inThai(page("/admin/inventory"))))
@@ -269,6 +298,18 @@ func TestInventory_RejectedPriceIsShownOnItsItem(t *testing.T) {
 	// Assert
 	if strings.Count(en, "Proposed ฿2,900,000 was rejected (23 Dec)") != 1 {
 		t.Error("the rejection is not shown once")
+	}
+	rows := strings.Split(en, "<tr>")
+	for code, want := range map[string]string{"115-01": "was rejected", "115-02": "฿1,100,000 waiting", "116-01": ""} {
+		i := slices.IndexFunc(rows, func(row string) bool { return strings.Contains(row, "<strong>"+code+"</strong>") })
+		if i < 0 {
+			t.Fatalf("no row for %s", code)
+		}
+		for _, says := range []string{"was rejected", "฿1,100,000 waiting"} {
+			if got := strings.Contains(rows[i], says); got != (says == want) {
+				t.Errorf("%s says %q: %v", code, says, got)
+			}
+		}
 	}
 	if !strings.Contains(th, "ราคาที่เสนอ ฿2,900,000 ไม่ได้รับการยืนยัน (23 ธ.ค.)") {
 		t.Error("no Thai line")
@@ -345,6 +386,60 @@ func TestInventory_StatusRefusalShowsInTheBar(t *testing.T) {
 					t.Errorf("item %s ticked: %v, want %v", id, got, want)
 				}
 			}
+		})
+	}
+}
+
+func TestInventory_PriceRefusalShowsInItsForm(t *testing.T) {
+	cases := map[string]struct{ price, note, says string }{
+		"not a price": {"1.2 million", "new <road>", "Write the new price in whole baht, for example 1,250,000."},
+		"same price":  {"1,050,000", "again", "The new price is the same as the current one."},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			// Arrange
+			fi := sampleInventory()
+
+			// Act
+			rec := serve(invEnv(t, fi), as(invPost(url.Values{"action": {"propose"}, "account": {"3"}, "collection": {"1"}, "item": {"11"}, "price": {c.price}, "note": {c.note}}), "staff@example.com"))
+
+			// Assert: said once, in the open form of that item, with what was typed.
+			body := text(rec)
+			form := section(t, body, `<details class="price-form" open>`, "</details>")
+			if rec.Code != http.StatusUnprocessableEntity || strings.Count(body, c.says) != 1 || strings.Count(body, "data-focus") != 1 {
+				t.Fatalf("code %d, or not said once", rec.Code)
+			}
+			for _, want := range []string{`role="alert" id="price-error-11" data-focus>` + c.says, `aria-invalid="true" aria-describedby="price-error-11"`, `name="item" value="11"`, `value="` + c.price + `"`, `value="` + c.note + `"`} {
+				if !strings.Contains(form, want) {
+					t.Errorf("form lacks %s:\n%s", want, form)
+				}
+			}
+			if !strings.Contains(body, "<title>Error: ") || len(fi.proposals) != 0 {
+				t.Error("no error in the title, or a price was proposed")
+			}
+		})
+	}
+}
+
+// Without a form to say it in, the message stays at the top.
+func TestInventory_PriceRefusalWithoutAFormStillShows(t *testing.T) {
+	waiting := func(fi *fakeInventory) {
+		fi.proposals = []inventory.Proposal{{ID: 1, AccountID: 3, ItemID: 10, ItemCode: "115-01", OldPrice: 990000, NewPrice: 1000000, ProposedBy: "other@example.com", Status: inventory.ProposalPending}}
+	}
+	for name, c := range map[string]struct {
+		group   string
+		arrange func(*fakeInventory)
+	}{"item not in view": {"116", func(*fakeInventory) {}}, "a price is waiting": {"", waiting}} {
+		t.Run(name, func(t *testing.T) {
+			// Arrange
+			fi := sampleInventory()
+			c.arrange(fi)
+
+			// Act
+			rec := serve(invEnv(t, fi), as(invPost(url.Values{"action": {"propose"}, "account": {"3"}, "collection": {"1"}, "group": {c.group}, "item": {"10"}, "price": {"x"}}), "staff@example.com"))
+
+			// Assert
+			wantText(t, rec, http.StatusUnprocessableEntity, `<div class="alert err" role="alert" data-focus>Write the new price`)
 		})
 	}
 }

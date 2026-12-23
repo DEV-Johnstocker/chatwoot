@@ -868,13 +868,31 @@ func TestInventory_CarCSVPreviewKeepsDetails(t *testing.T) {
 
 	// Assert
 	body := rec.Body.String()
-	for _, want := range []string{"Kept as details: ปี, สี", `<span lang="th">ปี</span>: 2022 · <span lang="th">สี</span>: <span lang="th">แดง</span>`, "30,000", "Import 1 cars"} {
+	for _, want := range []string{`Kept as details: <span lang="th">ปี</span>, <span lang="th">สี</span>`, `<strong><span lang="th">กข</span>-9999</strong>`, `<span lang="th">ปี</span>: 2022 · <span lang="th">สี</span>: <span lang="th">แดง</span>`, "30,000", "Import 1 cars"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("preview lacks %q", want)
 		}
 	}
 	if len(fi.writes) != 0 {
 		t.Fatal("preview saved something")
+	}
+}
+
+func TestInventory_PreviewMarksThai(t *testing.T) {
+	// Arrange
+	fi := sampleInventory()
+	carBranch(fi)
+	csv := "รถ,รุ่น,เลขไมล์,ราคา,ปี\nกข-1,Jazz,1,429000,2022\nกค-2,ซีวิค,2,ฟรี,2022\nกง-3,ซีวิค,3,500000,2022\n"
+	fi.items = append(fi.items, inventory.Item{ID: 90, AccountID: 3, CollectionID: 3, Code: "กข-1", PriceBaht: 1, Status: inventory.StatusAvailable})
+
+	// Act
+	body := serve(invEnv(t, fi), as(invUploadPost(t, map[string]string{"action": "preview", "account": "3", "collection": "3"}, csv), "staff@example.com")).Body.String()
+
+	// Assert: the file already here, the skipped row, and the new one's group.
+	for _, want := range []string{`<span lang="th">กข</span>-1</p>`, `<span lang="th">กค</span>-2</td>`, `<span lang="th">ซีวิค</span></td>`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("preview lacks %s", want)
+		}
 	}
 }
 

@@ -642,7 +642,7 @@ func readUpload(r *http.Request, doc *knowledge.Document) (pdfPages int, err err
 	}
 	ext := strings.ToLower(filepath.Ext(fh.Filename))
 	if ext != ".pdf" && !allowedUploads[ext] {
-		return 0, ownerErr{ownerMsg{"file type %q is not supported; upload .txt, .md or .pdf (Word: save as PDF first)", []any{ext}}}
+		return 0, ownerErr{ownerMsg{"file type “%s” is not supported; upload .txt, .md or .pdf (Word: save as PDF first)", []any{ext}}}
 	}
 	f, err := fh.Open()
 	if err != nil {

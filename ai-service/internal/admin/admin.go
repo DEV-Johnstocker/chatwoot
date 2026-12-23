@@ -762,7 +762,7 @@ func (h *loginLimiter) reserveLogin(key string) (done func(attempt), retry int) 
 	case errors.Is(err, ratelimit.ErrFull):
 		undoIP = func() {}
 	case err != nil:
-		return nil, int(loginWindow.Seconds())
+		return nil, retryAfter(&h.loginFails, key)
 	}
 	// Only a tracked known address skips the all-address cap: an untracked
 	// one has no per-address limit, so it must always pay into the cap
@@ -771,7 +771,7 @@ func (h *loginLimiter) reserveLogin(key string) (done func(attempt), retry int) 
 	if !tracked || !h.knownGood(key) {
 		if undoAll, err = h.loginFailsAll.Reserve("all", loginMaxFailsAll); err != nil {
 			undoIP() // this attempt was never checked
-			return nil, int(time.Minute.Seconds())
+			return nil, retryAfter(&h.loginFailsAll, "all")
 		}
 	}
 	return func(outcome attempt) {
@@ -786,6 +786,13 @@ func (h *loginLimiter) reserveLogin(key string) (done func(attempt), retry int) 
 			h.rememberGood(key)
 		}
 	}, 0
+}
+
+// retryAfter is the whole seconds left for a key that is at its limit, rounded
+// up so that whoever waits them gets in. At least 1: the window may have ended
+// since the refusal.
+func retryAfter(l *ratelimit.Limiter, key string) int {
+	return max(1, int((l.Remaining(key)+time.Second-1)/time.Second))
 }
 
 // knownGood reports whether key signed in with the right password within goodIPTTL.
@@ -825,11 +832,11 @@ func (l *loginLimiter) reserveForgot(key string) (retry int, ok bool) {
 	case errors.Is(err, ratelimit.ErrFull):
 		undo = func() {} // not tracked: the overall count still bounds it
 	case err != nil:
-		return int(loginWindow.Seconds()), false
+		return retryAfter(&l.forgotFrom, key), false
 	}
 	if _, err := l.forgotAll.Reserve("all", maxForgotAll); err != nil {
 		undo()
-		return int(time.Minute.Seconds()), false
+		return retryAfter(&l.forgotAll, "all"), false
 	}
 	return 0, true
 }

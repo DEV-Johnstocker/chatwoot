@@ -15,15 +15,15 @@
   /* Gaps, not spaces, between the groups: a copied key has none. */
   .auth .key span { display: inline-block; margin-right: .5em; }
   .auth .key-row { display: flex; gap: 12px; align-items: center; justify-content: space-between; }
-  .auth .setup-steps { margin: 0; padding-left: 1.4rem; }
-  /* Back over the numbers, to the middle line of the card. */
-  .auth .setup-steps .qr { position: relative; left: -.7rem; }
-  .auth .setup-steps :is(a.btn, button.primary) { margin-left: -1.4rem; width: calc(100% + 1.4rem); }
-  .touch { display: none !important; }
+  .auth .setup-steps { margin: 0; padding: 0; list-style-position: inside; }
+  /* The number stands in the step's first line, so all else spans the card. */
+  .auth .setup-steps > li > form { display: contents; }
+  .auth .setup-steps > li > :is(.touch, .no-touch), .auth .setup-steps label { display: inline; }
+  .setup-steps .touch { display: none !important; }
   @media (hover: none) and (pointer: coarse) {
-    .touch { display: revert !important; }
+    .auth .setup-steps p.touch { display: inline !important; }
     .auth a.btn.touch { display: inline-flex !important; }
-    .no-touch { display: none; }
+    .auth .setup-steps > li > .no-touch { display: none; }
   }
   .auth .field-hint + :is(input, .pw) { margin-top: 6px; }
   .auth .setup-steps > li + li { margin-top: 24px; }

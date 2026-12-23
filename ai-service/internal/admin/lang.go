@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 // The admin pages speak English or Thai. The English text is the key: tr
@@ -93,40 +94,58 @@ func tr(lang, english string, args ...any) string {
 	case len(args) == 0:
 		return s
 	case lang == langTH:
-		return spacedThai(s, args)
+		s = spacedThai(s, args)
+	default:
+		s = fmt.Sprintf(s, args...)
 	}
-	return fmt.Sprintf(s, args...)
+	return strings.ReplaceAll(s, "\x00", "") // a value may hold one, a page may not
 }
 
-// wordEdge marks both ends of a filled-in word until its neighbours are known.
-const wordEdge = '\x00'
+// verb is one fmt verb as our lines use them: no argument numbers, no stars.
+var verb = regexp.MustCompile(`%[-+# 0-9.]*[a-zA-Z%]`)
 
 // spacedThai fills args into a Thai line. Thai is written without spaces
 // between words, but a Latin word or a number next to Thai letters gets one:
 // "เลือกแปลงในตาราง", "เลือก Plot ในตาราง". A business's own words decide which
-// it is, so the line itself cannot.
+// it is, so the line itself cannot. Only text values are spaced.
 func spacedThai(format string, args []any) string {
-	marked := make([]any, len(args))
-	for i, a := range args {
-		if s, ok := a.(string); ok && s != "" {
-			a = string(wordEdge) + s + string(wordEdge)
-		}
-		marked[i] = a
-	}
 	var b strings.Builder
 	var last rune // the last letter written
-	atEdge := false
-	for _, r := range fmt.Sprintf(format, marked...) {
-		if r == wordEdge {
-			atEdge = true
-			continue
+	edge := false // a text value starts or ends here
+	add := func(s string) {
+		if s == "" {
+			return
 		}
-		if atEdge && needsSpace(last, r) {
+		if first, _ := utf8.DecodeRuneInString(s); edge && needsSpace(last, first) {
 			b.WriteByte(' ')
 		}
-		b.WriteRune(r)
-		last, atEdge = r, false
+		b.WriteString(s)
+		last, _ = utf8.DecodeLastRuneInString(s)
+		edge = false
 	}
+	end := 0
+	for _, at := range verb.FindAllStringIndex(format, -1) {
+		add(format[end:at[0]])
+		end = at[1]
+		v := format[at[0]:at[1]]
+		if strings.HasSuffix(v, "%") {
+			add("%")
+			continue
+		}
+		var arg []any
+		if len(args) > 0 {
+			arg, args = args[:1], args[1:]
+		}
+		value := fmt.Sprintf(v, arg...)
+		isText := false
+		if len(arg) == 1 {
+			_, isText = arg[0].(string)
+		}
+		edge = edge || isText
+		add(value)
+		edge = edge || isText
+	}
+	add(format[end:])
 	return b.String()
 }
 

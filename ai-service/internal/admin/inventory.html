@@ -2,7 +2,7 @@
 <html lang="{{lang}}"{{with theme}} data-theme="{{.}}"{{end}}>
 <head>
 {{template "head"}}
-<title>{{if or .Error .BarError}}{{T "Error: "}}{{end}}{{T "Inventory & prices · Pronto"}}</title>
+<title>{{if or .Error .BarError .PriceError}}{{T "Error: "}}{{end}}{{T "Inventory & prices · Pronto"}}</title>
 <style>
   fieldset.type-choice { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 8px; margin-bottom: 14px; }
   fieldset.type-choice legend { font-weight: 600; margin-bottom: 6px; padding: 0; }
@@ -49,6 +49,10 @@
   table.items td.pick { width: 44px; min-width: 44px; padding-inline: 0; }
   table.items td.pick input { width: 20px; height: 20px; min-height: 0; margin: 0; accent-color: var(--accent); }
   table.items tr:has(td.pick input:checked) > td { background: var(--info-bg); }
+  /* The tint is the label's own colour: there the label turns to the card's. */
+  table.items tr:has(td.pick input:checked) .status-pill.reserved { background: var(--card); border-color: color-mix(in srgb, var(--info-text) 60%, var(--card)); }
+  details.price-form form { grid-template-columns: minmax(0, 1fr); }
+  details.price-form .alert { margin: 0; font-size: .875rem; white-space: normal; }
   /* A long code or email breaks instead of pushing the table out of the window. */
   table.items td.item-code { min-width: 8ch; overflow-wrap: anywhere; }
   table.items td.item-change { min-width: 12ch; overflow-wrap: anywhere; }
@@ -151,25 +155,25 @@
   {{if .Preview}}{{with .Preview}}
   <section class="card" aria-labelledby="pv-h">
     <h2 id="pv-h" class="card-title">{{T "Check before importing"}}</h2>
-    <p class="hint">{{T "Nothing is saved yet. File: %s → %s" .FileName $.Collection.Name}}</p>
+    <p class="hint">{{th (T "Nothing is saved yet. File: %s → %s" .FileName $.Collection.Name)}}</p>
     <ul class="preview-sum">
-      <li><strong>{{len .New}}</strong> {{$.W.NewToAdd}}</li>
-      <li><strong>{{len .Existing}}</strong> {{$.W.AlreadyIn}}</li>
+      <li><strong>{{len .New}}</strong> {{th $.W.NewToAdd}}</li>
+      <li><strong>{{len .Existing}}</strong> {{th $.W.AlreadyIn}}</li>
       <li><strong>{{if .MoreProbs}}{{len .Problems}}+{{else}}{{len .Problems}}{{end}}</strong> {{T "rows with a problem, skipped"}}</li>
     </ul>
     {{if .Problems}}
     <h3>{{T "Rows that will be skipped"}}</h3>
     <table>
       <thead><tr><th scope="col">{{T "Line"}}</th><th scope="col">{{th $.W.Item}}</th><th scope="col">{{T "Problem"}}</th></tr></thead>
-      <tbody>{{range .Problems}}<tr><td class="num" data-label="{{T "Line"}}">{{.Line}}</td><td data-label="{{$.W.Item}}">{{.Code}}</td><td data-label="{{T "Problem"}}">{{.Reason}}</td></tr>{{end}}</tbody>
+      <tbody>{{range .Problems}}<tr><td class="num" data-label="{{T "Line"}}">{{.Line}}</td><td data-label="{{$.W.Item}}">{{th .Code}}</td><td data-label="{{T "Problem"}}">{{th .Reason}}</td></tr>{{end}}</tbody>
     </table>
     {{if .MoreProbs}}<p class="hint">{{T "and %d more rows with a problem." .MoreProbs}}</p>{{end}}
     {{end}}
-    {{with .Ignored}}<p class="hint">{{T "Columns left out (too many, or the name is longer than 40 characters):"}} {{.}}</p>{{end}}
-    {{if .Existing}}<p class="hint">{{T "Already here (an import never changes a saved price or status):"}} {{range $i, $n := .Existing}}{{if $i}}, {{end}}{{$n}}{{end}}</p>{{end}}
+    {{with .Ignored}}<p class="hint">{{T "Columns left out (too many, or the name is longer than 40 characters):"}} {{th .}}</p>{{end}}
+    {{if .Existing}}<p class="hint">{{T "Already here (an import never changes a saved price or status):"}} {{range $i, $n := .Existing}}{{if $i}}, {{end}}{{th $n}}{{end}}</p>{{end}}
     {{if .New}}
     <h3>{{th $.W.ToAdd}}</h3>
-    {{with .Details}}<p class="hint">{{T "Kept as details:"}} {{.}}</p>{{end}}
+    {{with .Details}}<p class="hint">{{T "Kept as details:"}} {{th .}}</p>{{end}}
     <table class="items no-pick">
       <thead><tr><th scope="col">{{T "Line"}}</th><th scope="col">{{th $.W.Item}}</th><th scope="col">{{th $.W.Group}}</th>{{if $.W.HasSize}}<th scope="col" class="num">{{th $.W.SizeHead}}</th>{{end}}<th scope="col" class="num">{{T "Price"}}</th><th scope="col">{{T "Status"}}</th></tr></thead>
       <tbody>{{range .New}}<tr><td data-label="{{T "Line"}}">{{.Line}}</td><td class="item-code"><strong>{{th .Code}}</strong>{{with .Details}}<span class="item-details">{{th .}}</span>{{end}}</td><td data-label="{{$.W.Group}}">{{th .Group}}</td>{{if $.W.HasSize}}<td class="num" data-label="{{$.W.SizeHead}}">{{.Size}}</td>{{end}}<td class="num" data-label="{{T "Price"}}">{{.Price}}</td><td data-label="{{T "Status"}}">{{.Status}}</td></tr>{{end}}</tbody>
@@ -180,7 +184,7 @@
       <input type="hidden" name="collection" value="{{$.Collection.ID}}">
       <input type="hidden" name="filename" value="{{.FileName}}">
       <textarea name="csv" hidden>{{.CSV}}</textarea>
-      {{if .Blocked}}<p class="hint shared-note">{{.Blocked}}</p>{{else}}<button type="submit" class="primary">{{.Import}}</button>{{end}}
+      {{if .Blocked}}<p class="hint shared-note">{{.Blocked}}</p>{{else}}<button type="submit" class="primary">{{th .Import}}</button>{{end}}
       <a class="btn" href="/admin/inventory?account={{$.AccountID}}&amp;collection={{$.Collection.ID}}">{{T "Cancel"}}</a>
     </form>
     {{else}}
@@ -268,7 +272,7 @@
         {{if .May "propose"}}<th scope="col"><span class="visually-hidden">{{T "Actions"}}</span></th>{{end}}
       </tr></thead>
       <tbody>
-      {{range .Rows}}
+      {{range .Rows}}{{$id := .ID}}
         <tr>
           {{if $.May "status"}}<td class="pick"><label class="pick-hit"><input type="checkbox" form="bulk" name="item" value="{{.ID}}"{{if .Picked}} checked{{end}}><span class="visually-hidden">{{T "Select"}}: {{th $.W.Item}} {{th .Code}}</span></label></td>{{end}}
           <td class="item-code"><strong>{{th .Code}}</strong>{{with .Details}}<span class="item-details">{{th .}}</span>{{end}}</td>
@@ -286,8 +290,9 @@
                 {{template "inv-view-fields" $}}
                 <input type="hidden" name="action" value="propose">
                 <input type="hidden" name="item" value="{{.ID}}">
+                {{if .Open}}{{with $.PriceError}}<p class="alert err" role="alert" id="price-error-{{$id}}" data-focus>{{th .}}</p>{{end}}{{end}}
                 <label for="price-{{.ID}}">{{T "New price (baht)"}}</label>
-                <input id="price-{{.ID}}" name="price" inputmode="numeric" autocomplete="off" required value="{{.PriceText}}" placeholder="{{.Price}}">
+                <input id="price-{{.ID}}" name="price" inputmode="numeric" autocomplete="off" required value="{{.PriceText}}" placeholder="{{.Price}}"{{if and .Open $.PriceError}} aria-invalid="true" aria-describedby="price-error-{{.ID}}"{{end}}>
                 <label for="note-{{.ID}}">{{T "Reason (optional)"}}</label>
                 <input id="note-{{.ID}}" name="note" maxlength="500" value="{{.NoteText}}"{{if not client}} aria-describedby="note-hint-{{.ID}}"{{end}}>
                 {{if not client}}<p class="hint" id="note-hint-{{.ID}}">{{T "Clients see this reason."}}</p>{{end}}

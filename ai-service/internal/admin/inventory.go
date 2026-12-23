@@ -196,6 +196,7 @@ type invData struct {
 	Done        string
 	Error       string
 	BarError    string // about the status change; shown in its bar
+	PriceError  string // about a proposed price; shown in the item's open form
 	Preview     *invPreview
 	// Form values kept after a refused change.
 	Form invForm
@@ -273,7 +274,9 @@ func statusDone(lang string, q url.Values, w inventory.Words, items []inventory.
 	if err != nil {
 		return ""
 	}
-	ids := strings.Split(q.Get("items"), ",")
+	// We name at most maxNamed, so a longer list was not made by us.
+	ids := strings.SplitN(q.Get("items"), ",", maxNamed+1)
+	ids = ids[:min(len(ids), maxNamed)]
 	var codes []string
 	have := 0
 	for _, it := range items {
@@ -903,7 +906,9 @@ func (h *Handler) invPropose(w http.ResponseWriter, r *http.Request, acct int64,
 	}
 	keep := func(d *invData) {
 		for i := range d.Rows {
-			if d.Rows[i].ID == id {
+			// A row without a form (a price is waiting) leaves the message at the top.
+			if d.Rows[i].ID == id && d.Rows[i].Waiting == "" {
+				d.Error, d.PriceError = "", d.Error
 				d.Rows[i].Open, d.Rows[i].PriceText, d.Rows[i].NoteText = true, rawPrice, note
 			}
 		}

@@ -194,11 +194,11 @@
 
   // <div role="alert" data-focus>: what went wrong is where the keyboard and a
   // screen reader start, not the top of the page.
-  const problem = document.querySelector('[data-focus]');
-  if (problem) {
-    problem.tabIndex = -1;
-    problem.focus();
-  }
+  const focusOn = (box) => {
+    box.tabIndex = -1;
+    box.focus();
+  };
+  document.querySelectorAll('[data-focus]').forEach(focusOn); // a page has one at most
 
   // The phone menu, a Team confirmation and a floating price form: close it
   // when focus moves on, so nothing focused hides under it, and on Escape. A
@@ -272,23 +272,26 @@
   // so the item just clicked jumped out of sight (owner, 2026-11-23). Keep
   // where it was for this tab; without a saved place (a bookmark, a new tab)
   // scroll just far enough to show the open page's item.
-  const sidebar = document.querySelector('.sidebar');
   const navScrollKey = 'admin_nav_scroll';
-  if (sidebar) {
-    let saved = null;
-    try { saved = sessionStorage.getItem(navScrollKey); } catch (_) { /* storage blocked */ }
+  const savedPlace = () => {
+    try { return sessionStorage.getItem(navScrollKey); } catch (_) { return null; /* storage blocked */ }
+  };
+  const scrollToShow = (sidebar, link) => {
+    const item = link.getBoundingClientRect();
+    const box = sidebar.getBoundingClientRect();
+    if (item.bottom > box.bottom) sidebar.scrollTop += item.bottom - box.bottom + 16;
+    else if (item.top < box.top) sidebar.scrollTop -= box.top - item.top + 16;
+  };
+  const keepMenuPlace = (sidebar) => {
+    const saved = savedPlace();
     if (saved !== null) sidebar.scrollTop = Number(saved) || 0;
     const current = document.querySelector('.sidebar [aria-current="page"]');
-    if (current) {
-      const item = current.getBoundingClientRect();
-      const box = sidebar.getBoundingClientRect();
-      if (item.bottom > box.bottom) sidebar.scrollTop += item.bottom - box.bottom + 16;
-      else if (item.top < box.top) sidebar.scrollTop -= box.top - item.top + 16;
-    }
+    if (current) scrollToShow(sidebar, current);
     window.addEventListener('pagehide', () => {
       try { sessionStorage.setItem(navScrollKey, String(sidebar.scrollTop)); } catch (_) { /* storage blocked */ }
     });
-  }
+  };
+  document.querySelectorAll('.sidebar').forEach(keepMenuPlace);
 
   // The account dropdown opens the picked account at once; its Open button
   // stays only for browsers without scripts.

@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -233,6 +234,64 @@ func TestThai_KeepsFormatVerbs(t *testing.T) {
 		// Assert
 		if strings.Join(a, " ") != strings.Join(b, " ") {
 			t.Errorf("%q has %v, Thai %q has %v", en, a, th, b)
+		}
+	}
+}
+
+// %q escapes Thai and odd characters into code no reader knows; "“%s”" quotes.
+func TestThai_NoQuotingVerb(t *testing.T) {
+	for en, th := range thai {
+		// Act
+		verbs := fmtVerb.FindAllString(en+" "+th, -1)
+
+		// Assert
+		for _, v := range verbs {
+			if strings.HasSuffix(v, "q") {
+				t.Errorf("%q uses %s", en, v)
+			}
+		}
+	}
+}
+
+func TestTr_NoNULWhateverTheVerbOrValue(t *testing.T) {
+	values := map[string]any{"text": "a", "text with NUL": "a\x00b", "only NUL": "\x00", "error": errors.New("x\x00y"), "bytes": []byte("a\x00"), "list": []string{"a", "\x00"}, "number": 7, "nil": nil}
+	for name, v := range values {
+		for _, verb := range []string{"%s", "%q", "%v", "%+v", "%#v", "%x", "%10s", "%-10s", "%.1s", "%d", "%T", "%c", "%%"} {
+			for _, lang := range []string{langEN, langTH} {
+				// Act
+				got := tr(lang, "ราคา"+verb+"บาท", v)
+
+				// Assert
+				if strings.ContainsRune(got, 0) || lang == langTH && name == "text" && strings.Contains(got, `\x00`) {
+					t.Errorf("%s, %s with %s: %q", lang, name, verb, got)
+				}
+			}
+		}
+	}
+}
+
+func TestTr_SpacesAroundValues(t *testing.T) {
+	cases := map[string]struct {
+		line string
+		args []any
+		want string
+	}{
+		"Latin word":        {"เลือก%sในตาราง", []any{"Plot"}, "เลือก Plot ในตาราง"},
+		"Thai word":         {"เลือก%sในตาราง", []any{"แปลง"}, "เลือกแปลงในตาราง"},
+		"empty":             {"เลือก%sในตาราง", []any{""}, "เลือกในตาราง"},
+		"in quotes":         {"ประเภท “%s” อัปโหลด", []any{".docx"}, "ประเภท “.docx” อัปโหลด"},
+		"two in a row":      {"%s%sครับ", []any{"แปลง", "A"}, "แปลง A ครับ"},
+		"numbers, percent":  {"เหลือ %d%% ของ%s", []any{30, "Pronto"}, "เหลือ 30% ของ Pronto"},
+		"precision":         {"รวม %.2f บาท", []any{1.5}, "รวม 1.50 บาท"},
+		"too few arguments": {"%s และ %s", []any{"ก"}, "ก และ %!s(MISSING)"},
+	}
+	for name, c := range cases {
+		// Act
+		got := tr(langTH, c.line, c.args...)
+
+		// Assert
+		if got != c.want {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
 		}
 	}
 }
