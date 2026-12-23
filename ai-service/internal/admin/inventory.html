@@ -14,15 +14,18 @@
   .type-card .hint { display: block; margin: 2px 0 0; }
   .status-pill { display: inline-block; font-size: .78rem; font-weight: 600; padding: 2px 10px; border-radius: 999px; white-space: nowrap; border: 1px solid var(--border); color: var(--muted); }
   .status-pill.available { background: var(--ok-bg); color: var(--ok-text); border-color: transparent; }
-  .status-pill.reserved { background: var(--warn-bg); color: var(--warn-text); border-color: transparent; }
-  .status-pill.sold { background: var(--text); color: var(--card); border-color: transparent; }
+  .status-pill.reserved { background: var(--info-bg); color: var(--info-text); border-color: transparent; }
+  .status-pill.sold { background: var(--bg); } /* over and done: quiet. Amber is kept for what waits. */
   .collection-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 0 0 8px; }
   .collection-bar .hint { margin: 0; }
   .item-stats a .stat-num { font-variant-numeric: tabular-nums; }
-  .item-stats .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: var(--border); }
-  .item-stats .dot.available { background: var(--ok-text); }
-  .item-stats .dot.reserved { background: var(--warn-text); }
-  .item-stats .dot.sold { background: var(--text); }
+  .item-stats .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; border: 2px solid var(--muted); }
+  .item-stats .dot.available { background: var(--ok-text); border-color: transparent; }
+  .item-stats .dot.reserved { background: color-mix(in srgb, var(--accent) 60%, var(--card)); border-color: transparent; }
+  .item-stats .dot.sold { background: var(--muted); border-color: transparent; }
+  .item-stats { margin: 0 0 12px; }
+  .collection-name { font-size: 1.25rem; line-height: 1.3; margin: 0; }
+  #tick-hint { margin-bottom: 8px; }
   .group-chips { display: flex; width: max-content; max-width: 100%; margin: 0 0 16px; overflow-x: auto; }
   .group-chips a { white-space: nowrap; }
   .bulk-bar { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 12px; padding: 12px 14px; margin: 0 0 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
@@ -41,44 +44,80 @@
   .bulk-bar .unsaved-note { display: none; } /* the count says it */
   .picked { margin: 0; min-height: 44px; display: flex; align-items: center; font-weight: 600; font-variant-numeric: tabular-nums; }
   table.items td.num, table.items th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-  table.items td.pick { width: 1%; }
-  table.items td.pick input { width: 20px; height: 20px; min-height: 0; margin: 0; }
-  table.items td.item-code strong { white-space: nowrap; }
+  table.items th.num { white-space: normal; }
+  table.items td.row-actions details { margin-top: -10px; } /* in line with the row's text */
+  table.items td.pick { width: 44px; min-width: 44px; padding-inline: 0; }
+  table.items td.pick input { width: 20px; height: 20px; min-height: 0; margin: 0; accent-color: var(--accent); }
+  table.items tr:has(td.pick input:checked) > td { background: var(--info-bg); }
+  /* A long code or email breaks instead of pushing the table out of the window. */
+  table.items td.item-code { min-width: 8ch; overflow-wrap: anywhere; }
+  table.items td.item-change { min-width: 12ch; overflow-wrap: anywhere; }
   .item-details { display: block; color: var(--muted); font-size: .82rem; font-weight: 400; }
   .change-row .acts button[disabled] { opacity: .45; cursor: not-allowed; }
-  .who { display: block; color: var(--muted); font-size: .82rem; }
+  td .who, .change-row .who { display: block; color: var(--muted); font-size: .82rem; }
   .price-warn { margin: 8px 0 0; font-weight: 600; }
   .checked-price { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; margin: 0; cursor: pointer; }
   .checked-price input { width: 20px; height: 20px; min-height: 0; margin: 0; flex: none; accent-color: var(--accent); }
   .rejected { display: block; color: var(--muted); font-size: .82rem; white-space: normal; }
   .waiting { display: block; color: var(--warn-text); font-size: .82rem; font-weight: 600; }
   details.price-form > summary { font-size: .85rem; }
-  details.price-form[open] { min-width: 220px; }
   details.price-form form { display: grid; gap: 6px; margin-top: 8px; text-align: left; }
   details.price-form label { margin: 0; font-size: .82rem; }
   .change-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 16px; align-items: center; padding: 12px 0; border-top: 1px solid var(--border); }
   .change-row:first-of-type { border-top: 0; }
+  .change-row > div { min-width: 0; overflow-wrap: anywhere; }
   .change-row .prices { font-variant-numeric: tabular-nums; }
   .change-row .prices s { color: var(--muted); }
-  .change-row .acts { display: flex; gap: 8px; }
+  .change-row .change { color: var(--muted); font-size: .875rem; white-space: nowrap; }
+  .change-row .hint { margin: 0; }
+  .change-row .acts form { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; }
   .preview-sum { list-style: none; padding: 0; margin: 0 0 12px; display: flex; flex-wrap: wrap; gap: 8px 20px; }
   .csv-cols { margin: 0 0 4px; }
+  /* The price form floats over the table, like the confirmations on the Team
+     page, so opening one moves nothing. The last rows open upwards, clear of
+     the status bar. */
+  @media (min-width: 1101px) {
+    details.price-form { position: relative; }
+    details.price-form > summary { min-width: 6em; }
+    details.price-form form { position: absolute; top: 100%; right: 0; z-index: 5; width: 260px; margin: 0; padding: 12px; background: var(--card); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 8px 24px rgb(0 0 0 / .18); }
+    table.items tr:nth-last-child(-n+3):nth-child(n+4) details.price-form form { top: auto; bottom: 100%; }
+  }
+  @media (min-width: 1101px) and (max-width: 1240px) { table.items :is(th, td) { padding-inline: 5px; } }
+  /* Below that the table has no room for its columns: each item is a card. */
+  @media (max-width: 1100px) {
+    table.items, table.items tbody { display: block; }
+    table.items thead { display: none; }
+    table.items tr { position: relative; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px 16px; align-items: start; border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px 10px 52px; margin: 0 0 8px; }
+    table.items.no-pick tr { padding-left: 12px; }
+    table.items td { display: block; border: 0; padding: 2px 0; min-width: 0; }
+    table.items td[data-label]::before { content: attr(data-label) ": "; color: var(--muted); font-size: .85rem; }
+    table.items td.num { text-align: left; white-space: normal; }
+    table.items td.pick { position: absolute; left: 4px; top: 4px; }
+    table.items td.pick .pick-hit { display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; margin: 0; }
+    table.items tr:has(td.pick input:checked) { background: var(--info-bg); }
+    table.items td.item-code { grid-row: 1; grid-column: 1 / 3; min-width: 0; font-size: 1.05rem; padding-top: 6px; }
+    table.items td.item-status { grid-row: 1; grid-column: 3; justify-self: end; padding-top: 6px; }
+    table.items td.item-change { min-width: 0; }
+    table.items td.row-actions { text-align: left; }
+    table.items td.row-actions:empty, table.items td.row-actions:not(:has(details)) { display: none; }
+    table.items td.row-actions:has(details[open]) { grid-column: 1 / -1; }
+    details.price-form form { max-width: 420px; }
+  }
   @media (max-width: 640px) {
-    table.items tr { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin: 0 0 8px; display: grid; grid-template-columns: 24px minmax(0, 1fr) max-content; gap: 2px 10px; align-items: center; }
-    table.items td.pick { width: 24px; min-width: 0; }
-    table.items td { padding: 2px 0; }
-    table.items td.pick { grid-row: 1; grid-column: 1; }
-    table.items td.item-code { grid-row: 1; grid-column: 2; font-size: 1.05rem; }
-    table.items td.item-status { grid-row: 1; grid-column: 3; }
-    table.items td.num { text-align: left; }
-    table.items td:not(.pick):not(.item-code):not(.item-status) { grid-column: 2 / 4; }
-    .client table.items tr:has(td.pick) { grid-template-columns: 44px minmax(0, 1fr) max-content; padding-left: 4px; }
-    .client table.items td.pick { width: 44px; }
-    table.items.no-pick tr { grid-template-columns: minmax(0, 1fr) max-content; }
-    table.items.no-pick td.item-code { grid-column: 1; }
-    table.items.no-pick td.item-status { grid-column: 2; }
-    table.items.no-pick td:not(.item-code):not(.item-status) { grid-column: 1 / 3; }
-    .change-row { grid-template-columns: 1fr; }
+    table.items tr { grid-template-columns: minmax(0, 1fr) max-content; gap: 2px 10px; }
+    table.items td:not(.pick):not(.item-code):not(.item-status) { grid-column: 1 / -1; }
+    table.items td.item-code { grid-column: 1; }
+    table.items td.item-status { grid-column: 2; }
+    /* The counts in one low row; one that does not fit scrolls into view. */
+    .item-stats { display: flex; gap: 4px; overflow-x: auto; margin: 0 -3px 9px; padding: 3px; }
+    .item-stats li { flex: 1 0 auto; }
+    .item-stats a { gap: 0; padding: 4px; align-items: center; justify-content: center; }
+    .item-stats .stat-num { font-size: 1.05rem; }
+    .item-stats .stat-label { font-size: .72rem; white-space: nowrap; }
+    .item-stats .dot { width: 7px; height: 7px; margin-right: 3px; }
+    .group-chips { margin-bottom: 12px; }
+    .change-row { grid-template-columns: minmax(0, 1fr); }
+    .checked-price { flex: 1 1 100%; justify-content: flex-end; }
     .pick-area .bulk-bar { margin: 0; padding: 8px 12px; gap: 4px 8px; align-items: center; }
     /* Two short lines: what it does and the count, then the two controls. */
     .bulk-bar > div { display: contents; }
@@ -98,10 +137,9 @@
   <div class="page-head">
     <div>
       <h1>{{T "Inventory & prices"}}</h1>
-      <p class="lead">{{T "What you sell, one unit at a time: land plots, houses, condo units, cars, machines or rental spaces, each with its price and status. A status change is live for the bot at once; a price change waits until a second person confirms it."}}</p>
-      {{if client}}<p class="hint">{{if .May "propose"}}{{T "You can change statuses and propose prices. An owner approves price changes."}}{{else}}{{T "You approve or reject price changes. Your staff change statuses and propose prices."}}{{end}}</p>{{end}}
+      <p class="lead">{{if not client}}{{T "What you sell, one unit at a time: land plots, houses, condo units, cars, machines or rental spaces, each with its price and status. A status change is live for the bot at once; a price change waits until a second person confirms it."}}{{else if .May "propose"}}{{T "Change statuses and propose prices. An owner confirms each price change."}}{{else}}{{T "Confirm or reject price changes. Your staff change statuses and propose prices."}}{{end}}</p>
     </div>
-    {{template "account-picker" (dict "Action" "/admin/inventory" "Current" .AccountID)}}
+    {{template "account-picker" (dict "Action" "/admin/inventory" "Current" .AccountID "Business" true)}}
   </div>
 
   {{if not .Enabled}}
@@ -112,7 +150,7 @@
 
   {{if .Preview}}{{with .Preview}}
   <section class="card" aria-labelledby="pv-h">
-    <h2 id="pv-h">{{T "Check before importing"}}</h2>
+    <h2 id="pv-h" class="card-title">{{T "Check before importing"}}</h2>
     <p class="hint">{{T "Nothing is saved yet. File: %s → %s" .FileName $.Collection.Name}}</p>
     <ul class="preview-sum">
       <li><strong>{{len .New}}</strong> {{$.W.NewToAdd}}</li>
@@ -132,7 +170,7 @@
     {{if .New}}
     <h3>{{$.W.ToAdd}}</h3>
     {{with .Details}}<p class="hint">{{T "Kept as details:"}} {{.}}</p>{{end}}
-    <table class="items">
+    <table class="items no-pick">
       <thead><tr><th scope="col">{{T "Line"}}</th><th scope="col">{{$.W.Item}}</th><th scope="col">{{$.W.Group}}</th>{{if $.W.HasSize}}<th scope="col" class="num">{{$.W.SizeHead}}</th>{{end}}<th scope="col" class="num">{{T "Price"}}</th><th scope="col">{{T "Status"}}</th></tr></thead>
       <tbody>{{range .New}}<tr><td data-label="{{T "Line"}}">{{.Line}}</td><td class="item-code"><strong>{{.Code}}</strong>{{with .Details}}<span class="item-details">{{.}}</span>{{end}}</td><td data-label="{{$.W.Group}}">{{.Group}}</td>{{if $.W.HasSize}}<td class="num" data-label="{{$.W.SizeHead}}">{{.Size}}</td>{{end}}<td class="num" data-label="{{T "Price"}}">{{.Price}}</td><td data-label="{{T "Status"}}">{{.Status}}</td></tr>{{end}}</tbody>
     </table>
@@ -158,7 +196,7 @@
   {{end}}
   {{if .May "add_collection"}}
   <section class="card" aria-labelledby="coll-h">
-    <h2 id="coll-h">{{T "Add what you sell"}}</h2>
+    <h2 id="coll-h" class="card-title">{{T "Add what you sell"}}</h2>
     {{template "inv-collection-form" (dict "D" . "F" .Form "Kinds" .Kinds "Units" .Units "Action" "add_collection" "Key" "new" "Locked" false)}}
   </section>
   {{end}}
@@ -182,13 +220,13 @@
 
   {{if .Pending}}
   <section class="card" aria-labelledby="chg-h">
-    <h2 id="chg-h">{{T "Price changes waiting"}} <span class="badge nav-alert">{{len .Pending}}</span></h2>
-    <p class="hint">{{T "The bot keeps quoting the current price until a second person confirms. The person who proposed a change cannot confirm it."}}</p>
+    <h2 id="chg-h" class="card-title">{{T "Price changes waiting"}} <span class="badge nav-alert">{{len .Pending}}</span></h2>
+    <p class="hint">{{T "Until a new price is confirmed, the bot quotes the current one."}}</p>
     {{range .Pending}}{{$id := .ID}}
     <div class="change-row">
       <div>
         <strong>{{.Label}}</strong>
-        <span class="prices"><s>{{.Old}}</s> → <strong>{{.New}}</strong> <span class="hint">{{.Change}}</span></span>
+        <span class="prices"><s>{{.Old}}</s> → <strong>{{.New}}</strong> <span class="change">{{.Change}}</span></span>
         <span class="who">{{if .By}}{{T "Proposed by %s, %s" .By .At}}{{else}}{{T "Proposed %s" .At}}{{end}}{{with .Note}} · “{{.}}”{{end}}</span>
         {{with .Warn}}<p class="alert warn price-warn" id="warn-{{$id}}">{{.}}</p>{{end}}
       </div>
@@ -205,14 +243,14 @@
         </form>
       </div>
       {{end}}
-      {{if $.SharedPass}}<p class="hint" id="mine-{{.ID}}">{{T "Confirming needs someone signed in with their own email, not the shared admin password."}}</p>{{else if .Mine}}<p class="hint" id="mine-{{.ID}}">{{T "You proposed this; someone else must confirm it."}}</p>{{end}}
+      {{if $.SharedPass}}<p class="hint" id="mine-{{.ID}}">{{T "Confirming needs someone signed in with their own email, not the shared admin password."}}</p>{{else if and .Mine ($.May "confirm")}}<p class="hint" id="mine-{{.ID}}">{{T "You proposed this; someone else must confirm it."}}</p>{{end}}
     </div>
     {{end}}
   </section>
   {{end}}
 
   <section class="card" aria-labelledby="items-h">
-    <h2 id="items-h">{{.W.Items}} <span class="badge">{{len .Rows}}</span></h2>
+    <h2 id="items-h" class="card-title">{{.W.Items}} <span class="badge">{{len .Rows}}</span></h2>
     {{if not .Total}}
     <p class="empty">{{if .May "import"}}{{.W.NoneYet}}{{else}}{{.W.NoneClient}}{{end}}</p>
     {{else if not .Rows}}
@@ -236,10 +274,10 @@
           <td class="item-code"><strong>{{.Code}}</strong>{{with .Details}}<span class="item-details">{{.}}</span>{{end}}</td>
           {{if $.HasGroups}}<td data-label="{{$.W.Group}}">{{.Group}}</td>{{end}}
           {{if $.W.HasSize}}<td class="num" data-label="{{$.W.SizeHead}}">{{.Size}}</td>{{end}}
-          <td class="num" data-label="{{T "Price"}}">{{.Price}}{{with .Waiting}}<span class="waiting">{{T "%s waiting" .}}</span>{{end}}{{with .Rejected}}<span class="rejected">{{.}}</span>{{end}}</td>
+          <td class="num item-price" data-label="{{T "Price"}}">{{.Price}}{{with .Waiting}}<span class="waiting">{{T "%s waiting" .}}</span>{{end}}{{with .Rejected}}<span class="rejected">{{.}}</span>{{end}}</td>
           {{if $.W.PerUnit}}<td class="num" data-label="{{$.W.PerUnitHead}}">{{.PerUnit}}</td>{{end}}
           <td class="item-status"><span class="status-pill {{.Status}}">{{.StatusLabel}}</span></td>
-          <td data-label="{{T "Last change"}}">{{.ChangedAt}}<span class="who">{{.ChangedBy}}</span></td>
+          <td class="item-change" data-label="{{T "Last change"}}">{{.ChangedAt}}<span class="who">{{.ChangedBy}}</span></td>
           {{if $.May "propose"}}<td class="row-actions">
             {{if and (not .Waiting) (not $.SharedPass)}}
             <details class="price-form"{{if .Open}} open{{end}}>
@@ -284,7 +322,7 @@
 
   {{if .May "import"}}
   <section class="card" aria-labelledby="imp-h">
-    <h2 id="imp-h">{{.W.ImportHead}}</h2>
+    <h2 id="imp-h" class="card-title">{{.W.ImportHead}}</h2>
     <p class="hint csv-cols">{{.W.CSVNeed}} {{.W.CSVOptional}}</p>
     <p class="hint csv-cols">{{.W.CSVDetails}} {{T "You see what will be added before anything is saved."}}</p>
     {{if .ImportShut}}<p class="hint shared-note">{{T "With the shared admin password you can check a file here, but importing once the business has items needs a sign-in with your own email."}}</p>{{end}}

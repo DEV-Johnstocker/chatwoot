@@ -420,7 +420,7 @@ func TestInventory_ProposeParsesBahtAndKeepsCurrentPrice(t *testing.T) {
 		t.Fatalf("code %d proposals %+v", rec.Code, fp.proposals)
 	}
 	page := serve(mux, gapGet("/admin/inventory?account=3&collection=1")).Body.String()
-	for _, want := range []string{"Price changes waiting", "฿1,050,000 waiting", "฿60,000 (&#43;6.1%)", "new road", "disabled", "Confirming needs someone signed in with their own email, not the shared admin password."} {
+	for _, want := range []string{"Price changes waiting", "฿1,050,000 waiting", "Up ฿60,000 (6.1%)", "new road", "disabled", "Confirming needs someone signed in with their own email, not the shared admin password."} {
 		if !strings.Contains(page, want) {
 			t.Errorf("page lacks %q", want)
 		}
@@ -643,9 +643,6 @@ func TestInventory_Formatting(t *testing.T) {
 	}
 	if sizeText(52.5) != "52.5" || sizeText(60) != "60" || sizeText(85000) != "85,000" || sizeText(1234567.25) != "1,234,567.25" {
 		t.Fatal("size format")
-	}
-	if priceChange(1000000, 950000) != "-฿50,000 (-5.0%)" || priceChange(0, 5) != "+฿5" {
-		t.Fatalf("change %q", priceChange(1000000, 950000))
 	}
 }
 

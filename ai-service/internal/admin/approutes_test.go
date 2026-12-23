@@ -511,11 +511,11 @@ func TestApp_PageShowsOnlyOwnBusiness(t *testing.T) {
 	links := regexp.MustCompile(`(?:href|action|src)="(/[^"?]*)`)
 	for role, show := range map[people.Role]struct{ yes, no []string }{
 		people.RoleOwner: {
-			yes: []string{`value="confirm"`, `value="reject"`, "You approve or reject price changes."},
+			yes: []string{`value="confirm"`, `value="reject"`, "Confirm or reject price changes."},
 			no:  []string{"Change status", "Change price", `type="checkbox"`, `value="propose"`, `value="status"`},
 		},
 		people.RoleStaff: {
-			yes: []string{"Change status", "Change price", `type="checkbox"`, "An owner approves price changes."},
+			yes: []string{"Change status", "Change price", `type="checkbox"`, "An owner confirms each price change."},
 			no:  []string{`value="confirm"`, `value="reject"`},
 		},
 	} {
@@ -807,7 +807,7 @@ func TestApp_ClientNeverSeesATeamEmail(t *testing.T) {
 	if n := strings.Count(open.Body.String(), "Proposed by Pronto team, "); n != 4 {
 		t.Errorf("%d proposals say Pronto team, want 4", n)
 	}
-	wantText(t, open, http.StatusOK, `<span class="who">import</span>`)
+	wantText(t, open, http.StatusOK, `<span class="who">Imported from file</span>`)
 	wantText(t, inThai, http.StatusOK, `<span class="who">ทีม Pronto</span>`)
 }
 
@@ -843,6 +843,9 @@ func TestAdmin_InventoryStillShowsEveryName(t *testing.T) {
 
 	// Assert
 	for _, name := range append([]string{"Mate@example.com"}, teamNames...) {
+		if name == importActor {
+			name = "Imported from file"
+		}
 		wantText(t, rec, http.StatusOK, `<span class="who">`+name+`</span>`, "Proposed by "+name+", ")
 	}
 }

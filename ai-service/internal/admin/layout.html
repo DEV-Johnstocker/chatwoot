@@ -448,7 +448,7 @@
   .bubble { max-width: min(80%, 60ch); padding: 10px 14px; border-radius: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
   .bubble.user { align-self: flex-end; background: var(--accent); color: var(--accent-text); border-bottom-right-radius: 4px; }
   .bubble.assistant { align-self: flex-start; background: var(--bg); border: 1px solid var(--border); border-bottom-left-radius: 4px; }
-  .who { display: block; font-size: .75rem; font-weight: 600; opacity: .8; margin-bottom: 2px; }
+  .bubble .who { display: block; font-size: .75rem; font-weight: 600; opacity: .8; margin-bottom: 2px; }
   form[aria-busy="true"] button[type=submit]:disabled { opacity: .7; cursor: progress; }
   form[aria-busy="true"] textarea { cursor: progress; }
   .bubble.typing { color: var(--muted); display: flex; gap: 8px; align-items: center; }
@@ -494,13 +494,13 @@
 
 {{define "account-picker"}}
 <div class="acct-pick">
-  <p class="acct-one"><span>{{T "Account"}}</span> <strong>{{range accounts .Current}}{{if .Selected}}{{.Label}}{{end}}{{end}}</strong></p>
+  <p class="acct-one"><span>{{if .Business}}{{T "Business"}}{{else}}{{T "Account"}}{{end}}</span> <strong>{{range accounts .Current}}{{if .Selected}}{{.Label}}{{end}}{{end}}</strong></p>
 </div>
 {{end}}
 
 {{define "acct-switch"}}
 <form class="acct-switch" method="get" action="{{navSwitchAction .page}}">
-  <label for="acct-sel-{{.id}}">{{T "Account"}}</label>
+  <label for="acct-sel-{{.id}}">{{if or client (eq .page "team" "inventory")}}{{T "Business"}}{{else}}{{T "Account"}}{{end}}</label>
   <select id="acct-sel-{{.id}}" name="account" data-autosubmit>
     {{range accounts navAccount}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}
   </select>

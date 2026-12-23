@@ -104,7 +104,7 @@ type proposalRow struct {
 	Label  string // "Plot A-01"
 	Old    string
 	New    string
-	Change string // "+50,000 (+12.8%)"
+	Change string // "Up ฿50,000 (12.8%)"
 	Note   string
 	By     string
 	At     string
@@ -501,10 +501,17 @@ func (h *Handler) loadInventory(r *http.Request, acct int64, f invFilter) invDat
 // nameFor says how the page writes who changed or proposed something. The team
 // sees what is stored. A client sees the email of a client person only: anyone
 // else, known to us or not, is "Pronto team", so an email of ours never
-// reaches their browser. When we cannot tell, the name is left out.
+// reaches their browser. When we cannot tell, the name is left out. Items
+// loaded by a script name no person.
 func (h *Handler) nameFor(ctx context.Context, r *http.Request, acct int64, items []inventory.Item, pending []inventory.Proposal) func(string) string {
+	imported := tr(langOf(r), "Imported from file")
 	if _, ok := clientOf(r); !ok {
-		return func(name string) string { return name }
+		return func(name string) string {
+			if name == importActor {
+				return imported
+			}
+			return name
+		}
 	}
 	key := func(name string) string { return strings.ToLower(strings.TrimSpace(name)) }
 	seen := map[string]bool{}
@@ -517,11 +524,19 @@ func (h *Handler) nameFor(ctx context.Context, r *http.Request, acct int64, item
 	clients, err := h.People.Store.ClientEmails(ctx, slices.Collect(maps.Keys(seen)))
 	if err != nil {
 		h.Logger.Error("inventory: names not read", "account_id", acct, "error", err)
-		return func(string) string { return "" }
+		return func(name string) string {
+			if name == importActor {
+				return imported
+			}
+			return ""
+		}
 	}
 	team := tr(langOf(r), "Pronto team")
 	return func(name string) string {
-		if name == "" || name == importActor || slices.Contains(clients, key(name)) {
+		if name == importActor {
+			return imported
+		}
+		if name == "" || slices.Contains(clients, key(name)) {
 			return name
 		}
 		return team
@@ -582,7 +597,7 @@ func (h *Handler) fillInventory(lang string, data *invData, f invFilter, list []
 		}
 		waiting[pr.ItemID] = pr.NewPrice
 		row := proposalRow{ID: pr.ID, Label: words.Item.Name(lang) + " " + pr.ItemCode,
-			Old: wholeBaht(pr.OldPrice), New: wholeBaht(pr.NewPrice), Change: priceChange(pr.OldPrice, pr.NewPrice), Note: pr.Note,
+			Old: wholeBaht(pr.OldPrice), New: wholeBaht(pr.NewPrice), Change: priceChange(lang, pr.OldPrice, pr.NewPrice), Note: pr.Note,
 			By: name(pr.ProposedBy), At: h.stampIn(lang, pr.ProposedAt),
 			Mine: strings.EqualFold(strings.TrimSpace(pr.ProposedBy), strings.TrimSpace(data.Me))}
 		row.Decide = data.May("confirm") && !row.Mine && !data.SharedPass
@@ -631,17 +646,16 @@ func sizeText(f float64) string {
 	return b.String()
 }
 
-// priceChange is the difference shown next to a proposal: "+50,000 (+12.8%)".
-func priceChange(old, new int64) string {
-	d := new - old
-	sign := "+"
+// priceChange is the difference shown next to a proposal, in words so that a
+// minus sign cannot be missed: "Down ฿90,000 (3.0%)".
+func priceChange(lang string, old, new int64) string {
+	d, way := new-old, tr(lang, "Up")
 	if d < 0 {
-		sign = "-"
-		d = -d
+		d, way = -d, tr(lang, "Down")
 	}
-	s := sign + wholeBaht(d)
+	s := way + " " + wholeBaht(d)
 	if old > 0 {
-		s += " (" + sign + strconv.FormatFloat(float64(d)*100/float64(old), 'f', 1, 64) + "%)"
+		s += " (" + strconv.FormatFloat(float64(d)*100/float64(old), 'f', 1, 64) + "%)"
 	}
 	return s
 }

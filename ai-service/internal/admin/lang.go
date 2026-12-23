@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // The admin pages speak English or Thai. The English text is the key: tr
@@ -86,10 +87,52 @@ func tr(lang, english string, args ...any) string {
 			s = t
 		}
 	}
-	if len(args) > 0 {
-		return fmt.Sprintf(s, args...)
+	switch {
+	case len(args) == 0:
+		return s
+	case lang == langTH:
+		return spacedThai(s, args)
 	}
-	return s
+	return fmt.Sprintf(s, args...)
+}
+
+// wordEdge marks both ends of a filled-in word until its neighbours are known.
+const wordEdge = '\x00'
+
+// spacedThai fills args into a Thai line. Thai is written without spaces
+// between words, but a Latin word or a number next to Thai letters gets one:
+// "เลือกแปลงในตาราง", "เลือก Plot ในตาราง". A business's own words decide which
+// it is, so the line itself cannot.
+func spacedThai(format string, args []any) string {
+	marked := make([]any, len(args))
+	for i, a := range args {
+		if s, ok := a.(string); ok && s != "" {
+			a = string(wordEdge) + s + string(wordEdge)
+		}
+		marked[i] = a
+	}
+	var b strings.Builder
+	var last rune // the last letter written
+	atEdge := false
+	for _, r := range fmt.Sprintf(format, marked...) {
+		if r == wordEdge {
+			atEdge = true
+			continue
+		}
+		if atEdge && needsSpace(last, r) {
+			b.WriteByte(' ')
+		}
+		b.WriteRune(r)
+		last, atEdge = r, false
+	}
+	return b.String()
+}
+
+// needsSpace reports a Thai letter next to a letter or number of another script.
+func needsSpace(a, b rune) bool {
+	thai := func(r rune) bool { return unicode.Is(unicode.Thai, r) }
+	other := func(r rune) bool { return !thai(r) && (unicode.IsLetter(r) || unicode.IsDigit(r)) }
+	return thai(a) && other(b) || other(a) && thai(b)
 }
 
 var thaiMonths = [...]string{"ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."}

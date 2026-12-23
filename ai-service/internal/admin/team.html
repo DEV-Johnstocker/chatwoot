@@ -33,7 +33,7 @@
       <h1>{{T "Team"}}</h1>
       <p class="lead">{{T "Who can sign in to this business, and what each person can do."}}</p>
     </div>
-    {{template "account-picker" (dict "Action" "/admin/team" "Current" .AccountID)}}
+    {{template "account-picker" (dict "Action" "/admin/team" "Current" .AccountID "Business" true)}}
   </div>
 
   {{if .Error}}<div class="alert err" role="alert">{{.Error}}</div>{{end}}
