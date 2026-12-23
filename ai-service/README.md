@@ -154,6 +154,8 @@ Customer ─► Chatwoot ── Agent Bot webhook (HMAC signed) ──► POST /
 | GET/POST | `/admin/knowledge` | Knowledge base page (also needs `DATABASE_URL`) |
 | GET/POST | `/webhooks/meta` | Facebook Page feed webhook (requires valid `X-Hub-Signature-256`; only when the `META_*` settings are set) |
 | GET/POST | `/admin/comments` | Comment leads: send one private reply or dismiss |
+| GET/POST | `/admin/signin`, `/admin/welcome`, `/admin/forgot`, `/admin/team` | Each person's own sign-in and the Team page (only with sign-in on) |
+| GET/POST | the sign-in pages and `/admin/inventory` on `APP_LISTEN_ADDR` | The client address; pages outside this list are 404 |
 
 ## Configuration
 
@@ -203,6 +205,26 @@ and are stored in `SETTINGS_PATH` (default `/data/settings.json`, file mode
 - Protection: HTTP Basic Auth, cross-origin form posts rejected, strict CSP,
   `no-store`. Outside localhost, serve it only over HTTPS.
 - To show it inside Chatwoot, add it as a Dashboard App (phase 5).
+
+### Sign-in for each person
+
+Set `PRONTO_SECRET_KEY` (with `DATABASE_URL`, `ADMIN_PASSWORD` and
+`ADMIN_PUBLIC_URL`) and people sign in as themselves; the shared password
+keeps working. Three roles: **Pronto team** (everything, every business, with
+a one-time code), **client owner** (sees inventory, approves price changes)
+and **client staff** (changes item status, proposes prices).
+
+- The first team person: open `/admin?basic=1` with the shared password, then
+  **Team**, and invite them. After that, invite others while signed in as that
+  person.
+- Clients use their own address (`APP_LISTEN_ADDR`, `APP_PUBLIC_URL`), which
+  serves only the sign-in pages and Inventory & prices for their businesses.
+  Without `APP_PUBLIC_URL` only the team can be invited.
+- Without `SMTP_ADDRESS` the inviter is shown the invitation link.
+
+Variables are in [`.env.example`](.env.example), the production steps in
+[`deploy/README.md`](deploy/README.md#sign-in), scope and gates in
+[`pronto-signin.contract.md`](pronto-signin.contract.md).
 
 ### Knowledge base (`/admin/knowledge`)
 

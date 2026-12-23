@@ -52,6 +52,17 @@ type Config struct {
 	AdminPassword string // enables /admin when set (secret)
 	SettingsPath  string
 
+	// Each person's own sign-in (signin.go), on with PRONTO_SECRET_KEY and a
+	// database. AppListenAddr serves the client address; empty: off.
+	AppListenAddr  string
+	AppPublicURL   string // the client address, no trailing slash
+	AdminPublicURL string // the /admin address, no trailing slash
+	SecretKey      []byte // 32 bytes; seals one-time code secrets (secret)
+	// SMTP sends invitations and password resets; without SMTPAddress the
+	// inviter is shown the link instead.
+	SMTPAddress, SMTPPort, SMTPUsername, MailFrom string
+	SMTPPassword                                  string // secret
+
 	// Knowledge base (RAG). Off when DatabaseURL is empty.
 	DatabaseURL          string // Postgres with pgvector (secret: contains a password)
 	EmbedBaseURL         string // initial embeddings provider; the admin page can override it
@@ -330,6 +341,7 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	errs = loadMeta(&cfg, get, errs)
 	errs = loadMessenger(&cfg, get, errs)
 	errs = loadAlerts(&cfg, get, errs)
+	errs = loadSignIn(&cfg, get, errs)
 
 	required := []struct{ key, val string }{
 		{"CHATWOOT_BASE_URL", cfg.ChatwootBaseURL},

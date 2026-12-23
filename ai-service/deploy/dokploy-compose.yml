@@ -96,7 +96,8 @@ services:
     build: ..
     restart: unless-stopped
     depends_on: [rails]
-    expose: ['8080']
+    # 8090 is the client address; no port of it is published.
+    expose: ['8080', '8090']
     # Loopback only, for /admin over an SSH tunnel:
     #   ssh -N -L 8081:127.0.0.1:18080 llmopshostinger  →  http://localhost:8081/admin
     # Traefik exposes only /webhooks/chatwoot publicly.
@@ -119,6 +120,21 @@ services:
       CHATWOOT_BOT_TOKEN: ${CHATWOOT_BOT_TOKEN:-}
       CHATWOOT_WEBHOOK_SECRET: ${CHATWOOT_WEBHOOK_SECRET:-}
       ADMIN_PASSWORD: ${AI_ADMIN_PASSWORD:-}
+      # Each person's own sign-in (deploy/README.md, "Sign-in"). Off until
+      # PRONTO_SECRET_KEY is set; losing or changing it means everybody sets up
+      # their one-time code again. APP_* is the address clients use: a tunnel
+      # hostname of its own, without an Access application, to port 8090.
+      PRONTO_SECRET_KEY: ${PRONTO_SECRET_KEY:-}
+      APP_LISTEN_ADDR: ${APP_LISTEN_ADDR:-}
+      APP_PUBLIC_URL: ${APP_PUBLIC_URL:-}
+      ADMIN_PUBLIC_URL: ${ADMIN_PUBLIC_URL:-}
+      # Invitations and password resets; read only with sign-in on. The SMTP_*
+      # values are the ones Chatwoot above uses.
+      SMTP_ADDRESS: ${SMTP_ADDRESS:-}
+      SMTP_PORT: ${SMTP_PORT:-}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      MAIL_FROM: ${MAIL_FROM:-}
       DATABASE_URL: ${AI_DATABASE_URL:-}
       # MCP for AI apps (#60): their edits wait on /admin/approvals. /mcp has no
       # public route (only /admin and the webhook are routed), so this exposes
