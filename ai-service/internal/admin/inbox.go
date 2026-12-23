@@ -447,7 +447,7 @@ func (h *Handler) showInboxSaying(w http.ResponseWriter, r *http.Request, say in
 		http.NotFound(w, r)
 		return
 	}
-	data := inboxData{AccountID: a.acct, Page: "list", ListURL: a.link(inboxPath), Kept: say.Text}
+	data := inboxData{AccountID: a.acct, Page: "list", ListURL: a.link(inboxPath), Said: cmp.Or(say.Error, say.NameError), Kept: say.Text}
 	data.fill(lang, r)
 	switch {
 	case a.customer:
@@ -466,7 +466,7 @@ func (h *Handler) showInboxSaying(w http.ResponseWriter, r *http.Request, say in
 	if say.Status != 0 && !h.Inbox.views.Allow(asker(r), maxViews) { // others were counted before they came here
 		w.Header().Set("Retry-After", "60")
 		data.RetryURL = data.Self
-		data.Problem = cmp.Or(say.Error, say.NameError, tr(lang, "You opened very many pages in a short while. Wait a minute and try again."))
+		data.Problem = tr(lang, "You opened very many pages in a short while. Wait a minute and try again.")
 		h.renderPage(w, r, http.StatusTooManyRequests, inboxTemplate, data)
 		return
 	}
@@ -488,16 +488,18 @@ func (h *Handler) showInboxSaying(w http.ResponseWriter, r *http.Request, say in
 		data.Problem, data.RetryURL = tr(lang, "This business is not connected to the Inbox yet. Ask the Pronto team."), ""
 	case read.nothing(a) != nil:
 		status = http.StatusServiceUnavailable
-		data.Problem = strings.TrimSpace(say.Error + " " + tr(lang, "The chats cannot be reached right now. Try again in a moment."))
+		data.Problem = tr(lang, "The chats cannot be reached right now. Try again in a moment.")
 	default:
 		h.fillInbox(ctx, r, lang, a, read, &data)
 		if read.Missing {
 			status = http.StatusNotFound
+		} else {
+			status = cmp.Or(say.Status, status)
 		}
 		if read.Chat != nil {
 			data.Chat.Write = h.writeView(r, lang, a, read, say)
 			data.Chat.Write.Done = data.Done
-			status, data.Kept = cmp.Or(say.Status, status), ""
+			data.Said, data.Kept = "", ""
 		}
 		if tooMany {
 			status, data.Held = http.StatusTooManyRequests, false
@@ -564,7 +566,8 @@ type inboxData struct {
 	RetryURL   string
 	Self       string // the address to come back to, when this one was an action's
 	Done       string // what the last action did
-	Kept       string // a text that was not sent, when there is no chat to show it in
+	Said       string // how an action went, when there is no chat to say it in
+	Kept       string // the text of it
 
 	Views, Channels, Chips []inboxView
 	Search                 string

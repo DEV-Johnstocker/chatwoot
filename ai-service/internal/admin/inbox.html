@@ -48,7 +48,8 @@
   .inbox-note { margin: 0; padding: 14px; color: var(--muted); overflow-wrap: anywhere; }
   .inbox-quiet { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 32px; text-align: center; }
   .inbox-quiet h2 { margin: 0; font-size: 1.125rem; }
-  .inbox-quiet p { margin: 0; max-width: 44ch; color: var(--muted); }
+  .inbox-quiet p { margin: 0; max-width: 44ch; }
+  .inbox-quiet p:not(.inbox-wrong) { color: var(--muted); }
   .inbox-quiet svg { color: var(--accent); }
   .inbox > .wide { grid-column: 2 / -1; border-right: 0; }
   @media (min-width: 1240px) { .inbox.none .inbox-list { display: none; } }
@@ -225,7 +226,7 @@
 <main id="main" class="inbox{{if .AllQuiet}} none{{end}}" data-page="{{.Page}}"{{with .ChangedURL}} data-changed="{{.}}"{{end}}{{with .Self}} data-self="{{.}}"{{end}}>
 {{if .Problem}}
   <section class="all" aria-label="{{T "Inbox"}}" data-part="problem">
-    <div class="inbox-quiet"><h1>{{T "Inbox"}}</h1><p role="alert">{{.Problem}}</p>{{with .RetryURL}}<a class="btn" href="{{.}}">{{T "Try again"}}</a>{{end}}{{template "inbox-kept" .Kept}}</div>
+    <div class="inbox-quiet"><h1>{{T "Inbox"}}</h1>{{template "inbox-said" .Said}}<p role="alert">{{.Problem}}</p>{{with .RetryURL}}<a class="btn" href="{{.}}">{{T "Try again"}}</a>{{end}}{{template "inbox-kept" .Kept}}</div>
   </section>
 {{else}}
   <section class="inbox-views" aria-label="{{T "Views"}}">
@@ -278,11 +279,11 @@
   </section>
   {{else if .Missing}}
   <section class="rest" aria-label="{{T "Chat"}}" data-part="chat">
-    <div class="inbox-quiet"><h2>{{T "This chat is not here"}}</h2><p>{{T "It may have been closed or given back to the bot, or the address is wrong."}}</p><a class="btn" href="{{.ListURL}}">{{T "Back to the chats"}}</a>{{template "inbox-kept" .Kept}}</div>
+    <div class="inbox-quiet"><h2>{{T "This chat is not here"}}</h2>{{template "inbox-said" .Said}}<p>{{T "It may have been closed or given back to the bot, or the address is wrong."}}</p><a class="btn" href="{{.ListURL}}">{{T "Back to the chats"}}</a>{{template "inbox-kept" .Kept}}</div>
   </section>
   {{else if .ChatProblem}}
   <section class="rest" aria-label="{{T "Chat"}}" data-part="chat">
-    <div class="inbox-quiet"><p role="alert">{{.ChatProblem}}</p><a class="btn" href="{{.RetryURL}}">{{T "Try again"}}</a><a href="{{.ListURL}}">{{T "Back to the chats"}}</a>{{template "inbox-kept" .Kept}}</div>
+    <div class="inbox-quiet">{{template "inbox-said" .Said}}<p role="alert">{{.ChatProblem}}</p><a class="btn" href="{{.RetryURL}}">{{T "Try again"}}</a><a href="{{.ListURL}}">{{T "Back to the chats"}}</a>{{template "inbox-kept" .Kept}}</div>
   </section>
   {{else if .Chat}}
   {{template "inbox-chat" .Chat}}
@@ -356,7 +357,9 @@
 {{- else}}<path d="M4 12l16-8-5 16-3.500-6.500z"/>{{end}}</svg>{{end}}
 
 {{/* A text that has no box to stand in: to copy, not to send. */}}
-{{define "inbox-kept"}}{{with .}}<div class="inbox-kept"><label for="kept">{{T "Your text, which was not sent"}}</label><textarea id="kept" readonly rows="3" dir="auto">{{.}}</textarea></div>{{end}}{{end}}
+{{define "inbox-said"}}{{with .}}<p class="inbox-wrong" role="alert" data-focus>{{th .}}</p>{{end}}{{end}}
+
+{{define "inbox-kept"}}{{with .}}<div class="inbox-kept"><label for="kept">{{T "Your text"}}</label><textarea id="kept" readonly rows="3" dir="auto">{{.}}</textarea></div>{{end}}{{end}}
 
 {{define "inbox-write"}}
     <div class="inbox-write" data-part="write"{{with .Sent}} data-sent="{{.}}"{{end}}>

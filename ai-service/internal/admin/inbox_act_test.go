@@ -1159,19 +1159,22 @@ func TestAct_RefusedOnesCountAsPages(t *testing.T) {
 
 // Without the chat on the page, what happened to the message is still said.
 func TestSend_SaysHowItWentWithoutTheChat(t *testing.T) {
-	for name, tooMany := range map[string]bool{"chatwoot is down": false, "too many pages": true} {
+	for name, happens := range map[string]func(e *actEnv, p *peopletest.Person){
+		"chatwoot is down": func(e *actEnv, _ *peopletest.Person) { e.src.err = errors.New("connection refused") },
+		"no messages":      func(e *actEnv, _ *peopletest.Person) { e.src.errThread = errors.New("connection refused") },
+		"too many pages": func(e *actEnv, p *peopletest.Person) {
+			for e.h.Inbox.views.Allow(strconv.FormatInt(p.ID, 10), maxViews) {
+			}
+		},
+		"the chat is gone": func(e *actEnv, _ *peopletest.Person) { e.h.Inbox.Chats = inbox.NewService(&fakeChats{}) },
+	} {
 		// Arrange
 		e := newActEnv(t)
 		e.mine(41)
 		e.answer = -1 // Chatwoot takes the message and does not answer
 		p := e.writer(people.RoleOwner)
 		in := e.session(t, p, true)
-		if tooMany {
-			for e.h.Inbox.views.Allow(strconv.FormatInt(p.ID, 10), maxViews) {
-			}
-		} else {
-			e.src.err = errors.New("connection refused")
-		}
+		happens(e, p)
 
 		// Act
 		rec := serve(e.app, signed(sendForm(41, nil, message("reply", "my long answer")...), in))
@@ -1180,6 +1183,8 @@ func TestSend_SaysHowItWentWithoutTheChat(t *testing.T) {
 		if rec.Code < 400 || !strings.Contains(text(rec), "my long answer</textarea>") {
 			t.Errorf("%s: %d", name, rec.Code)
 		}
-		wantWords(t, rec, "It is not certain that your message was sent.")
+		if said := words(text(rec)); !strings.Contains(said, "It is not certain that your message was sent.") || strings.Contains(said, "which was not sent") {
+			t.Errorf("%s: %s", name, said[max(0, len(said)-300):])
+		}
 	}
 }
