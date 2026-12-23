@@ -57,6 +57,7 @@ var pages = template.Must(template.New("pages").Funcs(template.FuncMap{
 	// wordmark and favicon are the Pronto logo (internal/brand).
 	"wordmark": func() template.HTML { return brand.Wordmark },
 	"favicon":  func() template.URL { return brand.FaviconURL },
+	"uiPath":   uiPath,                      // a packed Web Awesome file (ui_assets.go)
 	"theme":    func() string { return "" }, // replaced per request in renderPage
 	// lang and T are the page language and its translator (lang.go); replaced per request.
 	"lang": func() string { return langEN },
@@ -276,6 +277,9 @@ func (h *Handler) Routes(mux *http.ServeMux) {
 	mux.Handle("POST /admin/lang", wrap(h.setLang))
 	if h.People == nil { // else the open sign-in pages serve it (signin.go)
 		mux.Handle("GET /admin/static/admin.js", wrap(serveScript))
+		for _, a := range uiAssets {
+			mux.Handle("GET "+a.path, wrap(a.ServeHTTP))
+		}
 	}
 	mux.Handle("GET /admin/connections", wrap(h.keepAccount(h.showConnections)))
 	mux.Handle("POST /admin/connections", wrap(h.submitConnections))
@@ -584,6 +588,9 @@ func (h *Handler) renderPage(w http.ResponseWriter, r *http.Request, status int,
 		var buf bytes.Buffer
 		if err = t.ExecuteTemplate(&buf, name, data); err == nil {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			if name != signInTemplate {
+				w.Header().Set("Content-Security-Policy", partsCSP)
+			}
 			w.WriteHeader(status)
 			_, _ = buf.WriteTo(w)
 			return
@@ -841,11 +848,19 @@ func (l *loginLimiter) reserveForgot(key string) (retry int, ok bool) {
 	return 0, true
 }
 
-// csp allows only our own script file (no inline scripts, no eval) and
+// csp allows only our own script files (no inline scripts, no eval) and
 // enforces Trusted Types, so even our own script cannot turn text into HTML.
-// img-src data: is for the Pronto favicon; the wordmark is inline svg.
+// img-src data: is for the Pronto favicon; the wordmark is inline svg. Every
+// answer has it, except the pages that use Web Awesome (partsCSP).
 const csp = "default-src 'none'; img-src data:; script-src 'self'; style-src 'unsafe-inline'; form-action 'self'; " +
 	"frame-ancestors 'none'; base-uri 'none'; require-trusted-types-for 'script'; trusted-types 'none'"
+
+// partsCSP is csp for a page that uses Web Awesome: its stylesheet and icon
+// file come from this address, and its template library, lit-html, may make the
+// one Trusted Types policy of that name. Text still cannot become HTML anywhere
+// else, and no request may go to another host. The sign-in pages do not get it.
+const partsCSP = "default-src 'none'; img-src 'self' data:; script-src 'self'; style-src 'self' 'unsafe-inline'; form-action 'self'; " +
+	"frame-ancestors 'none'; base-uri 'none'; require-trusted-types-for 'script'; trusted-types lit-html"
 
 // serveScript returns the embedded admin script.
 func serveScript(w http.ResponseWriter, _ *http.Request) {

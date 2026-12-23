@@ -1,0 +1,94 @@
+/* Web Awesome in Pronto's look. Its colours are set from the variables in
+   layout.html, which already change with the theme and the owner's choice of
+   it, so there is one list for light and dark. Web Awesome's own rules are in
+   cascade layers, so everything here and in the pages wins over them.
+   native.css is left out: it would restyle every ordinary button and table.
+   Issue: DEV-Johnstocker/chatwoot#1 */
+@import '@awesome.me/webawesome/dist/styles/themes/default.css';
+@import '@awesome.me/webawesome/dist/styles/color/variants.css';
+@import '@awesome.me/webawesome/dist/styles/utilities/scroll-lock.css';
+
+:root {
+  --wa-color-surface-raised: var(--card);
+  --wa-color-surface-default: var(--card);
+  --wa-color-surface-lowered: var(--bg);
+  --wa-color-surface-border: var(--border);
+  --wa-color-text-normal: var(--text);
+  --wa-color-text-quiet: var(--muted);
+  --wa-color-text-link: var(--accent);
+  --wa-color-focus: var(--focus);
+  --wa-color-overlay-modal: rgb(0 0 0 / .5);
+  --wa-color-shadow: rgb(0 0 0 / .18);
+
+  --wa-color-brand-fill-quiet: var(--info-bg);
+  --wa-color-brand-fill-normal: var(--info-bg);
+  --wa-color-brand-fill-loud: var(--accent);
+  --wa-color-brand-border-quiet: var(--border);
+  --wa-color-brand-border-normal: var(--accent);
+  --wa-color-brand-border-loud: var(--accent);
+  --wa-color-brand-on-quiet: var(--accent);
+  --wa-color-brand-on-normal: var(--info-text);
+  --wa-color-brand-on-loud: var(--accent-text);
+
+  --wa-color-success-fill-quiet: var(--ok-bg);
+  --wa-color-success-fill-normal: var(--ok-bg);
+  --wa-color-success-fill-loud: var(--ok-text);
+  --wa-color-success-border-quiet: color-mix(in srgb, var(--ok-text) 22%, transparent);
+  --wa-color-success-border-normal: color-mix(in srgb, var(--ok-text) 55%, var(--border));
+  --wa-color-success-border-loud: var(--ok-text);
+  --wa-color-success-on-quiet: var(--ok-text);
+  --wa-color-success-on-normal: var(--ok-text);
+  --wa-color-success-on-loud: var(--ok-bg);
+
+  --wa-color-warning-fill-quiet: var(--warn-bg);
+  --wa-color-warning-fill-normal: var(--warn-bg);
+  --wa-color-warning-fill-loud: var(--warn-text);
+  --wa-color-warning-border-quiet: color-mix(in srgb, var(--warn-text) 22%, transparent);
+  --wa-color-warning-border-normal: color-mix(in srgb, var(--warn-text) 55%, var(--border));
+  --wa-color-warning-border-loud: var(--warn-text);
+  --wa-color-warning-on-quiet: var(--warn-text);
+  --wa-color-warning-on-normal: var(--warn-text);
+  --wa-color-warning-on-loud: var(--warn-bg);
+
+  --wa-color-danger-fill-quiet: var(--err-bg);
+  --wa-color-danger-fill-normal: var(--err-bg);
+  --wa-color-danger-fill-loud: var(--err-text);
+  --wa-color-danger-border-quiet: color-mix(in srgb, var(--err-text) 22%, transparent);
+  --wa-color-danger-border-normal: color-mix(in srgb, var(--err-text) 55%, var(--border));
+  --wa-color-danger-border-loud: var(--err-text);
+  --wa-color-danger-on-quiet: var(--err-text);
+  --wa-color-danger-on-normal: var(--err-text);
+  --wa-color-danger-on-loud: var(--err-bg);
+
+  --wa-color-neutral-fill-quiet: var(--bg);
+  --wa-color-neutral-fill-normal: var(--bg);
+  --wa-color-neutral-fill-loud: var(--text);
+  --wa-color-neutral-border-quiet: var(--border);
+  --wa-color-neutral-border-normal: var(--border);
+  --wa-color-neutral-border-loud: var(--field-border);
+  --wa-color-neutral-on-quiet: var(--muted);
+  --wa-color-neutral-on-normal: var(--text);
+  --wa-color-neutral-on-loud: var(--card);
+
+  --wa-font-family-body: system-ui, -apple-system, "Segoe UI", "Noto Sans Thai", sans-serif;
+  --wa-font-weight-semibold: 600;
+  --wa-font-weight-bold: 650;
+  --wa-line-height-normal: 1.5;
+  --wa-line-height-condensed: 1.35; /* room for Thai vowels and tone marks */
+
+  --wa-border-radius-s: 6px;
+  --wa-border-radius-m: 8px;
+  --wa-border-radius-l: var(--radius);
+  --wa-focus-ring-offset: 2px;
+
+  --wa-form-control-background-color: var(--bg);
+  --wa-form-control-placeholder-color: var(--muted);
+  --wa-form-control-height: 44px;
+}
+
+/* A finger needs 44 px. */
+wa-dropdown-item { min-height: 44px; }
+
+@media (prefers-reduced-motion: reduce) {
+  :root { --wa-transition-slow: 1ms; --wa-transition-normal: 1ms; --wa-transition-fast: 1ms; }
+}

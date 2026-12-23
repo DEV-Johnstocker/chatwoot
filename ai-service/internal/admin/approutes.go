@@ -58,7 +58,7 @@ func (h *Handler) scopeAccount(next http.HandlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p, _ := personOf(r)
 		if len(p.Accounts) == 0 {
-			h.renderPage(w, r, http.StatusForbidden, "signin.html", signInView{Step: "nobusiness", Email: p.Email, Back: invPath})
+			h.renderPage(w, r, http.StatusForbidden, signInTemplate, signInView{Step: "nobusiness", Email: p.Email, Back: invPath})
 			return
 		}
 		if r.Method == http.MethodPost {

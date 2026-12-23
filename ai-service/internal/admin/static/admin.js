@@ -3,7 +3,7 @@
 // without this file; it only adds Copy and Show password buttons, "are you sure?" checks, text previews,
 // Enter-to-send, a "bot is replying" state in the test chat and folding menu groups.
 // Rules: never build HTML from strings, no eval, no inline handlers (the CSP allows
-// only this file and enforces Trusted Types).
+// only our own files and enforces Trusted Types).
 'use strict';
 (() => {
   // The few texts this file writes, in the page's language (<html lang>).
@@ -218,6 +218,60 @@
       menu.open = false;
       menu.querySelector('summary').focus();
     });
+  }
+
+  // Web Awesome menus and the dialog that asks first. The page is drawn with
+  // the ordinary forms showing and <wa-dropdown data-row-menu hidden> beside
+  // them; once the parts work, the menu takes the place of the fold-outs. A
+  // plain button (Resend) stays. An item's value is the id of the form it sends. <form data-ask="Question?"> is asked about in
+  // the page's one <wa-dialog data-ask-dialog>, with the form's own hint and
+  // button text. The form itself is what is sent, the same as without script.
+  const setUpRowMenus = (menus, dialog) => {
+    const yes = dialog.querySelector('[data-ask-yes]');
+    let asked = null;
+    const ask = (form) => {
+      asked = form;
+      dialog.label = form.dataset.ask;
+      const who = dialog.querySelector('.asking-who');
+      who.textContent = form.dataset.askWho || '';
+      who.hidden = !form.dataset.askWho;
+      dialog.querySelector('.asking-text').textContent = form.querySelector('.hint').textContent;
+      yes.textContent = form.querySelector('button[type=submit]').textContent;
+      yes.disabled = false;
+      dialog.open = true;
+    };
+    // Closed before it sends: a second click finds nothing to send, and after
+    // "Stay" at the browser's unsaved-changes question the page is free again.
+    yes.addEventListener('click', () => {
+      const form = asked;
+      if (!form) return;
+      asked = null;
+      yes.disabled = true;
+      dialog.open = false;
+      form.requestSubmit();
+    });
+    // The menu is seen above Resend on a phone's cards and after it in the
+    // table, so its place in the keyboard order changes with the width.
+    const cards = window.matchMedia('(max-width: 640px)');
+    const placeMenus = () => {
+      for (const menu of menus) {
+        if (cards.matches) menu.parentElement.prepend(menu); else menu.parentElement.append(menu);
+      }
+    };
+    placeMenus();
+    cards.addEventListener('change', placeMenus);
+    dialog.hidden = false;
+    for (const menu of menus) {
+      menu.addEventListener('wa-select', (event) => ask(document.getElementById(event.detail.item.value)));
+      for (const foldOut of menu.parentElement.querySelectorAll(':scope > details')) foldOut.hidden = true;
+      menu.hidden = false;
+    }
+  };
+  const rowMenus = document.querySelectorAll('wa-dropdown[data-row-menu]');
+  const askDialog = document.querySelector('wa-dialog[data-ask-dialog]');
+  if (rowMenus.length && askDialog) {
+    Promise.all(['wa-dropdown', 'wa-dropdown-item', 'wa-dialog', 'wa-icon'].map((name) => customElements.whenDefined(name)))
+      .then(() => setUpRowMenus(rowMenus, askDialog));
   }
 
   // <textarea data-preview="ID" data-count="ID">: show the text as typed in

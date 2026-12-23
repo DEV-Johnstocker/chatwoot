@@ -151,7 +151,7 @@ func TestApp_ClientRoutesWork(t *testing.T) {
 	if script.Code != http.StatusOK || signIn.Code != http.StatusOK || inv.Code != http.StatusOK {
 		t.Fatalf("script %d, sign in %d, inventory %d", script.Code, signIn.Code, inv.Code)
 	}
-	if h := inv.Header(); h.Get("Content-Security-Policy") != csp || h.Get("Cache-Control") != "no-store" || h.Get("X-Content-Type-Options") != "nosniff" {
+	if h := inv.Header(); h.Get("Content-Security-Policy") != partsCSP || h.Get("Cache-Control") != "no-store" || h.Get("X-Content-Type-Options") != "nosniff" {
 		t.Fatalf("headers %v", h)
 	}
 }
@@ -539,7 +539,7 @@ func TestApp_PageShowsOnlyOwnBusiness(t *testing.T) {
 				}
 			}
 			for _, m := range links.FindAllStringSubmatch(body, -1) {
-				if !slices.Contains(appPaths, m[1]) {
+				if !slices.Contains(appPaths, m[1]) && m[1] != uiPath("script") && m[1] != uiPath("styles") {
 					t.Errorf("a link to %s, which this address does not serve", m[1])
 				}
 			}

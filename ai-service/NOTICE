@@ -7,10 +7,27 @@ Chatwoot's enterprise/ directory.
 
 Third-party code
 ----------------
-None yet. No source file is adapted from another project. Library
+No source file is adapted from another project. Go library
 dependencies (for example github.com/jackc/pgx/v5, MIT, and rsc.io/qr,
 BSD-3-Clause) are listed in go.mod and are not third-party code in this
 sense.
+
+internal/admin/static/pronto-ui.js and pronto-ui.css are packed copies of the
+parts of these libraries that the admin pages use (made in web/):
+
+  @awesome.me/webawesome@3.16.0      (MIT) Copyright (c) 2025 Fonticons, Inc.
+  @floating-ui/core@1.8.1            (MIT) Copyright (c) 2021-present Floating UI contributors
+  @floating-ui/dom@1.8.1             (MIT) Copyright (c) 2021-present Floating UI contributors
+  @floating-ui/utils@0.2.13          (MIT) Copyright (c) 2021-present Floating UI contributors
+  @shoelace-style/localize@3.2.3     (MIT) Copyright (c) 2020 A Beautiful Site, LLC
+  composed-offset-position@0.0.6     (MIT) Copyright (c) 2023 composed-offset-position contributors
+  nanoid@5.1.16                      (MIT) Copyright 2017 Andrey Sitnik
+  @lit/reactive-element@2.1.2        (BSD-3-Clause) Copyright (c) 2017 Google LLC. All rights reserved.
+  lit-element@4.2.2                  (BSD-3-Clause) Copyright (c) 2017 Google LLC. All rights reserved.
+  lit-html@3.3.3                     (BSD-3-Clause) Copyright (c) 2017 Google LLC. All rights reserved.
+
+Web Awesome's own icons (Font Awesome) are not included; the icons are ours.
+The two licence texts are at the end of this file.
 
 Ideas, not code: .github/workflows/ai-service.yml (SHA-pinned actions and
 checksummed tools) and the AGENTS.md layout follow patterns from
@@ -23,3 +40,51 @@ https://github.com/huabeitech/agent-desk) or ideas/code from raksbisht/sitechat
   <our file>  <-  <upstream repo>@<commit>:<upstream file>  (<license>)
 
 and keep the upstream copyright notice in the file header.
+
+
+The MIT License
+---------------
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal in
+the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software is furnished to do so,
+subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+
+The BSD 3-Clause License
+------------------------
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.

@@ -63,7 +63,7 @@ func TestBrand_ProntoColoursInBothThemes(t *testing.T) {
 	}
 }
 
-func TestBrand_CSPAllowsOnlyDataImages(t *testing.T) {
+func TestBrand_CSPAllowsOnlyDataAndOwnImages(t *testing.T) {
 	// Arrange
 	e := setup(t, nil)
 	r := httptest.NewRequest(http.MethodGet, "/admin", nil)
@@ -73,11 +73,11 @@ func TestBrand_CSPAllowsOnlyDataImages(t *testing.T) {
 	csp := e.do(r).Header().Get("Content-Security-Policy")
 
 	// Assert
-	if !strings.Contains(csp, "img-src data:;") || !strings.Contains(csp, "default-src 'none'") {
+	if !strings.Contains(csp, "img-src 'self' data:;") || !strings.Contains(csp, "default-src 'none'") {
 		t.Fatalf("CSP = %s", csp)
 	}
-	if regexp.MustCompile(`img-src[^;]*(\*|https?:|'self')`).MatchString(csp) {
-		t.Errorf("img-src wider than data: %s", csp)
+	if regexp.MustCompile(`img-src[^;]*(\*|https?:)`).MatchString(csp) {
+		t.Errorf("img-src wider than our own address and data: %s", csp)
 	}
 }
 

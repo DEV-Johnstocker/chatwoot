@@ -21,6 +21,7 @@ first. Owner: John (Johnstocker AI Studio).
 | Inbox and channels | Chatwoot, unmodified | Channels, agent mobile app, MIT core, frequent upstream releases |
 | Where our code lives | Only `ai-service/` (Go), connected through the Agent Bot webhook and the REST API | Upstream merges stay clean; `enterprise/` is under a separate licence |
 | UI inside Chatwoot | Later, through Dashboard Apps (a core feature), not by editing Chatwoot | Same reason |
+| Admin page parts | Web Awesome free core (MIT), packed into our own files; sign-in pages use none of it. See `../pronto-ui.contract.md` | Menus and dialogs that work by keyboard and screen reader without writing our own; it needs no framework, and Node only to rebuild |
 | Chatwoot Captain AI | Not used | It lives in `enterprise/` and needs a licence |
 | agent-desk and sitechat | Ideas only; no code copied so far (see `../NOTICE`) | agent-desk's RAG depends on its GORM models |
 | LLM | Any OpenAI-compatible API, with an optional fallback provider; currently OpenAI, OpenRouter supported | Switchable on `/admin` without a restart |

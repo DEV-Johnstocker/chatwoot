@@ -27,6 +27,7 @@ import (
 const (
 	sessionCookieName = "pronto_session"
 	signInPath        = "/admin/signin"
+	signInTemplate    = "signin.html" // the one page kind without Web Awesome
 	// maxSignInForm bounds what a stranger can make us read.
 	maxSignInForm = 8 << 10
 )
@@ -156,8 +157,8 @@ type inviteView struct {
 	Owner    bool
 }
 
-// signInRoutes registers the open pages, and the script they share with the
-// rest: it holds nothing private. People must be set.
+// signInRoutes registers the open pages, and the files every page loads: they
+// hold nothing private. People must be set.
 func (h *Handler) signInRoutes(mux *http.ServeMux, side people.Side) {
 	s := &signInPages{h: h, side: side}
 	protect := http.NewCrossOriginProtection()
@@ -177,13 +178,16 @@ func (h *Handler) signInRoutes(mux *http.ServeMux, side people.Side) {
 	open("POST /admin/signout", s.signOut)
 	open("POST /admin/signin/lang", s.setLang)
 	open("GET /admin/static/admin.js", serveScript)
+	for _, a := range uiAssets { // for the pages behind the sign-in
+		open("GET "+a.path, a.ServeHTTP)
+	}
 }
 
 func (s *signInPages) render(w http.ResponseWriter, r *http.Request, status int, v signInView) {
 	v.Team = s.side == people.SideTeam
 	v.Shared = v.Team && !s.outsider(r)
 	v.Mail = s.h.People.Mail != nil
-	s.h.renderPage(w, r, status, "signin.html", v)
+	s.h.renderPage(w, r, status, signInTemplate, v)
 }
 
 // outsider reports a person verified by Cloudflare Access who is not an owner:

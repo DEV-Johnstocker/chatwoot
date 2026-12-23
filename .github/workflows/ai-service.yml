@@ -61,6 +61,16 @@ jobs:
           if [ -n "$unformatted" ]; then
             echo "::error::gofmt needed on:"; echo "$unformatted"; exit 1
           fi
+      # The admin pages' packed files are committed. Only packing them again
+      # shows that they came from web/, so this does, with no install scripts.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.15.1"
+          package-manager-cache: false
+      - name: packed admin files come from web/
+        run: |
+          (cd web && npm ci --ignore-scripts && npm run build)
+          git diff --exit-code -- web/SHA256SUMS internal/admin/static/pronto-ui.js internal/admin/static/pronto-ui.css internal/admin/static/pronto-icons.svg
       - name: go vet
         run: go vet ./...
       - name: go test (race)
