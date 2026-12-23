@@ -92,6 +92,7 @@ func TestInbox_AHiddenNoteChangesNothing(t *testing.T) {
 			for id := range int64(3) {
 				e.addNote(43, 4390+id)
 			}
+			e.src.messages[43] = append(e.src.messages[43], inbox.Message{ID: 4393, From: inbox.Note, Answers: 4392, Text: "✅ proposal 7", At: time.Now()})
 			changed := e.open(t, p, page(poll))
 			after := e.open(t, p, page(address))
 
@@ -108,6 +109,43 @@ func TestInbox_AHiddenNoteChangesNothing(t *testing.T) {
 			if team := e.team(t, page("/admin/inbox/43?account=3")); !strings.Contains(text(team), hiddenNote) {
 				t.Error("the team misses the note")
 			}
+		}
+	}
+}
+
+// The bot answers a "#fix" note with a note. Who may read the one may read the
+// other, and nobody else learns that there was one.
+func TestInbox_TheAnswerToANote(t *testing.T) {
+	const mine, theirs = "✅ proposal 7", "✅ proposal 8"
+	for name, c := range map[string]struct {
+		public int  // messages of the chat after the notes
+		here   bool // the address shows the answer
+	}{"new": {0, true}, "the note is on the page before": {18, true}, "both are": {20, false}} {
+		// Arrange: the two answers come after both notes.
+		e := newInboxEnv(t)
+		owner := e.owner()
+		e.h.Inbox.Users = fakeChatUsers{owner.ID: 70}
+		e.longChat(30)
+		at := time.Now()
+		e.src.messages[43] = append(e.src.messages[43],
+			inbox.Message{ID: 4390, From: inbox.Note, By: 99, Who: "Old Hand", Text: hiddenNote, At: at},
+			inbox.Message{ID: 4391, From: inbox.Note, By: 70, Who: "Mali", Text: "#fix 100 baht", At: at},
+			inbox.Message{ID: 4392, From: inbox.Note, Answers: 4390, Text: theirs, At: at},
+			inbox.Message{ID: 4393, From: inbox.Note, Answers: 4391, Text: mine, At: at})
+		for i := range c.public {
+			e.src.messages[43] = append(e.src.messages[43], inbox.Message{ID: int64(4400 + i), From: inbox.Customer, Text: "more", At: at})
+		}
+		e.h.Inbox.Chats = inbox.NewService(e.src)
+
+		// Act
+		client, team := e.open(t, owner, page("/admin/inbox/43")), e.team(t, page("/admin/inbox/43?account=3"))
+
+		// Assert
+		if body := text(client); strings.Contains(body, mine) != c.here || strings.Contains(body, theirs) || strings.Contains(body, hiddenNote) {
+			t.Errorf("%s: a client's page: mine %v, theirs %v", name, strings.Contains(body, mine), strings.Contains(body, theirs))
+		}
+		if c.here && !strings.Contains(text(team), theirs) {
+			t.Errorf("%s: the team misses an answer", name)
 		}
 	}
 }

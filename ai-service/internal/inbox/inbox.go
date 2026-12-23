@@ -132,7 +132,8 @@ type Message struct {
 	ID      int64
 	From    Sender
 	Who     string // the staff member's name; "" when Chatwoot gives none
-	By      int64  // a Note's Chatwoot user
+	By      int64  // a Note's Chatwoot user, 0 for the bot
+	Answers int64  // the Note that this one of the bot answers
 	Text    string
 	Cut     bool // Text is only the beginning of a very long message
 	At      time.Time

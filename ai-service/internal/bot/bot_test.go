@@ -19,8 +19,9 @@ import (
 )
 
 type fakeChatwoot struct {
-	mu    sync.Mutex
-	calls []string
+	mu       sync.Mutex
+	calls    []string
+	answered []int64 // notes
 }
 
 func (f *fakeChatwoot) record(s string) error {
@@ -33,6 +34,12 @@ func (f *fakeChatwoot) SendMessage(_ context.Context, _, _ int64, c string) erro
 	return f.record("msg:" + c)
 }
 func (f *fakeChatwoot) SendPrivateNote(_ context.Context, _, _ int64, c string) error {
+	return f.record("note:" + c)
+}
+func (f *fakeChatwoot) AnswerNote(_ context.Context, _, _, note int64, c string) error {
+	f.mu.Lock()
+	f.answered = append(f.answered, note)
+	f.mu.Unlock()
 	return f.record("note:" + c)
 }
 func (f *fakeChatwoot) Handoff(context.Context, int64, int64) error { return f.record("handoff") }

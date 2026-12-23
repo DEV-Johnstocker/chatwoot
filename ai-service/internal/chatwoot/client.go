@@ -88,6 +88,14 @@ func (c *Client) SendPrivateNote(ctx context.Context, accountID, conversationID 
 	return c.post(ctx, c.convPath(accountID, conversationID, "/messages"), body)
 }
 
+// AnswerNote is SendPrivateNote as the answer to a staff member's note, so that
+// whoever may read the note can be shown its answer.
+func (c *Client) AnswerNote(ctx context.Context, accountID, conversationID, noteID int64, content string) error {
+	body := map[string]any{"content": liquid.Plain(content), "message_type": "outgoing", "private": true,
+		"content_attributes": map[string]any{"in_reply_to": noteID}}
+	return c.post(ctx, c.convPath(accountID, conversationID, "/messages"), body)
+}
+
 // Handoff moves a pending conversation to open so human agents see it.
 // For bot tokens Chatwoot runs Conversation#bot_handoff! on pending→open.
 func (c *Client) Handoff(ctx context.Context, accountID, conversationID int64) error {

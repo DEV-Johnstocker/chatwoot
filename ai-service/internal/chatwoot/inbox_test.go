@@ -240,6 +240,8 @@ const threadJSON = `{"payload":[
 	{"id":13,"conversation_id":42,"message_type":2,"content":"Conversation was marked open by Bot","created_at":103,"content_attributes":{"activity":{"type":"conversation_status_changed","status":"open"}}},
 	{"id":14,"conversation_id":42,"message_type":2,"content":"Bot added bot-handoff","created_at":103},
 	{"id":15,"conversation_id":42,"message_type":1,"private":true,"content":"ห้ามลดราคา ถาม [@Nok](mention://user/70/Nok)","created_at":104,"sender":{"id":70,"type":"user","name":"คุณนก"},"attachments":[{"id":8,"file_type":"file","data_url":"https://chat.example.com/rails/active_storage/x"}]},
+	{"id":151,"conversation_id":42,"message_type":1,"private":true,"content":"✅ ส่งแล้ว #7","created_at":104,"content_attributes":{"in_reply_to":15},"sender":{"id":70,"type":"agent_bot","name":"Pronto Bot"}},
+	{"id":152,"conversation_id":42,"message_type":1,"private":true,"content":"a technical note","created_at":104,"content_attributes":{"in_reply_to":"<a@b>"},"sender":{"id":70,"type":"agent_bot"}},
 	{"id":16,"conversation_id":42,"message_type":1,"content":"สวัสดีค่ะ","created_at":105,"status":"failed","sender":{"type":"user","name":"Nok Full","available_name":"คุณนก"}},
 	{"id":17,"conversation_id":42,"message_type":1,"content":"จากเพจ","created_at":106,"content_attributes":{"external_echo":true}},
 	{"id":18,"conversation_id":42,"message_type":3,"content":"ขอบคุณที่ติดต่อเรา","created_at":107},
@@ -263,9 +265,12 @@ func TestInboxMessages_WhoSaidWhat(t *testing.T) {
 		"10 0 สมชาย|มีแปลงว่างไหม|false false", "11 1 |มีค่ะ|false false",
 		"12 4 ||handoffcustomer-requestลูกค้าขอนัดหมายfalse false", "16 2 คุณนก|สวัสดีค่ะ|true false",
 		"17 2 |จากเพจ|false false", "18 3 |ขอบคุณที่ติดต่อเรา|false false", "19 0 ||false true", "20 4 ||resolvedfalse false"}
-	want = slices.Insert(want, 3, "15 5 คุณนก|ห้ามลดราคา ถาม @Nok|false false")
+	want = slices.Insert(want, 3, "15 5 คุณนก|ห้ามลดราคา ถาม @Nok|false false", "151 5 |✅ ส่งแล้ว #7|false false")
 	if err != nil || !slices.Equal(got, want) {
 		t.Fatalf("err %v, got\n%s\nwant\n%s", err, strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	if note, answer := th.Messages[3], th.Messages[4]; note.By != 70 || note.Answers != 0 || answer.By != 0 || answer.Answers != 15 {
+		t.Fatalf("note %+v, answer %+v", note, answer)
 	}
 	f := th.Messages[0].Files[0]
 	if f.ID != 7 || f.Kind != "image" || f.Name != "รูป.jpg" || f.Size != 1200 || f.URL == "" || f.Small == "" || th.Earlier != 0 {

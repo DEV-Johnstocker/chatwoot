@@ -6,6 +6,7 @@ package chatwoot
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -92,8 +93,11 @@ type inboxMessage struct {
 	} `json:"sender"`
 	Attachments []inboxFile `json:"attachments"`
 	Attributes  struct {
-		Deleted  bool   `json:"deleted"`
-		Error    string `json:"external_error"`
+		Deleted bool `json:"deleted"`
+		// ReplyTo is a message's number. Anything else there must not make the
+		// whole chat unreadable.
+		ReplyTo  json.RawMessage `json:"in_reply_to"`
+		Error    string          `json:"external_error"`
 		Activity struct {
 			Type   string `json:"type"`
 			Status string `json:"status"`
@@ -168,9 +172,12 @@ func (m inboxMessage) message() inbox.Message {
 	if m.Sender != nil {
 		kind = m.Sender.Type
 	}
+	answers, _ := strconv.ParseInt(string(m.Attributes.ReplyTo), 10, 64)
 	switch {
 	case m.Private && kind == "user" && m.MessageType != 2:
 		out.From = inbox.Note
+	case m.Private && kind == "agent_bot" && answers > 0: // to a "#fix" note
+		out.From, out.Answers = inbox.Note, answers
 	case m.Private: // the bot's technical notes
 		out.From = inbox.Event
 		if code := handoffCode.FindStringSubmatch(m.Content); code != nil && kind == "agent_bot" {
@@ -197,12 +204,12 @@ func (m inboxMessage) message() inbox.Message {
 	default: // staff in Chatwoot, or on the page itself (no sender)
 		out.From = inbox.Staff
 	}
-	if m.Sender != nil && (out.From == inbox.Customer || out.From == inbox.Staff || out.From == inbox.Note) {
+	if m.Sender != nil && (out.From == inbox.Customer || out.From == inbox.Staff || out.From == inbox.Note && out.Answers == 0) {
 		if out.Who = m.Sender.AvailableName; out.Who == "" {
 			out.Who = m.Sender.Name
 		}
 	}
-	if out.From == inbox.Note {
+	if out.From == inbox.Note && out.Answers == 0 { // a bot's id can equal a person's
 		out.By = m.Sender.ID
 	}
 	if out.Deleted = m.Attributes.Deleted; out.Deleted {

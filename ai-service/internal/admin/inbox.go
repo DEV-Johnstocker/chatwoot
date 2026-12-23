@@ -92,7 +92,8 @@ type InboxPage struct {
 	Turns *turns.Pool
 
 	files   fileSlots
-	uploads uploadSlots
+	uploads slots // files
+	sending slots // messages
 	// By person.
 	views, searches, acts ratelimit.Limiter
 }
@@ -150,12 +151,14 @@ func (h *Handler) thread(ctx context.Context, r *http.Request, a inboxAsk) (inbo
 		return h.Inbox.Chats.Thread(ctx, a.acct, a.chat, a.before)
 	}
 	out := inbox.Thread{Earlier: a.before}
+	var read []inbox.Message // together, because an answer can be a page after its note
 	for range maxThreadPages {
 		th, err := h.Inbox.Chats.Thread(ctx, a.acct, a.chat, out.Earlier)
 		if err != nil {
 			return inbox.Thread{}, err
 		}
-		out.Messages = append(slices.Clone(h.shownTo(ctx, r, a, th.Messages)), out.Messages...)
+		read = append(slices.Clone(th.Messages), read...)
+		out.Messages = h.shownTo(ctx, r, a, read)
 		if out.Earlier = th.Earlier; out.Earlier == 0 || len(out.Messages) >= inbox.ThreadSize {
 			break
 		}
@@ -170,17 +173,20 @@ func (h *Handler) thread(ctx context.Context, r *http.Request, a inboxAsk) (inbo
 // shownTo leaves out the notes that are not for the person looking. The team
 // sees all. A client's people see those that a person of Pronto wrote, who knew
 // that they would: a note written directly in Chatwoot was never meant for them.
+// The bot's answer to a note is for whoever sees that note.
 func (h *Handler) shownTo(ctx context.Context, r *http.Request, a inboxAsk, all []inbox.Message) []inbox.Message {
 	if seesAllNotes(r) {
 		return all
 	}
+	writer, notes := map[int64]int64{}, false // of each note
 	var by, ours []int64
 	for _, m := range all {
-		if m.From == inbox.Note {
-			by = append(by, m.By)
+		notes = notes || m.From == inbox.Note
+		if m.From == inbox.Note && m.Answers == 0 {
+			writer[m.ID], by = m.By, append(by, m.By)
 		}
 	}
-	if len(by) == 0 {
+	if !notes {
 		return all
 	}
 	if h.Inbox.Users != nil {
@@ -192,7 +198,8 @@ func (h *Handler) shownTo(ctx context.Context, r *http.Request, a inboxAsk, all 
 	}
 	shown := make([]inbox.Message, 0, len(all)) // all is shared with others who look
 	for _, m := range all {
-		if m.From != inbox.Note || slices.Contains(ours, m.By) {
+		by, known := writer[cmp.Or(m.Answers, m.ID)]
+		if m.From != inbox.Note || known && slices.Contains(ours, by) {
 			shown = append(shown, m)
 		}
 	}
@@ -1002,7 +1009,9 @@ func (h *Handler) lineView(lang string, a inboxAsk, c inbox.Chat, m inbox.Messag
 	case inbox.Customer:
 		l.Kind, l.Who = "customer", customerName(lang, m.Who)
 	case inbox.Note:
-		l.Kind, l.Who, l.Private = "note", staffName(lang, m.Who), true
+		if l.Kind, l.Who, l.Private = "note", staffName(lang, m.Who), true; m.Answers != 0 {
+			l.Who = tr(lang, "Bot")
+		}
 	case inbox.BotSender:
 		l.Kind, l.Who = "bot", tr(lang, "Bot")
 	case inbox.Automatic:
