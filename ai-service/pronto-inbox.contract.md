@@ -99,8 +99,10 @@ and what people write.
 
 Channels limit a reply too: Messenger and LINE 2,000 letters, Instagram 1,000,
 WhatsApp 1,600, TikTok 6,000; a note 10,000 (`internal/inbox/acting.go`). A file
-has at most 25 MB, on TikTok 3 MB. Files on their way: 2 for each person,
-6 in all.
+has at most 25 MB, on TikTok 3 MB. Files on their way: 2 for each person, 4 for
+each business, 6 in all; a person sends at most 3 messages at once. Whether
+somebody may send is asked before the form is read. Of a refused upload at most
+1 MB more is read, and of one without a sign-in 256 KB.
 
 ## Acceptance gates
 
@@ -155,7 +157,10 @@ page's own word:
 | After a refusal the page says that the file has to be chosen again, only when there was one | `TestSend_SaysThatTheFileIsGone` |
 | The note box says that a note stops the reply the bot is writing, only while the bot has the chat | `TestInbox_ANoteStopsTheBotsAnswerAndSaysSo` |
 | Too long, too late, empty: said before Chatwoot is asked | `TestSend_Limits` |
-| Files: size, name, type, a slow and a broken upload, nothing left on disk | `TestSend_Files`, `TestSend_ASlowUploadOutlivesTheServersLimits`, `TestSend_AnUploadThatBreaksOffSendsNothing`, `TestUploadSlots` |
+| A refused upload is not read to its end; one business leaves places for the others | `TestSend_ARefusedUploadIsNotReadToItsEnd`, `TestSend_TheWholeBodyHasAnEnd`, `TestSignInAgain_ReadsLittleOfAStranger`, `TestSlots` |
+| The bot's answer to a `#fix` note is for whoever may read that note, and leaves no trace for others | `TestInbox_TheAnswerToANote`, `TestInbox_AHiddenNoteChangesNothing` |
+| Every signed-in page says whose drafts may stay | `TestPages_SayWhoseDraftsMayStay` |
+| Files: size, name, type, a slow and a broken upload, nothing left on disk | `TestSend_Files`, `TestSend_ASlowUploadOutlivesTheServersLimits`, `TestSend_AnUploadThatBreaksOffSendsNothing`, `TestSlots` |
 | Every other address still takes plain forms up to 64 KB only | `TestAppForms_OnlyTheReplyBoxTakesFiles` |
 | A name before the first message | `TestSend_AsksForANameFirst` |
 | What the page offers, by who has the chat | `TestInbox_ReplyBox`, `TestInbox_TheSharedPasswordOnlyReads` |
@@ -175,7 +180,7 @@ kept outside this repository, does. The imitation enforces the two limits above.
 - Ten open tabs stay within Chatwoot's limits.
 - A double click, a reload and Back send nothing twice.
 - A draft survives a reload and an ended session, comes back to its person
-  only, and is gone after signing out.
+  only, and is gone after signing out or on any page of somebody else.
 - While somebody writes, a new message is announced and does not redraw the
   page.
 - A file can be taken back; one that is too big is refused before it is sent.
@@ -218,6 +223,11 @@ people taking one chat, files, a phone without script, both languages.
   `{{` and `{%` in what a person writes, and everything ai-service sends goes
   through `internal/liquid`. Chatwoot's own page and the channels' own apps are
   not covered: what staff write there still runs.
+- The bot's answer to a `#fix` note is shown when it was written since the bot
+  names the note it answers. Older answers stay hidden, for the team too.
+- Chatwoot's refusal of a message counts as "not sent" only for the refusals
+  known in `internal/chatwoot`. Any other says "it is not certain", because
+  Chatwoot can refuse after it has stored the message.
 - Chatwoot hands a message to the channel after it has answered us. A channel's
   own refusal shows a moment later, as "Not delivered" with the reason.
 

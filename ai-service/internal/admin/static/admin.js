@@ -471,7 +471,7 @@
   // through a reload, and through signing in again. A draft is named after the
   // person, the business, the chat and what it is (<form data-draft="7.3.41.reply">),
   // so it comes back in no other box. Signing out removes them all, and so does
-  // another person's page.
+  // any page of another person: <meta name="pronto-person" content="7">.
   const draftKey = 'pronto-draft.';
   const inStorage = (work) => {
     try { return work(sessionStorage); } catch { return null; /* storage blocked or full */ }
@@ -505,23 +505,23 @@
   const setUpDrafts = (main) => {
     const sent = main.querySelector('[data-sent]');
     if (sent) keepDraft(sent.dataset.sent, '');
-    forgetDrafts((name) => !name.startsWith(main.dataset.person + '.'));
-    showDrafts();
     openDraftsTab();
     document.addEventListener('input', (event) => {
       const form = event.target.form;
       if (form && form.dataset.draft) keepDraft(form.dataset.draft, form.elements.text.value);
     });
   };
+  for (const { content } of document.querySelectorAll('meta[name="pronto-person"]')) {
+    forgetDrafts((name) => !name.startsWith(content + '.'));
+  }
   // A page that answers a form lies at the form's address. Reloading it, or
   // coming back to it, should open the chat and send nothing.
   const settleAddress = (main) => { if (main.dataset.self) history.replaceState(history.state, '', main.dataset.self); };
-  for (const main of document.querySelectorAll('main[data-person]')) {
+  for (const main of document.querySelectorAll('main.inbox')) {
     document.documentElement.classList.add('scripted');
     settleAddress(main);
     setUpDrafts(main);
   }
-  showDrafts();
   document.addEventListener('submit', (event) => {
     if (event.target.matches('form[action="/admin/signout"]')) forgetDrafts(() => true);
   });

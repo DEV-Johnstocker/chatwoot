@@ -64,6 +64,8 @@ var pages = template.Must(template.New("pages").Funcs(template.FuncMap{
 	"lang": func() string { return langEN },
 	// person names who is signed in as themselves, for the menu; replaced per request.
 	"person": func() string { return "" },
+	// draftsOf is whose unsent texts the browser may keep; replaced per request.
+	"draftsOf": func() string { return "" },
 	// client is a page for a client's own staff: their menu, no team links
 	// (approutes.go). canSwitch offers the business picker. Replaced per request.
 	"client":    func() bool { return false },
@@ -575,6 +577,16 @@ func (h *Handler) render(w http.ResponseWriter, r *http.Request, status int, dat
 	h.renderPage(w, r, status, "page.html", data)
 }
 
+// draftsOf is the person's number, 0 for a signed-in page without a person, and
+// "" while signing in, when nobody knows yet who it will be.
+func draftsOf(r *http.Request, page string) string {
+	p, ok := personOf(r)
+	if !ok && page == signInTemplate {
+		return ""
+	}
+	return strconv.FormatInt(p.ID, 10)
+}
+
 // renderPage executes a clone of the page set with this request's theme, so
 // the shared set itself is never executed (html/template cannot clone a set
 // after it has run).
@@ -586,7 +598,7 @@ func (h *Handler) renderPage(w http.ResponseWriter, r *http.Request, status int,
 	if err == nil {
 		pk := h.newPickers(r)
 		t.Funcs(template.FuncMap{"theme": func() string { return theme }, "accounts": pk.accountOptions, "inboxes": pk.inboxOptions,
-			"lang": func() string { return lang }, "person": func() string { return personName(r) }, "T": func(s string, args ...any) string { return tr(lang, s, args...) },
+			"lang": func() string { return lang }, "person": func() string { return personName(r) }, "draftsOf": func() string { return draftsOf(r, name) }, "T": func(s string, args ...any) string { return tr(lang, s, args...) },
 			"th": func(s string) template.HTML { return markThai(lang, s) }, "thaiAttr": func(s string) template.HTMLAttr { return thaiAttr(lang, s) },
 			"pageAccount": func() string { return pageAcct }, "spendWarnings": func() []capView {
 				if isClient { // caps are Pronto's, and name other businesses

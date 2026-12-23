@@ -107,9 +107,10 @@ Code: `internal/desk`, `internal/inbox/acting.go` and `sends.go`, schema v32.
 | Without a person | The shared password, and an environment without `CHATWOOT_PLATFORM_TOKEN`, only read; the page says why | A message must carry somebody's name |
 | One form, one message | Each form has a random id. Its hash with the person, chat, kind and content is stored before Chatwoot is asked (`pronto_inbox_sends`: no text) | A double click, Back, and a reload repeat the same request |
 | No answer from Chatwoot | The page says that the message may have been sent and shows the chat. Nothing is repeated by itself | Only a person can see whether it is there |
-| Text not sent | Stays in the box. The browser tab keeps drafts by person, business, chat and kind; signing out removes them | A session can end in the middle of an answer; our database need not hold unsent text |
+| Text not sent | Stays in the box. The browser tab keeps drafts by person, business, chat and kind; signing out and any page of another person remove them | A session can end in the middle of an answer; our database need not hold unsent text |
 | After giving back or closing | Client staff land on the list, others on the chat | Staff may no longer open that chat |
-| Files | Received whole, in a temporary file without a name, before Chatwoot is called; at most 25 MB | A slow phone must not hold one of Chatwoot's few threads |
+| Files | Received whole, in a temporary file without a name, before Chatwoot is called; at most 25 MB, and one business at most 4 of the 6 places | A slow phone must not hold one of Chatwoot's few threads, nor one business all uploads |
+| Answers to `#fix` notes | Shown to whoever may read the note. The bot's note names it (`in_reply_to`) | Staff must learn whether the correction waits for approval or was refused |
 | What is kept of it | An event with person, business and chat number, looked up in the database; not on Home or History | Those pages are about changes to the bot, and answers would fill them |
 
 ## Where things are

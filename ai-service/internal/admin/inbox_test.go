@@ -338,7 +338,7 @@ func TestInbox_AChatOfAnotherBusinessIsNotFound(t *testing.T) {
 }
 
 // The version and the person looking differ between any two pages here.
-var versionRE = regexp.MustCompile(`v=[0-9a-f]{16}|data-person="\d+"`)
+var versionRE = regexp.MustCompile(`v=[0-9a-f]{16}|name="pronto-person" content="\d+"`)
 
 func withoutVersion(s string) string { return versionRE.ReplaceAllString(s, "") }
 

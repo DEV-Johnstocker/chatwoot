@@ -222,7 +222,7 @@
 <body{{if client}} class="client"{{end}}>
 <div class="shell">
 {{template "nav" "inbox"}}
-<main id="main" class="inbox{{if .AllQuiet}} none{{end}}" data-page="{{.Page}}"{{with .ChangedURL}} data-changed="{{.}}"{{end}}{{with .Self}} data-self="{{.}}"{{end}} data-person="{{.Person}}">
+<main id="main" class="inbox{{if .AllQuiet}} none{{end}}" data-page="{{.Page}}"{{with .ChangedURL}} data-changed="{{.}}"{{end}}{{with .Self}} data-self="{{.}}"{{end}}>
 {{if .Problem}}
   <section class="all" aria-label="{{T "Inbox"}}" data-part="problem">
     <div class="inbox-quiet"><h1>{{T "Inbox"}}</h1><p role="alert">{{.Problem}}</p>{{with .RetryURL}}<a class="btn" href="{{.}}">{{T "Try again"}}</a>{{end}}{{template "inbox-kept" .Kept}}</div>

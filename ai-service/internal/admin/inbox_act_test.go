@@ -1090,3 +1090,35 @@ func TestSignInAgain_ReadsLittleOfAStranger(t *testing.T) {
 		}
 	}
 }
+
+// Drafts wait in the browser, so every page says whose they may be: a colleague
+// who signs in on the same computer may open any page first.
+func TestPages_SayWhoseDraftsMayStay(t *testing.T) {
+	// Arrange
+	e := newActEnv(t)
+	owner := e.writer(people.RoleOwner)
+	lost := e.member("lost@example.com", people.RoleStaff)
+	lost.Accounts = nil
+	shared := page("/admin/inbox?account=3")
+	shared.SetBasicAuth(Username, pw)
+	id := func(p *peopletest.Person) string { return strconv.FormatInt(p.ID, 10) }
+
+	for name, c := range map[string]struct {
+		rec  *httptest.ResponseRecorder
+		want string // "" for a page of nobody, which removes no draft
+	}{
+		"the Inbox":           {e.open(t, owner, page("/admin/inbox")), id(owner)},
+		"another page":        {e.open(t, owner, page("/admin/inventory")), id(owner)},
+		"no business":         {e.open(t, lost, page("/admin/inbox")), id(lost)},
+		"the shared password": {e.do(shared), "0"},
+		"signing in":          {serve(e.app, page(signInPath)), ""},
+	} {
+		// Act
+		found := regexp.MustCompile(`<meta name="pronto-person" content="(\d+)">`).FindStringSubmatch(text(c.rec))
+
+		// Assert
+		if got := strings.Join(found, ""); (c.want == "") != (found == nil) || found != nil && found[1] != c.want {
+			t.Errorf("%s: %d, %q, want %q", name, c.rec.Code, got, c.want)
+		}
+	}
+}

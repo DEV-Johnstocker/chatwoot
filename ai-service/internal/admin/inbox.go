@@ -557,7 +557,6 @@ type inboxData struct {
 	Self       string // the address to come back to, when this one was an action's
 	Done       string // what the last action did
 	Kept       string // a text that was not sent, when there is no chat to show it in
-	Person     int64  // whose drafts the browser may keep
 
 	Views, Channels, Chips []inboxView
 	Search                 string
@@ -578,10 +577,8 @@ type inboxData struct {
 	Customer               *inboxCustomer
 }
 
-// fill says what the address says about the last action, and who is looking.
+// fill says what the address says about the last action.
 func (d *inboxData) fill(lang string, r *http.Request) {
-	p, _ := personOf(r)
-	d.Person = p.ID
 	if text, ok := inboxDone[r.URL.Query().Get("done")]; ok {
 		d.Done = tr(lang, text)
 	}
