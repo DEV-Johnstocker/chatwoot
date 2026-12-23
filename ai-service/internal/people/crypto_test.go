@@ -2,6 +2,7 @@ package people
 
 import (
 	"bytes"
+	"context"
 	"crypto/pbkdf2"
 	"crypto/sha256"
 	"encoding/base32"
@@ -13,16 +14,26 @@ import (
 	"time"
 )
 
+// matches is CheckPassword with nobody else waiting for the slot.
+func matches(t *testing.T, hash, pw string) bool {
+	t.Helper()
+	ok, err := CheckPassword(context.Background(), hash, pw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ok
+}
+
 func TestPassword(t *testing.T) {
 	// Arrange
 	const pw = "correct horse battery"
 
 	// Act
-	h, err := HashPassword(pw)
+	h, err := HashPassword(context.Background(), pw)
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, err := HashPassword(pw)
+	other, err := HashPassword(context.Background(), pw)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,10 +45,10 @@ func TestPassword(t *testing.T) {
 	if h == other {
 		t.Error("two hashes of one password are the same: no salt")
 	}
-	if !CheckPassword(h, pw) {
+	if !matches(t, h, pw) {
 		t.Error("the right password is refused")
 	}
-	if CheckPassword(h, "Correct horse battery") {
+	if matches(t, h, "Correct horse battery") {
 		t.Error("a wrong password is accepted")
 	}
 }
@@ -50,7 +61,7 @@ func TestPassword_Length(t *testing.T) {
 		"over byte cap":  strings.Repeat("a", 1<<20),
 	} {
 		// Act
-		h, err := HashPassword(pw)
+		h, err := HashPassword(context.Background(), pw)
 
 		// Assert
 		if !errors.Is(err, ErrPasswordLength) || h != "" {
@@ -59,7 +70,7 @@ func TestPassword_Length(t *testing.T) {
 	}
 
 	// 12 Thai characters are 36 bytes: the limit counts characters.
-	if _, err := HashPassword(strings.Repeat("ก", 12)); err != nil {
+	if _, err := HashPassword(context.Background(), strings.Repeat("ก", 12)); err != nil {
 		t.Errorf("12 Thai characters: %v", err)
 	}
 }
@@ -88,7 +99,7 @@ func TestCheckPassword_DamagedHash(t *testing.T) {
 		"short key":    ours + b64(full[:16]),
 	} {
 		// Act and Assert
-		if CheckPassword(hash, pw) {
+		if matches(t, hash, pw) {
 			t.Errorf("%s: accepted", name)
 		}
 	}
@@ -100,24 +111,27 @@ func TestPassword_OneHashAtATime(t *testing.T) {
 		t.Fatalf("%d hashing slots, want 1: production has two CPUs", cap(hashSlots))
 	}
 	start := time.Now()
-	if _, err := HashPassword("correct horse battery"); err != nil {
+	if _, err := HashPassword(context.Background(), "correct horse battery"); err != nil {
 		t.Fatal(err)
 	}
 	wait := 3 * time.Since(start)
 	hashSlots <- struct{}{} // the only slot is taken
 	done := make(chan string, 2)
 	go func() {
-		_, _ = HashPassword("correct horse battery")
+		_, _ = HashPassword(context.Background(), "correct horse battery")
 		done <- "HashPassword"
 	}()
 	// An empty hash still has to derive, or timing would show who has no password.
 	go func() {
-		CheckPassword("", "correct horse battery")
+		_, _ = CheckPassword(context.Background(), "", "correct horse battery")
 		done <- "CheckPassword"
 	}()
 	// An over-long password must be turned away without any work.
 	refused := make(chan bool, 1)
-	go func() { refused <- CheckPassword("", strings.Repeat("a", 1<<20)) }()
+	go func() {
+		ok, _ := CheckPassword(context.Background(), "", strings.Repeat("a", 1<<20))
+		refused <- ok
+	}()
 
 	// Act and Assert
 	select {
@@ -141,15 +155,32 @@ func TestPassword_OneHashAtATime(t *testing.T) {
 	}
 }
 
+func TestPassword_BusyWhenTheWaitEnds(t *testing.T) {
+	// Arrange: the only slot is taken.
+	hashSlots <- struct{}{}
+	defer func() { <-hashSlots }()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+
+	// Act
+	h, errHash := HashPassword(ctx, "correct horse battery")
+	ok, errCheck := CheckPassword(ctx, "", "correct horse battery")
+
+	// Assert
+	if h != "" || ok || !errors.Is(errHash, ErrBusy) || !errors.Is(errCheck, ErrBusy) {
+		t.Fatalf("hash=%q,%v check=%v,%v", h, errHash, ok, errCheck)
+	}
+}
+
 func TestPassword_SameThaiTextInAnotherUnicodeForm(t *testing.T) {
 	// Arrange: SARA AM typed as one character.
-	h, err := HashPassword("น\u0e33ใจดีมากเลยครับ")
+	h, err := HashPassword(context.Background(), "น\u0e33ใจดีมากเลยครับ")
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	// Act: the same text as NIKHAHIT + SARA AA.
-	ok := CheckPassword(h, "น\u0e4d\u0e32ใจดีมากเลยครับ")
+	ok := matches(t, h, "น\u0e4d\u0e32ใจดีมากเลยครับ")
 
 	// Assert
 	if !ok {

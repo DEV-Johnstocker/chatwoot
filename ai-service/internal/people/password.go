@@ -4,6 +4,7 @@
 package people
 
 import (
+	"context"
 	"crypto/pbkdf2"
 	"crypto/rand"
 	"crypto/sha256"
@@ -39,6 +40,10 @@ const (
 // ErrPasswordLength reports a new password that is too short or too long.
 var ErrPasswordLength = fmt.Errorf("password must be %d to %d characters", MinPasswordRunes, MaxPasswordRunes)
 
+// ErrBusy reports that other passwords were being hashed for as long as the
+// caller could wait.
+var ErrBusy = errors.New("too many sign-ins at once, try again")
+
 // hashSlots lets one password hash run at a time: production has two CPUs, so
 // two would let a flood of sign-ins take both from the bot.
 var hashSlots = make(chan struct{}, 1)
@@ -46,7 +51,8 @@ var hashSlots = make(chan struct{}, 1)
 var b64 = base64.RawStdEncoding
 
 // HashPassword returns "pbkdf2-sha256$600000$<salt>$<key>" for a new password.
-func HashPassword(pw string) (string, error) {
+// ctx bounds the wait for a turn; work that has started runs to its end.
+func HashPassword(ctx context.Context, pw string) (string, error) {
 	if len(pw) > maxPasswordBytes {
 		return "", ErrPasswordLength
 	}
@@ -56,7 +62,7 @@ func HashPassword(pw string) (string, error) {
 	}
 	salt := make([]byte, saltBytes)
 	rand.Read(salt) // never fails: it stops the program instead
-	key, err := derive(pw, salt)
+	key, err := derive(ctx, pw, salt)
 	if err != nil {
 		return "", fmt.Errorf("hash password: %w", err)
 	}
@@ -65,17 +71,20 @@ func HashPassword(pw string) (string, error) {
 
 // CheckPassword reports whether pw is the password behind hash. A missing or
 // damaged hash costs the same time as a real one, so the answer's delay does
-// not show which accounts have a password.
-func CheckPassword(hash, pw string) bool {
+// not show which accounts have a password. An error means nothing was checked.
+func CheckPassword(ctx context.Context, hash, pw string) (bool, error) {
 	if len(pw) > maxPasswordBytes {
-		return false
+		return false, nil
 	}
 	salt, want, valid := parseHash(hash)
 	if !valid {
 		salt, want = make([]byte, saltBytes), make([]byte, keyBytes)
 	}
-	got, err := derive(norm.NFKC.String(pw), salt)
-	return err == nil && subtle.ConstantTimeCompare(got, want) == 1 && valid
+	got, err := derive(ctx, norm.NFKC.String(pw), salt)
+	if err != nil {
+		return false, fmt.Errorf("check password: %w", err)
+	}
+	return subtle.ConstantTimeCompare(got, want) == 1 && valid, nil
 }
 
 // parseHash accepts only what HashPassword writes. The round count must be ours
@@ -93,8 +102,12 @@ func parseHash(hash string) (salt, key []byte, ok bool) {
 	return salt, key, true
 }
 
-func derive(pw string, salt []byte) ([]byte, error) {
-	hashSlots <- struct{}{}
+func derive(ctx context.Context, pw string, salt []byte) ([]byte, error) {
+	select {
+	case hashSlots <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ErrBusy
+	}
 	defer func() { <-hashSlots }()
 	return pbkdf2.Key(sha256.New, pw, salt, hashRounds, keyBytes)
 }
