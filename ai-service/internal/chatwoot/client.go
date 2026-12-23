@@ -10,6 +10,8 @@ import (
 	"io"
 	"net/http"
 	"time"
+
+	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/liquid"
 )
 
 // Client calls Chatwoot with an Agent Bot access token.
@@ -29,7 +31,7 @@ func New(baseURL, token string, httpClient *http.Client) *Client {
 
 // SendMessage posts a public outgoing message to a conversation.
 func (c *Client) SendMessage(ctx context.Context, accountID, conversationID int64, content string) error {
-	body := map[string]any{"content": content, "message_type": "outgoing", "private": false}
+	body := map[string]any{"content": liquid.Plain(content), "message_type": "outgoing", "private": false}
 	return c.post(ctx, c.convPath(accountID, conversationID, "/messages"), body)
 }
 
@@ -82,7 +84,7 @@ func (c *Client) AddLabelIfMissing(ctx context.Context, accountID, conversationI
 
 // SendPrivateNote posts a private note visible only to agents.
 func (c *Client) SendPrivateNote(ctx context.Context, accountID, conversationID int64, content string) error {
-	body := map[string]any{"content": content, "message_type": "outgoing", "private": true}
+	body := map[string]any{"content": liquid.Plain(content), "message_type": "outgoing", "private": true}
 	return c.post(ctx, c.convPath(accountID, conversationID, "/messages"), body)
 }
 

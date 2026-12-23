@@ -37,6 +37,26 @@ func TestGraph_SendsAPrivateReply(t *testing.T) {
 	}
 }
 
+// Meta echoes the reply to Chatwoot, which runs it as a template.
+func TestGraph_PrivateReplyIsNoTemplate(t *testing.T) {
+	// Arrange
+	var body struct{ Message struct{ Text string } }
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		_, _ = io.WriteString(w, `{"message_id":"m"}`)
+	}))
+	defer srv.Close()
+	g := &Graph{BaseURL: srv.URL, PageID: testPage, PageToken: "t"}
+
+	// Act
+	_, err := g.SendPrivateReply(context.Background(), "2222_3333", "{{contact.email}} {%x%}")
+
+	// Assert
+	if err != nil || body.Message.Text != "{ {contact.email}} { %x%}" {
+		t.Fatalf("text = %q, %v", body.Message.Text, err)
+	}
+}
+
 func TestGraph_RefusalsAreTypedAndHideTheToken(t *testing.T) {
 	cases := map[string]struct {
 		status    int

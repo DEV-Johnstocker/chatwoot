@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"net/url"
 	"time"
+
+	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/liquid"
 )
 
 // DefaultGraphVersion is the Graph API version used when none is set.
@@ -44,11 +46,12 @@ var permanentCodes = map[int]bool{10900: true, 10903: true, 551: true}
 
 // SendPrivateReply sends text to the person who wrote commentID and returns
 // Meta's message id ("" if Meta sent none), which Chatwoot later stores as
-// the source_id of the echoed message.
+// the source_id of the echoed message. Chatwoot runs that echo as a template,
+// like any outgoing message, so the text is made plain here too.
 func (g *Graph) SendPrivateReply(ctx context.Context, commentID, text string) (string, error) {
 	raw, err := g.post(ctx, "/"+url.PathEscape(g.PageID)+"/messages", map[string]any{
 		"recipient": map[string]string{"comment_id": commentID},
-		"message":   map[string]string{"text": text},
+		"message":   map[string]string{"text": liquid.Plain(text)},
 	}, "send private reply")
 	if err != nil {
 		return "", err

@@ -8,6 +8,8 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/textproto"
+
+	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/liquid"
 )
 
 // SendAttachment sends one file (an image) to the customer with optional
@@ -16,7 +18,7 @@ import (
 func (c *Client) SendAttachment(ctx context.Context, accountID, conversationID int64, content, filename, contentType string, data []byte) error {
 	var buf bytes.Buffer
 	w := multipart.NewWriter(&buf)
-	fields := map[string]string{"content": content, "message_type": "outgoing", "private": "false"}
+	fields := map[string]string{"content": liquid.Plain(content), "message_type": "outgoing", "private": "false"}
 	for _, k := range []string{"content", "message_type", "private"} {
 		if err := w.WriteField(k, fields[k]); err != nil {
 			return err
