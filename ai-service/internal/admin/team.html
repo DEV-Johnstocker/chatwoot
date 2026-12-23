@@ -7,11 +7,20 @@
   .team-invite { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
   .team-invite > div { flex: 1 1 220px; min-width: 0; }
   .team-invite > .hint { flex-basis: 100%; margin: -4px 0 0; }
+  .team-invite input, .team-invite select { height: 46px; }
   table.team td { overflow-wrap: anywhere; }
   .team-email { display: block; color: var(--muted); font-size: .85rem; font-weight: 400; }
   .team-acts { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-start; }
   .team-acts details form { display: grid; gap: 8px; margin-top: 4px; max-width: 280px; }
   .team-acts details .hint { margin: 0; }
+  /* Wide screens: one line per row, and an opened confirmation floats over the
+     table instead of pushing the other actions around. */
+  @media (min-width: 861px) {
+    .team-acts { flex-wrap: nowrap; align-items: center; min-height: 44px; }
+    .team-acts summary { white-space: nowrap; }
+    .team-acts details { position: relative; }
+    .team-acts details form { position: absolute; top: 100%; right: 0; z-index: 2; width: 280px; margin: 0; padding: 12px; background: var(--card); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 8px 24px rgb(0 0 0 / .18); }
+  }
   @media (max-width: 860px) { details.menu > summary, .menu-panel .seg button { min-height: 44px; } }
 </style>
 </head>
@@ -85,7 +94,7 @@
               </form>
               {{end}}
               {{if .CodeLost}}
-              <details>
+              <details name="team-confirm">
                 <summary>{{T "Reset code"}}<span class="visually-hidden">: {{.Email}}</span></summary>
                 <form method="post" action="/admin/team">
                   <input type="hidden" name="action" value="reset_code"><input type="hidden" name="account" value="{{$.AccountID}}"><input type="hidden" name="person" value="{{.ID}}">
@@ -95,7 +104,7 @@
               </details>
               {{end}}
               {{if .Remove}}
-              <details>
+              <details name="team-confirm">
                 <summary>{{T "Remove"}}<span class="visually-hidden">: {{.Email}}</span></summary>
                 <form method="post" action="/admin/team">
                   <input type="hidden" name="action" value="remove"><input type="hidden" name="account" value="{{$.AccountID}}"><input type="hidden" name="person" value="{{.ID}}">
@@ -105,7 +114,7 @@
               </details>
               {{end}}
               {{if .Disable}}
-              <details>
+              <details name="team-confirm">
                 <summary>{{T "Disable"}}<span class="visually-hidden">: {{.Email}}</span></summary>
                 <form method="post" action="/admin/team">
                   <input type="hidden" name="action" value="disable"><input type="hidden" name="account" value="{{$.AccountID}}"><input type="hidden" name="person" value="{{.ID}}"><input type="hidden" name="confirm" value="yes">

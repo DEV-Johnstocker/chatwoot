@@ -1235,3 +1235,94 @@ func TestDisable_TwoTeamPeopleAtOnce(t *testing.T) {
 		}
 	}
 }
+
+// rows counts what is stored for one token.
+func rows(t *testing.T, db *Postgres, table string, hash [32]byte) (n int) {
+	t.Helper()
+	if err := db.Pool.QueryRow(context.Background(), "SELECT count(*) FROM "+table+" WHERE token_hash = $1", hash[:]).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// expire puts the end of the person's sessions or links in the past.
+func expire(t *testing.T, db *Postgres, table string, hash [32]byte) {
+	t.Helper()
+	if _, err := db.Pool.Exec(context.Background(), "UPDATE "+table+" SET expires_at = now() - interval '1 second' WHERE token_hash = $1", hash[:]); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestNewSession_DeletesThatPersonsExpiredSessions(t *testing.T) {
+	// Arrange
+	db := openDB(t)
+	me := invite(t, db, "me@example.com", RoleTeam, 0)
+	other := invite(t, db, "other@example.com", RoleTeam, 0)
+	old, live := signIn(t, db, me.ID, "old"), signIn(t, db, me.ID, "live")
+	theirs := signIn(t, db, other.ID, "theirs")
+	expire(t, db, "pronto_sessions", old)
+	expire(t, db, "pronto_sessions", theirs)
+	before := snapshot(t, db)
+
+	// Act: a refused sign-in first, then a good one.
+	refused := db.NewSession(context.Background(), me.ID, "wrong-hash", HashToken("refused"), true, TeamMaxAge)
+	untouched := snapshot(t, db) == before
+	fresh := signIn(t, db, me.ID, "fresh")
+
+	// Assert
+	if !errors.Is(refused, ErrNotFound) || !untouched {
+		t.Fatalf("refused=%v, nothing changed=%v", refused, untouched)
+	}
+	got := [4]int{rows(t, db, "pronto_sessions", old), rows(t, db, "pronto_sessions", live),
+		rows(t, db, "pronto_sessions", fresh), rows(t, db, "pronto_sessions", theirs)}
+	if got != [4]int{0, 1, 1, 1} {
+		t.Fatalf("expired, live, new, other person's = %v", got)
+	}
+}
+
+func TestNewLink_DeletesThatPersonsExpiredLinks(t *testing.T) {
+	// Arrange
+	db := openDB(t)
+	me := invite(t, db, "me@example.com", RoleTeam, 0)
+	other := invite(t, db, "other@example.com", RoleTeam, 0)
+	old := link(t, db, me.ID, LinkInvite, "old")
+	live := link(t, db, me.ID, LinkReset, "live")
+	theirs := link(t, db, other.ID, LinkInvite, "theirs")
+	expire(t, db, "pronto_links", old)
+	expire(t, db, "pronto_links", theirs)
+
+	// Act
+	fresh := link(t, db, me.ID, LinkInvite, "fresh")
+	_, _, err := db.Link(context.Background(), old)
+
+	// Assert
+	got := [4]int{rows(t, db, "pronto_links", old), rows(t, db, "pronto_links", live),
+		rows(t, db, "pronto_links", fresh), rows(t, db, "pronto_links", theirs)}
+	if got != [4]int{0, 1, 1, 1} {
+		t.Fatalf("expired, live, new, other person's = %v", got)
+	}
+	if !errors.Is(err, ErrNotFound) {
+		t.Fatalf("an expired link answers %v", err)
+	}
+}
+
+// A stolen password gets as far as the code page; that must not read as the
+// person having been here.
+func TestSession_WaitingForTheCodeIsNotSeen(t *testing.T) {
+	// Arrange
+	db := openDB(t)
+	p := invite(t, db, "me@example.com", RoleTeam, 0)
+	hash := waiting(t, db, p.ID, "waiting")
+
+	// Act
+	_, err := db.Session(context.Background(), hash, time.Now().Add(2*lastSeenEvery))
+
+	// Assert
+	var seen *time.Time
+	if e := db.Pool.QueryRow(context.Background(), "SELECT last_seen_at FROM pronto_users WHERE id = $1", p.ID).Scan(&seen); e != nil {
+		t.Fatal(e)
+	}
+	if err != nil || seen != nil {
+		t.Fatalf("err=%v, last seen=%v", err, seen)
+	}
+}

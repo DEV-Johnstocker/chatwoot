@@ -383,7 +383,7 @@ func TestInventory_ProposeParsesBahtAndKeepsCurrentPrice(t *testing.T) {
 		t.Fatalf("code %d proposals %+v", rec.Code, fp.proposals)
 	}
 	page := serve(mux, gapGet("/admin/inventory?account=3&collection=1")).Body.String()
-	for _, want := range []string{"Price changes waiting", "฿1,050,000 waiting", "฿60,000 (&#43;6.1%)", "new road", "disabled", "not the shared admin password"} {
+	for _, want := range []string{"Price changes waiting", "฿1,050,000 waiting", "฿60,000 (&#43;6.1%)", "new road", "disabled", "Confirming needs someone signed in with their own email, not the shared admin password."} {
 		if !strings.Contains(page, want) {
 			t.Errorf("page lacks %q", want)
 		}

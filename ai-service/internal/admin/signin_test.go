@@ -1051,3 +1051,38 @@ func TestSignIn_OnlyAPlainFormIsRead(t *testing.T) {
 		})
 	}
 }
+
+// With mail off no link can reach anyone, so the page must not say one did, and
+// must still not tell whether the email has an account.
+func TestForgot_NoMail(t *testing.T) {
+	// Arrange
+	e := newSignInEnv(t)
+	e.h.People.Mail = nil
+	e.enrolled("team@example.com")
+	off := "Email is not switched on here. Ask your Pronto contact for a new invitation."
+
+	// Act
+	form := e.do(page("/admin/forgot"))
+	known := e.do(from(submit("/admin/forgot", "email", "team@example.com"), "192.0.2.1:1"))
+	unknown := e.do(from(submit("/admin/forgot", "email", "nobody@example.com"), "192.0.2.1:1"))
+	var last int
+	for range 4 {
+		last = e.do(from(submit("/admin/forgot", "email", "nobody@example.com"), "192.0.2.1:1")).Code
+	}
+	if err := e.h.People.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	// Assert
+	wantText(t, form, http.StatusOK, off)
+	wantText(t, known, http.StatusOK, off)
+	wantText(t, unknown, http.StatusOK, off)
+	if known.Body.String() != unknown.Body.String() || last != http.StatusTooManyRequests || len(e.db.Links) != 0 {
+		t.Fatalf("same=%v, sixth=%d, links=%d", known.Body.String() == unknown.Body.String(), last, len(e.db.Links))
+	}
+	for _, rec := range []string{form.Body.String(), known.Body.String()} {
+		if strings.Contains(rec, "we sent a link") || strings.Contains(rec, "We email you a link") {
+			t.Fatalf("the page promises a link:\n%s", rec)
+		}
+	}
+}

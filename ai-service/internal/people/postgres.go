@@ -253,19 +253,27 @@ func (p *Postgres) RemoveFromAccount(ctx context.Context, id, account int64) err
 
 // NewSession signs a person in, while they are active and their password is
 // still the one that was checked. FOR SHARE waits for a change to the person
-// that is under way, such as a reset, and then looks at the new row.
+// that is under way, such as a reset, and then looks at the new row. Their
+// expired sessions go with it, so the table does not only grow; the delete
+// comes after the insert has the person's row, the lock order everywhere.
 func (p *Postgres) NewSession(ctx context.Context, userID int64, passwordHash string, hash [32]byte, codeOK bool, maxAge time.Duration) error {
-	tag, err := p.Pool.Exec(ctx, `
-		INSERT INTO pronto_sessions (token_hash, user_id, code_ok, expires_at)
-		SELECT $2, id, $3, now() + make_interval(secs => $4)
-		FROM pronto_users
-		WHERE id = $1 AND disabled_at IS NULL AND password_hash <> '' AND password_hash = $5
-		FOR SHARE`,
-		userID, hash[:], codeOK, maxAge.Seconds(), passwordHash)
-	if err == nil && tag.RowsAffected() == 0 {
-		return ErrNotFound
-	}
-	return mapErr(err)
+	return p.inTx(ctx, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `
+			INSERT INTO pronto_sessions (token_hash, user_id, code_ok, expires_at)
+			SELECT $2, id, $3, now() + make_interval(secs => $4)
+			FROM pronto_users
+			WHERE id = $1 AND disabled_at IS NULL AND password_hash <> '' AND password_hash = $5
+			FOR SHARE`,
+			userID, hash[:], codeOK, maxAge.Seconds(), passwordHash)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrNotFound
+		}
+		_, err = tx.Exec(ctx, "DELETE FROM pronto_sessions WHERE user_id = $1 AND expires_at < now()", userID)
+		return err
+	})
 }
 
 // Session reads the person afresh on every call, so disabling them or taking a
@@ -288,7 +296,9 @@ func (p *Postgres) Session(ctx context.Context, hash [32]byte, now time.Time) (S
 	if disabled || now.After(expires) || now.Sub(seen) > idle || now.Sub(created) > age {
 		return Session{}, ErrNotFound
 	}
-	if now.Sub(seen) >= lastSeenEvery {
+	// A session still waiting for its code proves only the password, so it
+	// must not show the person as having been here.
+	if s.CodeOK && now.Sub(seen) >= lastSeenEvery {
 		// The person's row first, as everywhere: the other order can deadlock
 		// with a transaction that is signing them out.
 		tag, err := p.Pool.Exec(ctx, `
@@ -358,9 +368,13 @@ func (p *Postgres) NewLink(ctx context.Context, userID int64, kind string, hash 
 	})
 }
 
-// replaceLink voids the person's unused links of the kind and stores a new one.
-// The caller holds the lock on the person.
+// replaceLink voids the person's unused links of the kind and stores a new one,
+// and drops their expired ones (an unknown link answers the same). The caller
+// holds the lock on the person.
 func replaceLink(ctx context.Context, tx pgx.Tx, userID int64, kind string, hash [32]byte, by string, ttl time.Duration) error {
+	if _, err := tx.Exec(ctx, "DELETE FROM pronto_links WHERE user_id = $1 AND expires_at <= now()", userID); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(ctx, "UPDATE pronto_links SET used_at = now() WHERE user_id = $1 AND kind = $2 AND used_at IS NULL", userID, kind); err != nil {
 		return err
 	}

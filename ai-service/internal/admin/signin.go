@@ -468,12 +468,17 @@ func (s *signInPages) welcome(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func forgotView() signInView {
-	return signInView{Step: "forgot", Back: "/admin/forgot"}
+// forgotView says so when there is no mail: no link could arrive, whoever asks.
+func (s *signInPages) forgotView() signInView {
+	v := signInView{Step: "forgot", Back: "/admin/forgot"}
+	if s.h.People.Mail == nil {
+		v.Notice = "nomail"
+	}
+	return v
 }
 
 func (s *signInPages) showForgot(w http.ResponseWriter, r *http.Request) {
-	s.render(w, r, http.StatusOK, forgotView())
+	s.render(w, r, http.StatusOK, s.forgotView())
 }
 
 // forgot answers the same page whether or not the email has an account.
@@ -481,7 +486,7 @@ func (s *signInPages) forgot(w http.ResponseWriter, r *http.Request) {
 	if !s.form(w, r) {
 		return
 	}
-	v := forgotView()
+	v := s.forgotView()
 	if retry, ok := s.h.loginsFor(s.side).reserveForgot(ratelimit.PrefixKey(ratelimit.ClientIP(r))); !ok {
 		w.Header().Set("Retry-After", strconv.Itoa(retry))
 		v.Error = "limit"
@@ -489,7 +494,9 @@ func (s *signInPages) forgot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.h.People.Forgot(r.Context(), r.PostForm.Get("email"), s.side)
-	v.Notice = "sent"
+	if v.Notice == "" {
+		v.Notice = "sent"
+	}
 	s.render(w, r, http.StatusOK, v)
 }
 

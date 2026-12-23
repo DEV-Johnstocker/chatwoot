@@ -629,3 +629,41 @@ func TestApp_InventoryOffNamesNoSetting(t *testing.T) {
 		}
 	}
 }
+
+// The number is how the Pronto team tells businesses apart; a client only
+// knows the name.
+func TestApp_BusinessShownByNameOnly(t *testing.T) {
+	// Arrange: business 9 is not known by name.
+	e := newAppEnv(t)
+	owner := e.member("owner@example.com", people.RoleOwner, 3, 9)
+	one := e.member("one@example.com", people.RoleOwner, 3)
+
+	// Act
+	picker := e.open(t, owner, page("/admin/inventory?account=3"))
+	header := e.open(t, one, page("/admin/inventory"))
+
+	// Assert
+	wantText(t, picker, http.StatusOK, `<option value="3" selected>Sample Land Co</option>`, `<option value="9">Business 9</option>`)
+	wantText(t, header, http.StatusOK, `<strong>Sample Land Co</strong>`)
+}
+
+// Without tick boxes the cards must not keep the column for them.
+func TestApp_NoTickColumnWithoutStatusRight(t *testing.T) {
+	for role, ticks := range map[people.Role]bool{people.RoleOwner: false, people.RoleStaff: true} {
+		t.Run(string(role), func(t *testing.T) {
+			// Arrange
+			e := newAppEnv(t)
+			p := e.member("person@example.com", role, 3)
+
+			// Act
+			rec := e.open(t, p, page("/admin/inventory"))
+
+			// Assert
+			want := `<table class="items no-pick">`
+			if ticks {
+				want = `<table class="items">`
+			}
+			wantText(t, rec, http.StatusOK, want)
+		})
+	}
+}

@@ -111,12 +111,16 @@
     {{end}}
 
     {{if eq .Step "forgot"}}
+    {{if eq .Notice "nomail"}}
+    <div class="alert warn" role="status">{{T "Email is not switched on here. Ask your Pronto contact for a new invitation."}}</div>
+    {{else}}
     <p class="field-hint" id="forgot-hint">{{T "We email you a link to choose a new one."}}</p>
     <form method="post" action="/admin/forgot">
       <label for="email">{{T "Email"}}</label>
       <input id="email" name="email" type="email" autocomplete="username" required aria-describedby="forgot-hint{{if .Error}} error{{end}}">
       <button type="submit" class="primary">{{T "Send the link"}}</button>
     </form>
+    {{end}}
     <p class="alt"><a href="/admin/signin">{{T "Back to sign in"}}</a></p>
     {{end}}
   </div>
