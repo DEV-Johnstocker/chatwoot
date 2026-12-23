@@ -10,6 +10,7 @@ import (
 
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/embed"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/profile"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -1570,5 +1571,84 @@ func TestMigrate_V29AddsInventoryTablesClosedToAPIRoles(t *testing.T) {
 	if sameCodeOtherCase == nil || detailsNotList == nil || badKind == nil || otherBusiness == nil || deleteWithHistory == nil {
 		t.Fatalf("want refused: same code other case=%v details not a list=%v unknown kind=%v other business=%v delete with history=%v",
 			sameCodeOtherCase, detailsNotList, badKind, otherBusiness, deleteWithHistory)
+	}
+}
+
+func TestMigrate_V30PeopleTables(t *testing.T) {
+	// Arrange: a version-29 database where Supabase's API roles get every
+	// new table.
+	db := openTestDB(t)
+	ctx := context.Background()
+	if _, err := db.Pool.Exec(ctx, `DO $$ BEGIN
+			IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN CREATE ROLE anon NOLOGIN; END IF;
+			IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN CREATE ROLE authenticated NOLOGIN; END IF;
+		END $$;
+		ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated;
+		ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO anon, authenticated;
+		DROP TABLE IF EXISTS pronto_backup_codes, pronto_links, pronto_sessions, pronto_user_accounts, pronto_users;
+		UPDATE kb_schema_version SET version = 29;`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = db.Pool.Exec(context.Background(), `ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM anon, authenticated;
+			ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON SEQUENCES FROM anon, authenticated;`)
+	})
+	code := func(sql string) string {
+		_, err := db.Pool.Exec(ctx, sql)
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) {
+			return pgErr.Code
+		}
+		if err != nil {
+			return err.Error()
+		}
+		return ""
+	}
+
+	// Act
+	err := db.Migrate(ctx)
+	again := db.Migrate(ctx)
+	seed := code(`WITH u AS (INSERT INTO pronto_users (email, role) VALUES ('owner@example.com', 'client_owner') RETURNING id),
+		a AS (INSERT INTO pronto_user_accounts (user_id, account_id) SELECT id, 1 FROM u),
+		s AS (INSERT INTO pronto_sessions (token_hash, user_id, expires_at) SELECT sha256('s'), id, now() FROM u),
+		l AS (INSERT INTO pronto_links (token_hash, user_id, kind, expires_at) SELECT sha256('l'), id, 'invite', now() FROM u)
+		INSERT INTO pronto_backup_codes (user_id, code_hash) SELECT id, sha256('c') FROM u`)
+	refused := []struct{ name, got, want string }{
+		{"unknown role", code(`INSERT INTO pronto_users (email, role) VALUES ('a@example.com', 'admin')`), "23514"},
+		{"same email", code(`INSERT INTO pronto_users (email, role) VALUES ('owner@example.com', 'team')`), "23505"},
+		{"email not lower case", code(`INSERT INTO pronto_users (email, role) VALUES ('B@example.com', 'team')`), "23514"},
+		{"long name", code(`INSERT INTO pronto_users (email, role, name) VALUES ('c@example.com', 'team', repeat('n', 101))`), "23514"},
+		{"account zero", code(`INSERT INTO pronto_user_accounts (user_id, account_id) SELECT id, 0 FROM pronto_users`), "23514"},
+		{"plain session token", code(`INSERT INTO pronto_sessions (token_hash, user_id, expires_at) SELECT 'plain', id, now() FROM pronto_users`), "23514"},
+		{"plain link token", code(`INSERT INTO pronto_links (token_hash, user_id, kind, expires_at) SELECT 'plain', id, 'reset', now() FROM pronto_users`), "23514"},
+		{"plain backup code", code(`INSERT INTO pronto_backup_codes (user_id, code_hash) SELECT id, 'plain' FROM pronto_users`), "23514"},
+		{"unknown link kind", code(`INSERT INTO pronto_links (token_hash, user_id, kind, expires_at) SELECT sha256('k'), id, 'magic', now() FROM pronto_users`), "23514"},
+		{"delete a person with history", code(`DELETE FROM pronto_users`), "23503"},
+	}
+
+	// Assert
+	if err != nil || again != nil {
+		t.Fatalf("migrate=%v again=%v", err, again)
+	}
+	if seed != "" {
+		t.Fatalf("seed: %s", seed)
+	}
+	for _, r := range refused {
+		if r.got != r.want {
+			t.Errorf("%s: SQLSTATE %q, want %s", r.name, r.got, r.want)
+		}
+	}
+	var version, people, rlsOn int
+	var open bool
+	if err := db.Pool.QueryRow(ctx, `SELECT (SELECT version FROM kb_schema_version),
+		(SELECT count(*) FROM pronto_users),
+		(SELECT count(*) FROM pg_class WHERE relrowsecurity AND relname IN ('pronto_users', 'pronto_user_accounts', 'pronto_sessions', 'pronto_links', 'pronto_backup_codes')),
+		EXISTS (SELECT 1 FROM pg_roles r, unnest(ARRAY['pronto_users', 'pronto_user_accounts', 'pronto_sessions', 'pronto_links', 'pronto_backup_codes']) tbl
+			WHERE r.rolname IN ('anon', 'authenticated') AND has_table_privilege(r.rolname, tbl, 'SELECT,INSERT,UPDATE,DELETE'))
+		OR EXISTS (SELECT 1 FROM pg_roles r WHERE r.rolname IN ('anon', 'authenticated') AND has_sequence_privilege(r.rolname, 'pronto_users_id_seq', 'USAGE,SELECT,UPDATE'))`).Scan(&version, &people, &rlsOn, &open); err != nil {
+		t.Fatal(err)
+	}
+	if version != SchemaVersion || people != 1 || rlsOn != 5 || open {
+		t.Fatalf("version=%d people=%d tables with rls=%d open to api roles=%v", version, people, rlsOn, open)
 	}
 }
