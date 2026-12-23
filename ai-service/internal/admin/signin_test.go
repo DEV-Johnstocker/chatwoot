@@ -248,7 +248,7 @@ func TestSignIn_Limits(t *testing.T) {
 	stillIn := e.do(from(signed(page("/admin/providers"), token), "203.0.113.5:1000"))
 
 	// Assert
-	wantText(t, locked, http.StatusTooManyRequests, "Too many tries. Wait a few minutes and try again.")
+	wantText(t, locked, http.StatusTooManyRequests, "Too many tries. Wait 10 minutes, then try again. Even the right password will not work until then.")
 	if retry, err := strconv.Atoi(locked.Header().Get("Retry-After")); err != nil || retry <= 0 || checked != 0 {
 		t.Fatalf("retry=%q password checks=%d", locked.Header().Get("Retry-After"), checked)
 	}
@@ -708,7 +708,7 @@ func TestWelcome_GetDoesNotUseLink(t *testing.T) {
 	if ok, err := people.CheckPassword(context.Background(), password, personPW); !ok || err != nil {
 		t.Fatalf("password not set: %v", err)
 	}
-	wantText(t, c.do(page("/admin/signin?why=password")), http.StatusOK, "Password saved. Sign in with it.")
+	wantText(t, c.do(page("/admin/signin?why=password")), http.StatusOK, "Password saved. Sign in with your new password.")
 }
 
 // A link made for one address does nothing on the other.
@@ -1284,12 +1284,12 @@ func TestWelcome_SaysWhatTheInvitationIsTo(t *testing.T) {
 		accounts []int64
 		want     string
 	}{
-		"staff":              {people.RoleStaff, []int64{3}, "You are invited to Real Estate Demo as Client staff."},
-		"owner of two":       {people.RoleOwner, []int64{3, 5}, "You are invited to Real Estate Demo, <Shop> as Client owner."},
-		"no known name":      {people.RoleStaff, []int64{9}, "You are invited as Client staff."},
-		"one of two known":   {people.RoleStaff, []int64{3, 9}, "You are invited to Real Estate Demo as Client staff."},
+		"staff":              {people.RoleStaff, []int64{3}, "You are invited to Real Estate Demo as staff."},
+		"owner of two":       {people.RoleOwner, []int64{3, 5}, "You are invited to Real Estate Demo, <Shop> as owner."},
+		"no known name":      {people.RoleStaff, []int64{9}, "You are invited as staff."},
+		"one of two known":   {people.RoleStaff, []int64{3, 9}, "You are invited to Real Estate Demo as staff."},
 		"the Pronto team":    {people.RoleTeam, nil, "You are invited to the Pronto team."},
-		"no business at all": {people.RoleStaff, nil, "You are invited as Client staff."},
+		"no business at all": {people.RoleStaff, nil, "You are invited as staff."},
 	} {
 		t.Run(name, func(t *testing.T) {
 			// Arrange
@@ -1328,7 +1328,7 @@ func TestWelcome_BusinessNamesUnreadable(t *testing.T) {
 	rec := e.client().do(page("/admin/welcome?t=" + e.link(t, p)))
 
 	// Assert
-	wantText(t, rec, http.StatusOK, "You are invited as Client staff.", `autocomplete="new-password"`)
+	wantText(t, rec, http.StatusOK, "You are invited as staff.", `autocomplete="new-password"`)
 }
 
 func TestWelcome_OnlyAWorkingInvitationSaysAnything(t *testing.T) {
@@ -1362,7 +1362,7 @@ func TestWelcome_OnlyAWorkingInvitationSaysAnything(t *testing.T) {
 	}
 	for name, rec := range gone {
 		wantText(t, rec, http.StatusGone, "This link has been used or has expired.")
-		for _, secret := range []string{"Real Estate Demo", "owner@example.com", "invited", "Client owner"} {
+		for _, secret := range []string{"Real Estate Demo", "owner@example.com", "invited", "owner"} {
 			if strings.Contains(rec.Body.String(), secret) {
 				t.Errorf("%s: the page shows %q", name, secret)
 			}

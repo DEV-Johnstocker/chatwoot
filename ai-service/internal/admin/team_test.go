@@ -96,7 +96,7 @@ func TestTeam_List(t *testing.T) {
 	// Assert
 	wantText(t, rec, http.StatusOK, "Who can sign in to this business, and what each person can do.",
 		"Person", "Role", "Can do", "Last seen", "Invite someone", "Send invitation",
-		"Everything, in every business", "Sees inventory, approves price changes", "Changes item status, proposes prices",
+		"Everything, in every business", "Sees inventory, confirms price changes", "Changes item status, proposes prices",
 		"owner@example.com", "staff@example.com", "invited@example.com", "Invited", "Resend", "Never",
 		`<option value="client_staff" selected>`, `aria-current="page"`)
 	body := rec.Body.String()

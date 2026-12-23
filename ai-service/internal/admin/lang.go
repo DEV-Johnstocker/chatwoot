@@ -2,7 +2,9 @@ package admin
 
 import (
 	"fmt"
+	"html/template"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 	"unicode"
@@ -133,6 +135,34 @@ func needsSpace(a, b rune) bool {
 	thai := func(r rune) bool { return unicode.Is(unicode.Thai, r) }
 	other := func(r rune) bool { return !thai(r) && (unicode.IsLetter(r) || unicode.IsDigit(r)) }
 	return thai(a) && other(b) || other(a) && thai(b)
+}
+
+// thaiRun is Thai text with the spaces inside it.
+var thaiRun = regexp.MustCompile(`\p{Thai}+(?:\s+\p{Thai}+)*`)
+
+// markThai is s as HTML, escaped, with its Thai marked as Thai on an English
+// page: a screen reader then reads a business's own words with a Thai voice.
+func markThai(lang, s string) template.HTML {
+	if lang == langTH {
+		return template.HTML(template.HTMLEscapeString(s))
+	}
+	var b strings.Builder
+	end := 0
+	for _, at := range thaiRun.FindAllStringIndex(s, -1) {
+		b.WriteString(template.HTMLEscapeString(s[end:at[0]]))
+		b.WriteString(`<span lang="th">` + template.HTMLEscapeString(s[at[0]:at[1]]) + `</span>`)
+		end = at[1]
+	}
+	b.WriteString(template.HTMLEscapeString(s[end:]))
+	return template.HTML(b.String())
+}
+
+// thaiAttr marks a whole element, for one that can hold no other: an option.
+func thaiAttr(lang, s string) template.HTMLAttr {
+	if lang != langTH && thaiRun.MatchString(s) {
+		return `lang="th"`
+	}
+	return ""
 }
 
 var thaiMonths = [...]string{"ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."}

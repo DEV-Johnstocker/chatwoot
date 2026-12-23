@@ -135,6 +135,8 @@ type signInView struct {
 	Shared bool
 	// Error and Notice name a message; the template words it.
 	Error, Notice string
+	Wait          int  // minutes until the limiter lets this address try again
+	Mail          bool // a reset link can be sent
 	Email         string
 	Token         string // the welcome link's
 	Backup        bool   // the code page asks for a backup code
@@ -151,7 +153,7 @@ type signInView struct {
 type inviteView struct {
 	Team     bool
 	Business string // "" when not known
-	Role     string // a teamRoles label
+	Owner    bool
 }
 
 // signInRoutes registers the open pages, and the script they share with the
@@ -180,6 +182,7 @@ func (h *Handler) signInRoutes(mux *http.ServeMux, side people.Side) {
 func (s *signInPages) render(w http.ResponseWriter, r *http.Request, status int, v signInView) {
 	v.Team = s.side == people.SideTeam
 	v.Shared = v.Team && !s.outsider(r)
+	v.Mail = s.h.People.Mail != nil
 	s.h.renderPage(w, r, status, "signin.html", v)
 }
 
@@ -245,6 +248,19 @@ func (s *signInPages) signInView() signInView {
 	return signInView{Step: "signin", Back: signInPath}
 }
 
+// tooMany answers an attempt the limiter refused for retry seconds. Nothing was
+// looked up, so it is the same for an email with an account and one without.
+func (s *signInPages) tooMany(w http.ResponseWriter, r *http.Request, v signInView, retry int) {
+	w.Header().Set("Retry-After", strconv.Itoa(retry))
+	v.Error, v.Wait = "limit", waitMinutes(retry)
+	s.render(w, r, http.StatusTooManyRequests, v)
+}
+
+// waitMinutes rounds up: whoever waits as long as we say gets in.
+func waitMinutes(seconds int) int {
+	return max(1, (seconds+59)/60)
+}
+
 func (s *signInPages) showSignIn(w http.ResponseWriter, r *http.Request) {
 	v := s.signInView()
 	sess, ok, err := s.h.sessionFor(r, s.side)
@@ -269,9 +285,7 @@ func (s *signInPages) signIn(w http.ResponseWriter, r *http.Request) {
 	// Counted before the password is checked, as for the shared password.
 	done, retry := s.h.loginsFor(s.side).reserveLogin(ratelimit.PrefixKey(ratelimit.ClientIP(r)))
 	if done == nil {
-		w.Header().Set("Retry-After", strconv.Itoa(retry))
-		v.Error = "limit"
-		s.render(w, r, http.StatusTooManyRequests, v)
+		s.tooMany(w, r, v, retry)
 		return
 	}
 	res, err := s.h.People.SignIn(r.Context(), v.Email, r.PostForm.Get("password"), s.side)
@@ -435,11 +449,11 @@ func (s *signInPages) link(w http.ResponseWriter, r *http.Request, token string)
 	p, kind, err := s.h.People.Store.Link(r.Context(), people.HashToken(token))
 	switch {
 	case errors.Is(err, people.ErrNotFound) || errors.Is(err, people.ErrLinkUsed):
-		s.gone(w, r)
+		s.gone(w, r, token)
 	case err != nil:
 		s.failed(w, r, signInView{Step: "gone"}, err)
 	case !s.side.Admits(p.Role):
-		s.gone(w, r)
+		s.gone(w, r, token)
 	default:
 		v.Email = p.Email
 		if kind == people.LinkInvite {
@@ -453,7 +467,7 @@ func (s *signInPages) link(w http.ResponseWriter, r *http.Request, token string)
 // invitation says what the person was invited to. A business we have no name
 // for is left out: our number for it means nothing to them.
 func (s *signInPages) invitation(ctx context.Context, p people.Person) *inviteView {
-	v := &inviteView{Team: p.Role == people.RoleTeam, Role: roleOf(p.Role).Label}
+	v := &inviteView{Team: p.Role == people.RoleTeam, Owner: p.Role == people.RoleOwner}
 	if v.Team || s.h.Places == nil {
 		return v
 	}
@@ -474,8 +488,10 @@ func (s *signInPages) invitation(ctx context.Context, p people.Person) *inviteVi
 	return v
 }
 
-func (s *signInPages) gone(w http.ResponseWriter, r *http.Request) {
-	s.render(w, r, http.StatusGone, signInView{Step: "gone"})
+// gone answers every link that does not work the same way. The token is the one
+// the visitor came with, for the language switch to return with.
+func (s *signInPages) gone(w http.ResponseWriter, r *http.Request, token string) {
+	s.render(w, r, http.StatusGone, signInView{Step: "gone", Token: token, Back: "/admin/welcome"})
 }
 
 func (s *signInPages) showWelcome(w http.ResponseWriter, r *http.Request) {
@@ -502,7 +518,7 @@ func (s *signInPages) welcome(w http.ResponseWriter, r *http.Request) {
 		v.Error = "busy"
 		s.render(w, r, http.StatusServiceUnavailable, v)
 	case errors.Is(err, people.ErrNotFound) || errors.Is(err, people.ErrLinkUsed):
-		s.gone(w, r)
+		s.gone(w, r, token)
 	case err != nil:
 		s.failed(w, r, v, err)
 	default:
@@ -531,9 +547,7 @@ func (s *signInPages) forgot(w http.ResponseWriter, r *http.Request) {
 	}
 	v := s.forgotView()
 	if retry, ok := s.h.loginsFor(s.side).reserveForgot(ratelimit.PrefixKey(ratelimit.ClientIP(r))); !ok {
-		w.Header().Set("Retry-After", strconv.Itoa(retry))
-		v.Error = "limit"
-		s.render(w, r, http.StatusTooManyRequests, v)
+		s.tooMany(w, r, v, retry)
 		return
 	}
 	s.h.People.Forgot(r.Context(), r.PostForm.Get("email"), s.side)

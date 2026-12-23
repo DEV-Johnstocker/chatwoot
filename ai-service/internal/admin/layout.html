@@ -243,6 +243,9 @@
   label.check input { width: 22px; height: 22px; min-height: 0; margin: 2px 0 0; flex: none; accent-color: var(--accent); }
   label.check strong { display: block; }
   .visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  /* The way past the menu, seen when the keyboard reaches it. */
+  .skip { position: fixed; top: 8px; left: 8px; z-index: 10; padding: 10px 16px; border-radius: 8px; background: var(--accent); color: var(--accent-text); font-weight: 600; }
+  .skip:not(:focus) { width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
   h2 { font-weight: 650; }
   @media (max-width: 640px) {
     .grid2 { grid-template-columns: 1fr; }
@@ -299,6 +302,12 @@
   .seg a:last-child { border-radius: 0 7px 7px 0; }
   .seg a + a { border-left: 1px solid var(--border); }
   .seg a[aria-current="true"] { background: var(--accent); color: var(--accent-text); }
+  /* High contrast drops our backgrounds, which are all that marks the chosen one. */
+  @media (forced-colors: active) {
+    .seg [aria-pressed="true"], .seg [aria-current="true"], .stats a[aria-current="true"], nav a[aria-current="page"] {
+      forced-color-adjust: none; background: Highlight !important; color: HighlightText !important; border-color: Highlight; }
+    :is(.stats a[aria-current="true"], nav a[aria-current="page"]) * { color: inherit !important; }
+  }
   /* A client's staff work on phones: every target is at least 44 px. */
   .client .seg button, .client .seg a, .client .sidebar nav a, .client button.small, .client details.menu > summary { min-height: 44px; }
   .client .seg button, .client .seg a { min-width: 44px; }
@@ -494,7 +503,7 @@
 
 {{define "account-picker"}}
 <div class="acct-pick">
-  <p class="acct-one"><span>{{if .Business}}{{T "Business"}}{{else}}{{T "Account"}}{{end}}</span> <strong>{{range accounts .Current}}{{if .Selected}}{{.Label}}{{end}}{{end}}</strong></p>
+  <p class="acct-one"><span>{{if .Business}}{{T "Business"}}{{else}}{{T "Account"}}{{end}}</span> <strong>{{range accounts .Current}}{{if .Selected}}{{th .Label}}{{end}}{{end}}</strong></p>
 </div>
 {{end}}
 
@@ -502,7 +511,7 @@
 <form class="acct-switch" method="get" action="{{navSwitchAction .page}}">
   <label for="acct-sel-{{.id}}">{{if or client (eq .page "team" "inventory")}}{{T "Business"}}{{else}}{{T "Account"}}{{end}}</label>
   <select id="acct-sel-{{.id}}" name="account" data-autosubmit>
-    {{range accounts navAccount}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}
+    {{range accounts navAccount}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}{{with thaiAttr .Label}} {{.}}{{end}}>{{.Label}}</option>{{end}}
   </select>
   <button type="submit" class="acct-go">{{T "Open"}}</button>
 </form>
@@ -590,10 +599,10 @@
       <button name="theme" value="dark" aria-pressed="{{if eq theme "dark"}}true{{else}}false{{end}}">{{T "Dark"}}</button>
     </span>
   </form>
-  <form class="theme" method="post" action="/admin/lang" aria-label="ภาษา / Language">
+  <form class="theme" method="post" action="/admin/lang" aria-label="{{T "Language"}}">
     <input type="hidden" name="back" value="{{if eq . "home"}}/admin{{else}}/admin/{{.}}{{end}}">
     {{with pageAccount}}<input type="hidden" name="account" value="{{.}}" data-switch>{{end}}
-    <span class="theme-label">ภาษา / Language</span>
+    <span class="theme-label"><span lang="th">ภาษา</span> / <span lang="en">Language</span></span>
     <span class="seg">
       <button name="lang" value="th" lang="th" aria-pressed="{{if eq lang "th"}}true{{else}}false{{end}}">ไทย</button>
       <button name="lang" value="en" lang="en" aria-pressed="{{if eq lang "en"}}true{{else}}false{{end}}">English</button>
@@ -603,12 +612,13 @@
 
 {{define "who"}}{{with person}}
   <form class="who" method="post" action="/admin/signout">
-    <span class="who-name">{{.}}</span>
+    <span class="who-name">{{th .}}</span>
     <button type="submit" class="small">{{T "Sign out"}}</button>
   </form>
 {{end}}{{end}}
 
 {{define "nav"}}
+<a class="skip" href="#main">{{T "Skip to content"}}</a>
 <aside class="sidebar">
   <p class="brand">{{wordmark}}{{if not client}}<span>AI admin</span>{{end}}</p>
   {{if canSwitch}}{{template "acct-switch" (dict "page" . "id" "side")}}{{end}}

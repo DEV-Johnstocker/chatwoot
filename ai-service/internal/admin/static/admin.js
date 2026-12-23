@@ -192,16 +192,26 @@
     for (const node of document.querySelectorAll('.bubble.pending')) node.remove();
   });
 
-  // Phone menu (<details class="menu">): close it when focus moves on to the
-  // page below, so nothing focused hides under the open panel, and on Escape.
-  for (const menu of document.querySelectorAll('details.menu')) {
+  // <div role="alert" data-focus>: what went wrong is where the keyboard and a
+  // screen reader start, not the top of the page.
+  const problem = document.querySelector('[data-focus]');
+  if (problem) {
+    problem.tabIndex = -1;
+    problem.focus();
+  }
+
+  // The phone menu, a Team confirmation and a floating price form: close it
+  // when focus moves on, so nothing focused hides under it, and on Escape. A
+  // price form drawn in its card covers nothing, and stays.
+  for (const menu of document.querySelectorAll('details.menu, details[name=team-confirm], details.price-form')) {
+    const covers = () => !menu.matches('.price-form') || getComputedStyle(menu.querySelector('form')).position === 'absolute';
     menu.addEventListener('focusout', (event) => {
       // relatedTarget is null for taps that do not move focus (Safari): keep it open then.
-      if (menu.open && event.relatedTarget && !menu.contains(event.relatedTarget)) menu.open = false;
+      if (menu.open && event.relatedTarget && !menu.contains(event.relatedTarget) && covers()) menu.open = false;
     });
     // Focus that lands outside it without leaving it first (a tap on the page) closes it too.
     document.addEventListener('focusin', (event) => {
-      if (menu.open && !menu.contains(event.target)) menu.open = false;
+      if (menu.open && !menu.contains(event.target) && covers()) menu.open = false;
     });
     menu.addEventListener('keydown', (event) => {
       if (event.key !== 'Escape' || !menu.open) return;

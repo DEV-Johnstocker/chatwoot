@@ -2,7 +2,7 @@
 <html lang="{{lang}}"{{with theme}} data-theme="{{.}}"{{end}}>
 <head>
 {{template "head"}}
-<title>{{T "Inventory & prices · Pronto"}}</title>
+<title>{{if or .Error .BarError}}{{T "Error: "}}{{end}}{{T "Inventory & prices · Pronto"}}</title>
 <style>
   fieldset.type-choice { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 8px; margin-bottom: 14px; }
   fieldset.type-choice legend { font-weight: 600; margin-bottom: 6px; padding: 0; }
@@ -133,7 +133,7 @@
 <body{{if client}} class="client"{{end}}>
 <div class="shell">
 {{template "nav" "inventory"}}
-<main>
+<main id="main">
   <div class="page-head">
     <div>
       <h1>{{T "Inventory & prices"}}</h1>
@@ -145,8 +145,8 @@
   {{if not .Enabled}}
   <div class="alert err" role="alert">{{if client}}{{T "Something went wrong. Try again in a moment."}}{{else}}<strong>{{T "Inventory & prices is off."}}</strong> {{T "Set %s for ai-service and restart it." "DATABASE_URL"}}{{end}}</div>
   {{else}}
-  {{if .Error}}<div class="alert err" role="alert">{{.Error}}</div>{{end}}
-  {{if .Done}}<div class="alert ok" role="status" data-flash>{{.Done}}</div>{{end}}
+  {{if .Error}}<div class="alert err" role="alert" data-focus>{{th .Error}}</div>{{end}}
+  {{if .Done}}<div class="alert ok" role="status" data-flash>{{th .Done}}</div>{{end}}
 
   {{if .Preview}}{{with .Preview}}
   <section class="card" aria-labelledby="pv-h">
@@ -160,7 +160,7 @@
     {{if .Problems}}
     <h3>{{T "Rows that will be skipped"}}</h3>
     <table>
-      <thead><tr><th scope="col">{{T "Line"}}</th><th scope="col">{{$.W.Item}}</th><th scope="col">{{T "Problem"}}</th></tr></thead>
+      <thead><tr><th scope="col">{{T "Line"}}</th><th scope="col">{{th $.W.Item}}</th><th scope="col">{{T "Problem"}}</th></tr></thead>
       <tbody>{{range .Problems}}<tr><td class="num" data-label="{{T "Line"}}">{{.Line}}</td><td data-label="{{$.W.Item}}">{{.Code}}</td><td data-label="{{T "Problem"}}">{{.Reason}}</td></tr>{{end}}</tbody>
     </table>
     {{if .MoreProbs}}<p class="hint">{{T "and %d more rows with a problem." .MoreProbs}}</p>{{end}}
@@ -168,11 +168,11 @@
     {{with .Ignored}}<p class="hint">{{T "Columns left out (too many, or the name is longer than 40 characters):"}} {{.}}</p>{{end}}
     {{if .Existing}}<p class="hint">{{T "Already here (an import never changes a saved price or status):"}} {{range $i, $n := .Existing}}{{if $i}}, {{end}}{{$n}}{{end}}</p>{{end}}
     {{if .New}}
-    <h3>{{$.W.ToAdd}}</h3>
+    <h3>{{th $.W.ToAdd}}</h3>
     {{with .Details}}<p class="hint">{{T "Kept as details:"}} {{.}}</p>{{end}}
     <table class="items no-pick">
-      <thead><tr><th scope="col">{{T "Line"}}</th><th scope="col">{{$.W.Item}}</th><th scope="col">{{$.W.Group}}</th>{{if $.W.HasSize}}<th scope="col" class="num">{{$.W.SizeHead}}</th>{{end}}<th scope="col" class="num">{{T "Price"}}</th><th scope="col">{{T "Status"}}</th></tr></thead>
-      <tbody>{{range .New}}<tr><td data-label="{{T "Line"}}">{{.Line}}</td><td class="item-code"><strong>{{.Code}}</strong>{{with .Details}}<span class="item-details">{{.}}</span>{{end}}</td><td data-label="{{$.W.Group}}">{{.Group}}</td>{{if $.W.HasSize}}<td class="num" data-label="{{$.W.SizeHead}}">{{.Size}}</td>{{end}}<td class="num" data-label="{{T "Price"}}">{{.Price}}</td><td data-label="{{T "Status"}}">{{.Status}}</td></tr>{{end}}</tbody>
+      <thead><tr><th scope="col">{{T "Line"}}</th><th scope="col">{{th $.W.Item}}</th><th scope="col">{{th $.W.Group}}</th>{{if $.W.HasSize}}<th scope="col" class="num">{{th $.W.SizeHead}}</th>{{end}}<th scope="col" class="num">{{T "Price"}}</th><th scope="col">{{T "Status"}}</th></tr></thead>
+      <tbody>{{range .New}}<tr><td data-label="{{T "Line"}}">{{.Line}}</td><td class="item-code"><strong>{{th .Code}}</strong>{{with .Details}}<span class="item-details">{{th .}}</span>{{end}}</td><td data-label="{{$.W.Group}}">{{th .Group}}</td>{{if $.W.HasSize}}<td class="num" data-label="{{$.W.SizeHead}}">{{.Size}}</td>{{end}}<td class="num" data-label="{{T "Price"}}">{{.Price}}</td><td data-label="{{T "Status"}}">{{.Status}}</td></tr>{{end}}</tbody>
     </table>
     <form method="post" action="/admin/inventory" enctype="multipart/form-data" class="actions">
       <input type="hidden" name="action" value="import">
@@ -184,8 +184,8 @@
       <a class="btn" href="/admin/inventory?account={{$.AccountID}}&amp;collection={{$.Collection.ID}}">{{T "Cancel"}}</a>
     </form>
     {{else}}
-    <p class="empty">{{$.W.NoNew}}</p>
-    <p><a class="btn" href="/admin/inventory?account={{$.AccountID}}&amp;collection={{$.Collection.ID}}">{{$.W.Back}}</a></p>
+    <p class="empty">{{th $.W.NoNew}}</p>
+    <p><a class="btn" href="/admin/inventory?account={{$.AccountID}}&amp;collection={{$.Collection.ID}}">{{th $.W.Back}}</a></p>
     {{end}}
   </section>
   {{end}}{{end}}
@@ -204,18 +204,18 @@
 
   <div class="collection-bar">
     {{if gt (len .Collections) 1}}
-    <div class="seg" role="group" aria-label="{{T "What you sell"}}">{{range .Collections}}<a href="/admin/inventory?account={{$.AccountID}}&amp;collection={{.ID}}" aria-current="{{if eq .ID $.Collection.ID}}true{{else}}false{{end}}">{{.Name}}</a>{{end}}</div>
-    {{else}}<h2 class="collection-name">{{.Collection.Name}}</h2>{{end}}
-    {{with .Collection.Location}}<p class="hint">{{.}}</p>{{end}}
+    <div class="seg" role="group" aria-label="{{T "What you sell"}}">{{range .Collections}}<a href="/admin/inventory?account={{$.AccountID}}&amp;collection={{.ID}}" aria-current="{{if eq .ID $.Collection.ID}}true{{else}}false{{end}}">{{th .Name}}</a>{{end}}</div>
+    {{else}}<h2 class="collection-name">{{th .Collection.Name}}</h2>{{end}}
+    {{with .Collection.Location}}<p class="hint">{{th .}}</p>{{end}}
   </div>
 
   <ul class="stats item-stats" aria-label="{{.W.ByStatus}}">
-    <li><a href="{{.AllURL}}" aria-current="{{if not .Filtered}}true{{else}}false{{end}}"><span class="stat-num">{{.Total}}</span> <span class="stat-label">{{.W.All}}</span></a></li>
+    <li><a href="{{.AllURL}}" aria-current="{{if not .Filtered}}true{{else}}false{{end}}"><span class="stat-num">{{.Total}}</span> <span class="stat-label">{{th .W.All}}</span></a></li>
     {{range .Stats}}<li><a href="{{.URL}}" aria-current="{{if .Current}}true{{else}}false{{end}}"><span class="stat-num">{{.N}}</span> <span class="stat-label"><span class="dot {{.Status}}" aria-hidden="true"></span>{{.Label}}</span></a></li>{{end}}
   </ul>
 
   {{if .Groups}}
-  <div class="seg group-chips" role="group" aria-label="{{.W.Group}}">{{range .Groups}}<a href="{{.URL}}" aria-current="{{if .Current}}true{{else}}false{{end}}">{{.Label}}</a>{{end}}</div>
+  <div class="seg group-chips" role="group" aria-label="{{.W.Group}}">{{range .Groups}}<a href="{{.URL}}" aria-current="{{if .Current}}true{{else}}false{{end}}">{{th .Label}}</a>{{end}}</div>
   {{end}}
 
   {{if .Pending}}
@@ -225,9 +225,9 @@
     {{range .Pending}}{{$id := .ID}}
     <div class="change-row">
       <div>
-        <strong>{{.Label}}</strong>
+        <strong>{{th .Label}}</strong>
         <span class="prices"><s>{{.Old}}</s> → <strong>{{.New}}</strong> <span class="change">{{.Change}}</span></span>
-        <span class="who">{{if .By}}{{T "Proposed by %s, %s" .By .At}}{{else}}{{T "Proposed %s" .At}}{{end}}{{with .Note}} · “{{.}}”{{end}}</span>
+        <span class="who">{{if .By}}{{T "Proposed by %s, %s" .By .At}}{{else}}{{T "Proposed %s" .At}}{{end}}{{with .Note}} · “{{th .}}”{{end}}</span>
         {{with .Warn}}<p class="alert warn price-warn" id="warn-{{$id}}">{{.}}</p>{{end}}
       </div>
       {{$own := and .Mine (not $.SharedPass)}}
@@ -236,10 +236,10 @@
         <form method="post" action="/admin/inventory" data-no-warn>
           {{template "inv-view-fields" $}}
           <input type="hidden" name="proposal" value="{{.ID}}">
-          {{if and .Big .Decide}}<label class="checked-price"><input type="checkbox" name="checked" value="1" required aria-describedby="warn-{{.ID}}"> {{T "I checked the price"}}<span class="visually-hidden">: {{.Label}}</span></label>{{end}}
-          {{if $.May "confirm"}}<button type="submit" name="action" value="confirm" class="primary"{{if not .Decide}} disabled aria-describedby="mine-{{.ID}}"{{end}}>{{T "Confirm"}}<span class="visually-hidden">: {{.Label}}</span></button>{{end}}
-          {{if $own}}{{if $.May "withdraw"}}<button type="submit" name="action" value="withdraw" formnovalidate>{{T "Withdraw"}}<span class="visually-hidden">: {{.Label}}</span></button>{{end}}
-          {{else if $.May "reject"}}<button type="submit" name="action" value="reject" formnovalidate>{{T "Reject"}}<span class="visually-hidden">: {{.Label}}</span></button>{{end}}
+          {{if and .Big .Decide}}<label class="checked-price"><input type="checkbox" name="checked" value="1" required aria-describedby="warn-{{.ID}}"> {{T "I checked the price"}}<span class="visually-hidden">: {{th .Label}}</span></label>{{end}}
+          {{if $.May "confirm"}}<button type="submit" name="action" value="confirm" class="primary"{{if not .Decide}} disabled aria-describedby="mine-{{.ID}}"{{end}}>{{T "Confirm"}}<span class="visually-hidden">: {{th .Label}}</span></button>{{end}}
+          {{if $own}}{{if $.May "withdraw"}}<button type="submit" name="action" value="withdraw" formnovalidate>{{T "Withdraw"}}<span class="visually-hidden">: {{th .Label}}</span></button>{{end}}
+          {{else if $.May "reject"}}<button type="submit" name="action" value="reject" formnovalidate>{{T "Reject"}}<span class="visually-hidden">: {{th .Label}}</span></button>{{end}}
         </form>
       </div>
       {{end}}
@@ -250,29 +250,29 @@
   {{end}}
 
   <section class="card" aria-labelledby="items-h">
-    <h2 id="items-h" class="card-title">{{.W.Items}} <span class="badge">{{len .Rows}}</span></h2>
+    <h2 id="items-h" class="card-title">{{th .W.Items}} <span class="badge">{{len .Rows}}</span></h2>
     {{if not .Total}}
     <p class="empty">{{if .May "import"}}{{.W.NoneYet}}{{else}}{{.W.NoneClient}}{{end}}</p>
     {{else if not .Rows}}
-    <p class="empty">{{.W.NoMatch}} <a href="{{.AllURL}}">{{.W.ShowAll}}</a></p>
+    <p class="empty">{{th .W.NoMatch}} <a href="{{.AllURL}}">{{th .W.ShowAll}}</a></p>
     {{else}}
     <div class="pick-area">
-    {{if .May "status"}}<p class="hint" id="tick-hint">{{.W.TickHint}}</p>{{end}}
+    {{if .May "status"}}<p class="hint" id="tick-hint">{{th .W.TickHint}}</p>{{end}}
     {{if .SharedPass}}<p class="hint shared-note">{{T "Price changes need someone signed in with their own email, not the shared admin password."}}</p>{{end}}
     <table class="items{{if not (.May "status")}} no-pick{{end}}">
       <thead><tr>
         {{if .May "status"}}<th scope="col"><span class="visually-hidden">{{T "Select"}}</span></th>{{end}}
-        <th scope="col">{{.W.Item}}</th>{{if .HasGroups}}<th scope="col">{{.W.Group}}</th>{{end}}
-        {{if .W.HasSize}}<th scope="col" class="num">{{.W.SizeHead}}</th>{{end}}<th scope="col" class="num">{{T "Price"}}</th>{{if .W.PerUnit}}<th scope="col" class="num">{{.W.PerUnitHead}}</th>{{end}}
+        <th scope="col">{{th .W.Item}}</th>{{if .HasGroups}}<th scope="col">{{th .W.Group}}</th>{{end}}
+        {{if .W.HasSize}}<th scope="col" class="num">{{th .W.SizeHead}}</th>{{end}}<th scope="col" class="num">{{T "Price"}}</th>{{if .W.PerUnit}}<th scope="col" class="num">{{th .W.PerUnitHead}}</th>{{end}}
         <th scope="col">{{T "Status"}}</th><th scope="col">{{T "Last change"}}</th>
         {{if .May "propose"}}<th scope="col"><span class="visually-hidden">{{T "Actions"}}</span></th>{{end}}
       </tr></thead>
       <tbody>
       {{range .Rows}}
         <tr>
-          {{if $.May "status"}}<td class="pick"><label class="pick-hit"><input type="checkbox" form="bulk" name="item" value="{{.ID}}"{{if .Picked}} checked{{end}}><span class="visually-hidden">{{T "Select"}}: {{$.W.Item}} {{.Code}}</span></label></td>{{end}}
-          <td class="item-code"><strong>{{.Code}}</strong>{{with .Details}}<span class="item-details">{{.}}</span>{{end}}</td>
-          {{if $.HasGroups}}<td data-label="{{$.W.Group}}">{{.Group}}</td>{{end}}
+          {{if $.May "status"}}<td class="pick"><label class="pick-hit"><input type="checkbox" form="bulk" name="item" value="{{.ID}}"{{if .Picked}} checked{{end}}><span class="visually-hidden">{{T "Select"}}: {{th $.W.Item}} {{th .Code}}</span></label></td>{{end}}
+          <td class="item-code"><strong>{{th .Code}}</strong>{{with .Details}}<span class="item-details">{{th .}}</span>{{end}}</td>
+          {{if $.HasGroups}}<td data-label="{{$.W.Group}}">{{th .Group}}</td>{{end}}
           {{if $.W.HasSize}}<td class="num" data-label="{{$.W.SizeHead}}">{{.Size}}</td>{{end}}
           <td class="num item-price" data-label="{{T "Price"}}">{{.Price}}{{with .Waiting}}<span class="waiting">{{T "%s waiting" .}}</span>{{end}}{{with .Rejected}}<span class="rejected">{{.}}</span>{{end}}</td>
           {{if $.W.PerUnit}}<td class="num" data-label="{{$.W.PerUnitHead}}">{{.PerUnit}}</td>{{end}}
@@ -281,7 +281,7 @@
           {{if $.May "propose"}}<td class="row-actions">
             {{if and (not .Waiting) (not $.SharedPass)}}
             <details class="price-form"{{if .Open}} open{{end}}>
-              <summary>{{T "Change price"}}<span class="visually-hidden">: {{$.W.Item}} {{.Code}}</span></summary>
+              <summary>{{T "Change price"}}<span class="visually-hidden">: {{th $.W.Item}} {{th .Code}}</span></summary>
               <form method="post" action="/admin/inventory">
                 {{template "inv-view-fields" $}}
                 <input type="hidden" name="action" value="propose">
@@ -304,9 +304,9 @@
     <form id="bulk" method="post" action="/admin/inventory" class="bulk-bar">
       {{template "inv-view-fields" .}}
       <input type="hidden" name="action" value="status">
-      {{with .BarError}}<p class="alert err" role="alert" id="bar-error">{{.}}</p>{{end}}
+      {{with .BarError}}<p class="alert err" role="alert" id="bar-error" data-focus>{{th .}}</p>{{end}}
       <div>
-        <label for="bulk-status">{{.W.ChangeTicked}}</label>
+        <label for="bulk-status">{{th .W.ChangeTicked}}</label>
         <select id="bulk-status" name="status" required aria-describedby="tick-hint{{if .BarError}} bar-error{{end}}">
           <option value="">{{T "New status"}}</option>
           {{range .Statuses}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}
@@ -322,9 +322,9 @@
 
   {{if .May "import"}}
   <section class="card" aria-labelledby="imp-h">
-    <h2 id="imp-h" class="card-title">{{.W.ImportHead}}</h2>
-    <p class="hint csv-cols">{{.W.CSVNeed}} {{.W.CSVOptional}}</p>
-    <p class="hint csv-cols">{{.W.CSVDetails}} {{T "You see what will be added before anything is saved."}}</p>
+    <h2 id="imp-h" class="card-title">{{th .W.ImportHead}}</h2>
+    <p class="hint csv-cols">{{th .W.CSVNeed}} {{.W.CSVOptional}}</p>
+    <p class="hint csv-cols">{{th .W.CSVDetails}} {{T "You see what will be added before anything is saved."}}</p>
     {{if .ImportShut}}<p class="hint shared-note">{{T "With the shared admin password you can check a file here, but importing once the business has items needs a sign-in with your own email."}}</p>{{end}}
     <form method="post" action="/admin/inventory" enctype="multipart/form-data" class="row">
       <input type="hidden" name="action" value="preview">
@@ -339,7 +339,7 @@
 
   {{if .May "edit_collection"}}
   <details class="card">
-    <summary>{{.W.SettingsFor}}</summary>
+    <summary>{{th .W.SettingsFor}}</summary>
     {{template "inv-collection-form" (dict "D" . "F" .Edit "Kinds" .EditKinds "Units" .EditUnits "Action" "edit_collection" "Key" "edit" "Locked" (gt .Total 0))}}
   </details>
   {{end}}

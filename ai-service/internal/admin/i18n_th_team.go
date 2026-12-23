@@ -14,7 +14,7 @@ func init() {
 		"Client owner":                           "เจ้าของธุรกิจ",
 		"Pronto team":                            "ทีม Pronto",
 		"Changes item status, proposes prices":   "เปลี่ยนสถานะสินค้า และเสนอราคาใหม่",
-		"Sees inventory, approves price changes": "ดูสินค้า และอนุมัติการเปลี่ยนราคา",
+		"Sees inventory, confirms price changes": "ดูสินค้า และยืนยันการเปลี่ยนราคา",
 		"Everything, in every business":          "ทำได้ทุกอย่าง ในทุกธุรกิจ",
 		"Person":                                 "ผู้ใช้",
 		"Can do":                                 "ทำได้",

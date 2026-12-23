@@ -31,7 +31,7 @@ type teamRole struct {
 // teamRoles is in the order of the form; the first is its default.
 var teamRoles = []teamRole{
 	{people.RoleStaff, "Client staff", "Changes item status, proposes prices"},
-	{people.RoleOwner, "Client owner", "Sees inventory, approves price changes"},
+	{people.RoleOwner, "Client owner", "Sees inventory, confirms price changes"},
 	{people.RoleTeam, "Pronto team", "Everything, in every business"},
 }
 

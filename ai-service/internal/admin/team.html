@@ -10,11 +10,12 @@
   .team-invite input, .team-invite select { height: 46px; }
   table.team td { overflow-wrap: anywhere; }
   .team-email { display: block; color: var(--muted); font-size: .85rem; font-weight: 400; }
-  .team-acts { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-start; }
+  .team-acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; align-items: flex-start; }
   .team-acts details form { display: grid; gap: 8px; margin-top: 4px; max-width: 280px; }
   .team-acts details .hint { margin: 0; }
   /* Wide screens: one line per row, and an opened confirmation floats over the
      table instead of pushing the other actions around. */
+  @media (min-width: 1100px) { table.team :is(td.team-role, td.team-seen) { white-space: nowrap; } }
   @media (min-width: 861px) {
     .team-acts { flex-wrap: nowrap; align-items: center; min-height: 44px; }
     .team-acts summary { white-space: nowrap; }
@@ -27,7 +28,7 @@
 <body>
 <div class="shell">
 {{template "nav" "team"}}
-<main>
+<main id="main">
   <div class="page-head">
     <div>
       <h1>{{T "Team"}}</h1>
@@ -81,10 +82,10 @@
       <tbody>
       {{range .Rows}}
         <tr>
-          <td><strong>{{or .Name .Email}}</strong>{{if .Name}}<span class="team-email">{{.Email}}</span>{{end}}{{if .You}} <span class="badge">{{T "You"}}</span>{{end}}{{if .Expired}} <span class="badge expired">{{T "Invitation expired"}}</span>{{else if .Invited}} <span class="badge scheduled">{{T "Invited"}}</span>{{end}}</td>
-          <td data-label="{{T "Role"}}">{{.Role}}</td>
+          <td><strong>{{th (or .Name .Email)}}</strong>{{if .Name}}<span class="team-email">{{.Email}}</span>{{end}}{{if .You}} <span class="badge">{{T "You"}}</span>{{end}}{{if .Expired}} <span class="badge expired">{{T "Invitation expired"}}</span>{{else if .Invited}} <span class="badge scheduled">{{T "Invited"}}</span>{{end}}</td>
+          <td class="team-role" data-label="{{T "Role"}}">{{.Role}}</td>
           <td data-label="{{T "Can do"}}">{{.Does}}</td>
-          <td data-label="{{T "Last seen"}}">{{.LastSeen}}</td>
+          <td class="team-seen" data-label="{{T "Last seen"}}">{{.LastSeen}}</td>
           <td>
             <div class="team-acts">
               {{if .Resend}}

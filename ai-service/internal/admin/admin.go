@@ -70,6 +70,10 @@ var pages = template.Must(template.New("pages").Funcs(template.FuncMap{
 	// language switches; replaced per request.
 	"pageAccount": func() string { return "" },
 	"T":           func(s string, args ...any) string { return tr(langEN, s, args...) },
+	// th shows a business's own words, thaiAttr marks an option holding them
+	// (lang.go); replaced per request.
+	"th":       func(s string) template.HTML { return markThai(langEN, s) },
+	"thaiAttr": func(s string) template.HTMLAttr { return thaiAttr(langEN, s) },
 	// accounts and inboxes fill the dropdowns; replaced per request in renderPage.
 	"accounts": func(int64) []option { return nil },
 	"inboxes":  func(int64, string) []option { return nil },
@@ -559,6 +563,7 @@ func (h *Handler) renderPage(w http.ResponseWriter, r *http.Request, status int,
 		pk := h.newPickers(r)
 		t.Funcs(template.FuncMap{"theme": func() string { return theme }, "accounts": pk.accountOptions, "inboxes": pk.inboxOptions,
 			"lang": func() string { return lang }, "person": func() string { return personName(r) }, "T": func(s string, args ...any) string { return tr(lang, s, args...) },
+			"th": func(s string) template.HTML { return markThai(lang, s) }, "thaiAttr": func(s string) template.HTMLAttr { return thaiAttr(lang, s) },
 			"pageAccount": func() string { return pageAcct }, "spendWarnings": func() []capView {
 				if isClient { // caps are Pronto's, and name other businesses
 					return nil

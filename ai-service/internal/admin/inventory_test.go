@@ -868,7 +868,7 @@ func TestInventory_CarCSVPreviewKeepsDetails(t *testing.T) {
 
 	// Assert
 	body := rec.Body.String()
-	for _, want := range []string{"Kept as details: ปี, สี", "ปี: 2022 · สี: แดง", "30,000", "Import 1 cars"} {
+	for _, want := range []string{"Kept as details: ปี, สี", `<span lang="th">ปี</span>: 2022 · <span lang="th">สี</span>: <span lang="th">แดง</span>`, "30,000", "Import 1 cars"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("preview lacks %q", want)
 		}
