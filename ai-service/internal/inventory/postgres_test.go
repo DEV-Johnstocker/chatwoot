@@ -265,14 +265,72 @@ func TestPostgres_RejectKeepsThePrice(t *testing.T) {
 	p := seed(t, db, acctA)
 	pr, _ := db.Propose(ctx, acctA, p.ID, 420000, "", staff)
 
-	// Act: the proposer may withdraw their own proposal.
-	err := db.Reject(ctx, acctA, pr.ID, staff)
+	// Act
+	err := db.Reject(ctx, acctA, pr.ID, boss)
 	got, _ := db.Item(ctx, acctA, p.ID)
 	list, _ := db.Proposals(ctx, acctA, ProposalRejected)
 
 	// Assert
-	if err != nil || got.PriceBaht != 390000 || len(list) != 1 || list[0].DecidedBy != staff {
+	if err != nil || got.PriceBaht != 390000 || len(list) != 1 || list[0].DecidedBy != boss {
 		t.Fatalf("err %v price %d rejected %+v", err, got.PriceBaht, list)
+	}
+}
+
+func TestPostgres_WithdrawByTheProposer(t *testing.T) {
+	db := openDB(t)
+	// Arrange
+	ctx := context.Background()
+	p := seed(t, db, acctA)
+	pr, _ := db.Propose(ctx, acctA, p.ID, 420000, "", staff)
+
+	// Act: the same person, their email written another way.
+	err := db.Withdraw(ctx, acctA, pr.ID, " Staff@Example.com ")
+	got, _ := db.Item(ctx, acctA, p.ID)
+	list, _ := db.Proposals(ctx, acctA, ProposalRejected)
+	_, again := db.Propose(ctx, acctA, p.ID, 430000, "", staff)
+
+	// Assert
+	if err != nil || got.PriceBaht != 390000 || len(list) != 1 || !samePerson(list[0].DecidedBy, staff) {
+		t.Fatalf("err %v price %d rejected %+v", err, got.PriceBaht, list)
+	}
+	if again != nil {
+		t.Fatalf("a new proposal after it: %v", again)
+	}
+}
+
+func TestPostgres_WithdrawRefusedChangesNothing(t *testing.T) {
+	db := openDB(t)
+	// Arrange
+	ctx := context.Background()
+	p := seed(t, db, acctA)
+	pr, _ := db.Propose(ctx, acctA, p.ID, 420000, "", staff)
+
+	// Act
+	refused := map[string][2]error{
+		"another person":   {db.Withdraw(ctx, acctA, pr.ID, "other@example.com"), ErrNotYours},
+		"an owner":         {db.Withdraw(ctx, acctA, pr.ID, boss), ErrNotYours},
+		"another business": {db.Withdraw(ctx, acctB, pr.ID, staff), ErrNotFound},
+		"no such proposal": {db.Withdraw(ctx, acctA, pr.ID+999, staff), ErrNotFound},
+		"shared password":  {db.Withdraw(ctx, acctA, pr.ID, SharedActor), ErrNoPerson},
+		"nobody":           {db.Withdraw(ctx, acctA, pr.ID, " "), ErrInvalid},
+	}
+	open, _ := db.Proposals(ctx, acctA, ProposalPending)
+	confirmed := db.Confirm(ctx, acctA, pr.ID, boss)
+	late := db.Withdraw(ctx, acctA, pr.ID, staff)
+	got, _ := db.Item(ctx, acctA, p.ID)
+	list, _ := db.Proposals(ctx, acctA, ProposalConfirmed)
+
+	// Assert
+	for name, e := range refused {
+		if !errors.Is(e[0], e[1]) {
+			t.Errorf("%s: %v, want %v", name, e[0], e[1])
+		}
+	}
+	if len(open) != 1 || open[0].DecidedBy != "" {
+		t.Fatalf("pending after the refusals: %+v", open)
+	}
+	if confirmed != nil || !errors.Is(late, ErrDecided) || got.PriceBaht != 420000 || len(list) != 1 || list[0].DecidedBy != boss {
+		t.Fatalf("confirmed %v, late %v, price %d, %+v", confirmed, late, got.PriceBaht, list)
 	}
 }
 

@@ -54,6 +54,9 @@ Scope and gates: `../pronto-signin.contract.md`.
 | Shared password and people | The shared password can create only the first team person: it invites the Pronto team role while no other team person exists, active or pending, and resends only that one pending invitation | It names nobody, so with it one could make two people and act as both |
 | One-time code | Required for the Pronto team; clients need none | The team reaches every business |
 | Lost phone | Backup codes, shown once at set-up; a team person can also reset another's code | The common case needs no help from anyone else |
+| Withdrawing a price | The person who proposed it may withdraw it, client staff included; staff still cannot reject | Nobody should need an owner to undo their own slip |
+| Names clients see | A Pronto team member's email never reaches the client address; it says "Pronto team" | Clients deal with the team, not with one person's address |
+| Change history of people | Stores the person's number; the team's pages show the email | The stored history holds no personal data |
 | Code limits | 5 wrong codes per session end it; 20 per person per hour, across sessions | Six digits must not be guessable by signing in again |
 | Secrets at rest | One-time code secrets are sealed with `PRONTO_SECRET_KEY`; losing or changing it means everybody sets up their code again | A copy of the database alone does not give the codes |
 | Not included | Google sign-in, self sign-up, the Inbox for clients | Invitations only, for now |

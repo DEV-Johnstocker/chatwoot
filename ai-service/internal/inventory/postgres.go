@@ -412,8 +412,27 @@ func (p *Postgres) Confirm(ctx context.Context, acct, id int64, actor string) er
 	})
 }
 
-// Reject closes a pending price change without applying it. Anyone may
-// reject, the proposer included (withdrawing it).
+// Withdraw closes a pending price change for the person who proposed it. It is
+// apart from Reject because a role may be allowed this and not that. The row
+// keeps the status "rejected", decided by the person who proposed it.
+func (p *Postgres) Withdraw(ctx context.Context, acct, id int64, actor string) error {
+	if err := checkPerson(actor); err != nil {
+		return err
+	}
+	return p.inTx(ctx, func(tx pgx.Tx) error {
+		pr, err := lockPending(ctx, tx, acct, id)
+		if err != nil {
+			return err
+		}
+		if !samePerson(pr.ProposedBy, actor) {
+			return ErrNotYours
+		}
+		return decide(ctx, tx, acct, id, ProposalRejected, actor)
+	})
+}
+
+// Reject closes a pending price change without applying it. It does not ask
+// who proposed it; which roles may reject is the page's rule.
 func (p *Postgres) Reject(ctx context.Context, acct, id int64, actor string) error {
 	if err := checkActor(actor); err != nil {
 		return err

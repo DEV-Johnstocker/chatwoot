@@ -13,6 +13,7 @@
 //   - a price changes only through a proposal confirmed by a different
 //     person than the one who proposed it (ErrOwnProposal), and only while
 //     the item still has the price the proposal was made against (ErrStale);
+//   - only the person who proposed a price may withdraw it (ErrNotYours);
 //   - prices are whole baht.
 //
 // Design: "Pronto Inbox + Plots & Prices", stage 1, made generic on
@@ -35,6 +36,7 @@ var (
 	ErrDuplicate    = errors.New("inventory: already exists")
 	ErrNoPerson     = errors.New("inventory: a price change needs a named person, not the shared admin password")
 	ErrOwnProposal  = errors.New("inventory: a price change must be confirmed by someone other than the person who proposed it")
+	ErrNotYours     = errors.New("inventory: only the person who proposed a price change can withdraw it")
 	ErrOpenProposal = errors.New("inventory: this item already has a price change waiting")
 	ErrDecided      = errors.New("inventory: this price change was already decided")
 	ErrStale        = errors.New("inventory: the price changed since this proposal was made")

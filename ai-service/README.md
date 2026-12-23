@@ -212,7 +212,8 @@ Set `PRONTO_SECRET_KEY` (with `DATABASE_URL`, `ADMIN_PASSWORD` and
 `ADMIN_PUBLIC_URL`) and people sign in as themselves; the shared password
 keeps working. Three roles: **Pronto team** (everything, every business, with
 a one-time code), **client owner** (sees inventory, approves price changes)
-and **client staff** (changes item status, proposes prices).
+and **client staff** (changes item status, proposes prices, withdraws their own
+proposals).
 
 - The first team person: open `/admin?basic=1` with the shared password, then
   **Team**, and invite them. After that, invite others while signed in as that
@@ -220,7 +221,8 @@ and **client staff** (changes item status, proposes prices).
 - Clients use their own address (`APP_LISTEN_ADDR`, `APP_PUBLIC_URL`), which
   serves only the sign-in pages and Inventory & prices for their businesses.
   Without `APP_PUBLIC_URL` only the team can be invited.
-- Without `SMTP_ADDRESS` the inviter is shown the invitation link.
+- Without `SMTP_ADDRESS` the inviter is shown the invitation link. A link that
+  ran out shows on **Team** as "Invitation expired"; **Resend** makes a new one.
 
 Variables are in [`.env.example`](.env.example), the production steps in
 [`deploy/README.md`](deploy/README.md#sign-in), scope and gates in

@@ -72,6 +72,21 @@
     window.addEventListener('pageshow', () => show(false));
   }
 
+  // <p role="status" data-picked="NAME" data-text="{n} selected" hidden> in a
+  // form counts the form's ticked boxes of that name, wherever they are.
+  for (const count of document.querySelectorAll('[data-picked]')) {
+    const form = count.closest('form');
+    const show = () => {
+      const n = [...form.elements].filter((box) => box.name === count.dataset.picked && box.checked).length;
+      const text = count.dataset.text.replace('{n}', String(n));
+      if (count.textContent !== text) count.textContent = text; // else it is read out again
+    };
+    show();
+    count.hidden = false;
+    document.addEventListener('change', show);
+    window.addEventListener('pageshow', show); // Back brings the ticks back
+  }
+
   // <textarea data-enter-send>: Enter sends the form, Shift+Enter adds a new
   // line. Enter that finishes a word in an input method (Thai, Japanese, ...)
   // is left alone, and an empty box with no file chosen does not send.

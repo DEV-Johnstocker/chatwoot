@@ -1,7 +1,10 @@
 package admin
 
 import (
+	"bytes"
+	"errors"
 	"html"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -9,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -355,6 +359,7 @@ func TestApp_InventoryActions(t *testing.T) {
 		"propose":         {people.RoleTeam: yes, people.RoleOwner: no, people.RoleStaff: yes},
 		"confirm":         {people.RoleTeam: yes, people.RoleOwner: yes, people.RoleStaff: no},
 		"reject":          {people.RoleTeam: yes, people.RoleOwner: yes, people.RoleStaff: no},
+		"withdraw":        {people.RoleTeam: yes, people.RoleOwner: yes, people.RoleStaff: yes},
 		"add_collection":  {people.RoleTeam: yes, people.RoleOwner: no, people.RoleStaff: no},
 		"edit_collection": {people.RoleTeam: yes, people.RoleOwner: no, people.RoleStaff: no},
 		"preview":         {people.RoleTeam: yes, people.RoleOwner: no, people.RoleStaff: no},
@@ -374,6 +379,9 @@ func TestApp_InventoryActions(t *testing.T) {
 				form := inventoryForm(action)
 				if action == "propose" {
 					e.inv.proposals = nil
+				}
+				if action == "withdraw" {
+					e.inv.proposals[0].ProposedBy = p.Email
 				}
 
 				// Act
@@ -401,7 +409,7 @@ func TestApp_InventoryActions(t *testing.T) {
 			t.Errorf("%s may not view", role)
 		}
 	}
-	for _, action := range []string{"view", "status", "propose", "confirm", "reject", "import"} {
+	for _, action := range []string{"view", "status", "propose", "confirm", "reject", "withdraw", "import"} {
 		if mayInventory("auditor", action) || mayInventory("", action) {
 			t.Errorf("an unknown role may %s", action)
 		}
@@ -665,5 +673,176 @@ func TestApp_NoTickColumnWithoutStatusRight(t *testing.T) {
 			}
 			wantText(t, rec, http.StatusOK, want)
 		})
+	}
+}
+
+func TestApp_StaffWithdrawTheirOwnProposal(t *testing.T) {
+	// Arrange
+	e := newAppEnv(t)
+	log := &memHistory{}
+	e.h.Events = log
+	staff := e.member("staff@example.com", people.RoleStaff, 3)
+	e.inv.proposals[0].ProposedBy = "Staff@Example.com"
+
+	// Act
+	list := e.open(t, staff, page("/admin/inventory")).Body.String()
+	rec := e.open(t, staff, submit("/admin/inventory", inventoryForm("withdraw")...))
+	done := e.open(t, staff, page(rec.Header().Get("Location")))
+
+	// Assert: they are offered this and neither of the owner's two answers.
+	if !strings.Contains(list, `name="action" value="withdraw"`) || strings.Contains(list, `value="reject"`) || strings.Contains(list, `value="confirm"`) {
+		t.Fatal("wrong buttons for the proposer")
+	}
+	if rec.Code != http.StatusSeeOther || e.inv.proposals[0].Status != inventory.ProposalRejected || e.inv.items[0].PriceBaht != 990000 {
+		t.Fatalf("code %d, %+v, price %d", rec.Code, e.inv.proposals[0], e.inv.items[0].PriceBaht)
+	}
+	wantText(t, done, http.StatusOK, "Price change withdrawn. The price stays as it was.")
+	if got := log.actions(); !slices.Equal(got, []string{"inventory price withdrawn"}) {
+		t.Fatalf("history %v", got)
+	}
+}
+
+func TestApp_WithdrawRefused(t *testing.T) {
+	for name, c := range map[string]struct {
+		action   string
+		proposer string
+		status   inventory.ProposalStatus
+		account  int64 // of the person asking
+		formAcct string
+		code     int
+		want     string
+	}{
+		"another staff member's": {"withdraw", "other@example.com", inventory.ProposalPending, 3, "3", http.StatusUnprocessableEntity, "Only the person who proposed this price change can withdraw it."},
+		"already decided":        {"withdraw", "staff@example.com", inventory.ProposalConfirmed, 3, "3", http.StatusUnprocessableEntity, "Someone already decided this price change."},
+		"from another business":  {"withdraw", "staff@example.com", inventory.ProposalPending, 4, "4", http.StatusUnprocessableEntity, "That no longer exists."},
+		"reject their own":       {"reject", "staff@example.com", inventory.ProposalPending, 3, "3", http.StatusForbidden, "Your role cannot do this."},
+	} {
+		t.Run(name, func(t *testing.T) {
+			// Arrange
+			e := newAppEnv(t)
+			log := &memHistory{}
+			e.h.Events = log
+			staff := e.member("staff@example.com", people.RoleStaff, c.account)
+			e.inv.proposals[0].ProposedBy, e.inv.proposals[0].Status = c.proposer, c.status
+			before := e.inv.proposals[0]
+			form := inventoryForm(c.action)
+			form[slices.Index(form, "account")+1] = c.formAcct
+
+			// Act
+			rec := e.open(t, staff, submit("/admin/inventory", form...))
+
+			// Assert
+			wantText(t, rec, c.code, c.want)
+			if len(e.inv.writes) != 0 || e.inv.proposals[0].Status != before.Status || e.inv.items[0].PriceBaht != 990000 || len(log.entries) != 0 {
+				t.Fatalf("a refused request changed something: %v %+v", e.inv.writes, e.inv.proposals[0])
+			}
+		})
+	}
+}
+
+func TestApp_StaffAreNotOfferedToWithdrawAnothers(t *testing.T) {
+	// Arrange
+	e := newAppEnv(t)
+	staff := e.member("staff@example.com", people.RoleStaff, 3)
+
+	// Act
+	body := e.open(t, staff, page("/admin/inventory")).Body.String()
+
+	// Assert
+	if !strings.Contains(body, "Price changes waiting") || strings.Contains(body, `value="withdraw"`) {
+		t.Fatal("the button is offered for another person's proposal")
+	}
+}
+
+// teamNames are the ways a change that was not a client's can be stored.
+var teamNames = []string{"team@example.com", "Access.Owner@example.com", "admin password", "left@example.com", "import"}
+
+// namesEnv has one item and one pending proposal for each of teamNames.
+func namesEnv(t *testing.T) (*appEnv, *peopletest.Person) {
+	t.Helper()
+	e := newAppEnv(t)
+	team, _ := e.enrolled("team@example.com")
+	base := e.inv.items[0]
+	e.inv.items, e.inv.proposals = nil, nil
+	for i, name := range append([]string{"Mate@example.com", "gone@example.com"}, teamNames...) {
+		it := base
+		it.ID, it.Code, it.UpdatedBy = int64(100+i), "N-"+strconv.Itoa(i), name
+		e.inv.items = append(e.inv.items, it)
+		e.inv.proposals = append(e.inv.proposals, inventory.Proposal{ID: int64(i + 1), AccountID: 3, ItemID: it.ID, ItemCode: it.Code,
+			OldPrice: 990000, NewPrice: 1000000, ProposedBy: name, Status: inventory.ProposalPending})
+	}
+	e.member("mate@example.com", people.RoleOwner, 3)
+	e.member("gone@example.com", people.RoleStaff, 3).Disabled = true
+	return e, team
+}
+
+func TestApp_ClientNeverSeesATeamEmail(t *testing.T) {
+	// Arrange
+	e, _ := namesEnv(t)
+	staff := e.member("staff@example.com", people.RoleStaff, 3)
+	thai := page("/admin/inventory")
+	thai.AddCookie(&http.Cookie{Name: "admin_lang", Value: "th"})
+
+	// Act: the page, the page after a refusal, and the page in Thai.
+	open := e.open(t, staff, page("/admin/inventory"))
+	refused := e.open(t, staff, submit("/admin/inventory", inventoryForm("withdraw")...))
+	inThai := e.open(t, staff, thai)
+
+	// Assert
+	for name, rec := range map[string]*httptest.ResponseRecorder{"page": open, "refused": refused, "thai": inThai} {
+		body := strings.ToLower(rec.Body.String())
+		for _, secret := range []string{"team@example.com", "access.owner@", "admin password", "left@example.com"} {
+			if strings.Contains(body, secret) {
+				t.Errorf("%s: a client sees %q", name, secret)
+			}
+		}
+		if !strings.Contains(body, "mate@example.com") || !strings.Contains(body, "gone@example.com") {
+			t.Errorf("%s: a client person's email is missing", name)
+		}
+	}
+	// Four of teamNames as "Last change"; "import" is no person.
+	if n := strings.Count(open.Body.String(), `<span class="who">Pronto team</span>`); n != 4 {
+		t.Errorf("%d rows say Pronto team, want 4", n)
+	}
+	if n := strings.Count(open.Body.String(), "Proposed by Pronto team, "); n != 4 {
+		t.Errorf("%d proposals say Pronto team, want 4", n)
+	}
+	wantText(t, open, http.StatusOK, `<span class="who">import</span>`)
+	wantText(t, inThai, http.StatusOK, `<span class="who">ทีม Pronto</span>`)
+}
+
+func TestApp_NamesLeftOutWhenPeopleCannotBeRead(t *testing.T) {
+	// Arrange
+	e, _ := namesEnv(t)
+	var log bytes.Buffer
+	e.h.Logger = slog.New(slog.NewTextHandler(&log, nil))
+	staff := e.member("staff@example.com", people.RoleStaff, 3)
+	e.db.EmailsErr = errors.New("database gone")
+
+	// Act
+	rec := e.open(t, staff, page("/admin/inventory"))
+
+	// Assert
+	wantText(t, rec, http.StatusOK, "N-0", `<span class="who"></span>`)
+	for _, name := range append([]string{"mate@example.com", "gone@example.com", "Pronto team, "}, teamNames[:4]...) {
+		if strings.Contains(rec.Body.String(), name) {
+			t.Errorf("the page shows %q", name)
+		}
+	}
+	if !strings.Contains(log.String(), "account_id=3") || strings.Contains(log.String(), "@") {
+		t.Fatalf("log: %s", log.String())
+	}
+}
+
+func TestAdmin_InventoryStillShowsEveryName(t *testing.T) {
+	// Arrange
+	e, p := namesEnv(t)
+
+	// Act
+	rec := e.do(signed(page("/admin/inventory?account=3"), e.session(t, p, true)))
+
+	// Assert
+	for _, name := range append([]string{"Mate@example.com"}, teamNames...) {
+		wantText(t, rec, http.StatusOK, `<span class="who">`+name+`</span>`, "Proposed by "+name+", ")
 	}
 }

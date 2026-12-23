@@ -14,8 +14,10 @@ import (
 	"context"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -33,6 +35,7 @@ type InventoryBook interface {
 	Propose(ctx context.Context, acct, itemID, newPrice int64, note, actor string) (inventory.Proposal, error)
 	Confirm(ctx context.Context, acct, id int64, actor string) error
 	Reject(ctx context.Context, acct, id int64, actor string) error
+	Withdraw(ctx context.Context, acct, id int64, actor string) error
 	Proposals(ctx context.Context, acct int64, st inventory.ProposalStatus) ([]inventory.Proposal, error)
 	Import(ctx context.Context, acct, collectionID int64, list []inventory.Item, actor string) (inventory.ImportResult, error)
 }
@@ -45,6 +48,8 @@ const (
 	// maxPreviewProblems caps the bad rows listed; the count says the rest.
 	maxPreviewProblems = 50
 	invPath            = "/admin/inventory"
+	// importActor is stored for items loaded by a script, not by a person.
+	importActor = "import"
 )
 
 type invOption struct {
@@ -95,7 +100,7 @@ type proposalRow struct {
 	Note   string
 	By     string
 	At     string
-	Mine   bool // proposed by the person viewing: they cannot confirm it
+	Mine   bool // proposed by the person viewing: they cannot confirm it, only withdraw it
 }
 
 type previewRow struct {
@@ -263,6 +268,8 @@ func invDone(lang string, q url.Values, w inventory.Words) string {
 		return tr(lang, "Price change confirmed. The bot quotes the new price from the next message.")
 	case "rejected":
 		return tr(lang, "Price change rejected. The price stays as it was.")
+	case "withdrawn":
+		return tr(lang, "Price change withdrawn. The price stays as it was.")
 	case "imported":
 		return tr(lang, "Imported %d %s.", n, count)
 	}
@@ -416,8 +423,38 @@ func (h *Handler) loadInventory(r *http.Request, acct int64, f invFilter) invDat
 		h.Logger.Error("list price changes", "account_id", acct, "error", err)
 		data.Error = unread
 	}
-	h.fillInventory(lang, &data, f, items, pending)
+	h.fillInventory(lang, &data, f, items, pending, h.nameFor(r, acct, items, pending))
 	return data
+}
+
+// nameFor says how the page writes who changed or proposed something. The team
+// sees what is stored. A client sees the email of a client person only: anyone
+// else, known to us or not, is "Pronto team", so an email of ours never
+// reaches their browser. When we cannot tell, the name is left out.
+func (h *Handler) nameFor(r *http.Request, acct int64, items []inventory.Item, pending []inventory.Proposal) func(string) string {
+	if _, ok := clientOf(r); !ok {
+		return func(name string) string { return name }
+	}
+	key := func(name string) string { return strings.ToLower(strings.TrimSpace(name)) }
+	seen := map[string]bool{}
+	for _, it := range items {
+		seen[key(it.UpdatedBy)] = true
+	}
+	for _, pr := range pending {
+		seen[key(pr.ProposedBy)] = true
+	}
+	clients, err := h.People.Store.ClientEmails(r.Context(), slices.Collect(maps.Keys(seen)))
+	if err != nil {
+		h.Logger.Error("inventory: names not read", "account_id", acct, "error", err)
+		return func(string) string { return "" }
+	}
+	team := tr(langOf(r), "Pronto team")
+	return func(name string) string {
+		if name == "" || name == importActor || slices.Contains(clients, key(name)) {
+			return name
+		}
+		return team
+	}
 }
 
 // detailLine joins an item's details for the table: "Facing: North · Year: 2019".
@@ -430,7 +467,7 @@ func detailLine(ds []inventory.Detail) string {
 }
 
 // fillInventory builds the summary, chips, rows and waiting changes.
-func (h *Handler) fillInventory(lang string, data *invData, f invFilter, list []inventory.Item, pending []inventory.Proposal) {
+func (h *Handler) fillInventory(lang string, data *invData, f invFilter, list []inventory.Item, pending []inventory.Proposal, name func(string) string) {
 	acct := data.AccountID
 	words := data.Collection.Words()
 	counts := map[inventory.Status]int{}
@@ -475,7 +512,7 @@ func (h *Handler) fillInventory(lang string, data *invData, f invFilter, list []
 		waiting[pr.ItemID] = pr.NewPrice
 		data.Pending = append(data.Pending, proposalRow{ID: pr.ID, Label: words.Item.Name(lang) + " " + pr.ItemCode,
 			Old: wholeBaht(pr.OldPrice), New: wholeBaht(pr.NewPrice), Change: priceChange(pr.OldPrice, pr.NewPrice), Note: pr.Note,
-			By: pr.ProposedBy, At: h.stampIn(lang, pr.ProposedAt),
+			By: name(pr.ProposedBy), At: h.stampIn(lang, pr.ProposedAt),
 			Mine: strings.EqualFold(strings.TrimSpace(pr.ProposedBy), strings.TrimSpace(data.Me))})
 	}
 	data.Filtered = f.Group != "" || f.Status != ""
@@ -485,7 +522,7 @@ func (h *Handler) fillInventory(lang string, data *invData, f invFilter, list []
 			continue
 		}
 		row := invRow{ID: it.ID, Code: it.Code, Group: it.Group, Details: detailLine(it.Details), Price: wholeBaht(it.PriceBaht),
-			Status: it.Status, StatusLabel: words.StatusLabel(it.Status, lang), ChangedBy: it.UpdatedBy, ChangedAt: h.stampIn(lang, it.UpdatedAt)}
+			Status: it.Status, StatusLabel: words.StatusLabel(it.Status, lang), ChangedBy: name(it.UpdatedBy), ChangedAt: h.stampIn(lang, it.UpdatedAt)}
 		if it.Size > 0 {
 			row.Size = sizeText(it.Size)
 		}
@@ -576,7 +613,7 @@ func (h *Handler) submitInventory(w http.ResponseWriter, r *http.Request) {
 		h.invSetStatus(w, r, acct, f)
 	case "propose":
 		h.invPropose(w, r, acct, f)
-	case "confirm", "reject":
+	case "confirm", "reject", "withdraw":
 		h.invDecide(w, r, acct, f)
 	case "preview":
 		h.invPreview(w, r, acct, f)
@@ -760,24 +797,29 @@ func (h *Handler) invDecide(w http.ResponseWriter, r *http.Request, acct int64, 
 		return
 	}
 	action := r.FormValue("action")
-	if action == "confirm" && actor(r) == sharedActor {
+	if action != "reject" && actor(r) == sharedActor {
 		// The shared password names no person, so it cannot be the second
 		// person: someone could propose with their email and confirm with it.
+		// Nor can it be the person who proposed.
 		h.invFailed(w, r, f, tr(langOf(r), "Price changes need someone signed in with their own email, not the shared admin password."), nil)
 		return
 	}
-	if action == "confirm" {
-		err = h.Inventory.Confirm(r.Context(), acct, id, actor(r))
-	} else {
-		err = h.Inventory.Reject(r.Context(), acct, id, actor(r))
+	var done string
+	switch action {
+	case "confirm":
+		done, err = "confirmed", h.Inventory.Confirm(r.Context(), acct, id, actor(r))
+	case "withdraw":
+		done, err = "withdrawn", h.Inventory.Withdraw(r.Context(), acct, id, actor(r))
+	default:
+		done, err = "rejected", h.Inventory.Reject(r.Context(), acct, id, actor(r))
 	}
 	if err != nil {
 		h.Logger.Warn("decide price failed", "account_id", acct, "action", action, "error", err)
 		h.invFailed(w, r, f, invError(langOf(r), h.formWords(r, acct, f), err), nil)
 		return
 	}
-	h.record(r, acct, "inventory price "+action+"ed", "proposal "+strconv.FormatInt(id, 10), nil)
-	h.invDoneRedirect(w, r, acct, f, action+"ed", 0)
+	h.record(r, acct, "inventory price "+done, "proposal "+strconv.FormatInt(id, 10), nil)
+	h.invDoneRedirect(w, r, acct, f, done, 0)
 }
 
 // invUpload reads the CSV from the file field (preview) or the carried text
@@ -956,6 +998,8 @@ func invError(lang string, w inventory.Words, err error) string {
 		return tr(lang, "Adding %s once the business has items needs someone signed in with their own email, not the shared admin password. Only the very first import may use it.", inEN(lang, w.Item.Plural(lang)))
 	case errors.Is(err, inventory.ErrOwnProposal):
 		return tr(lang, "You proposed this price change, so someone else must confirm it.")
+	case errors.Is(err, inventory.ErrNotYours):
+		return tr(lang, "Only the person who proposed this price change can withdraw it.")
 	case errors.Is(err, inventory.ErrOpenProposal):
 		return tr(lang, "This %s already has a price change waiting. Confirm or reject it first.", item)
 	case errors.Is(err, inventory.ErrStale):

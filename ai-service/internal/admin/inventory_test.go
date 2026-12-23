@@ -156,6 +156,16 @@ func (f *fakeInventory) Reject(_ context.Context, acct, id int64, actor string) 
 	return f.decide(acct, id, actor, false)
 }
 
+func (f *fakeInventory) Withdraw(_ context.Context, acct, id int64, actor string) error {
+	f.calls++
+	for _, pr := range f.proposals {
+		if pr.AccountID == acct && pr.ID == id && pr.Status == inventory.ProposalPending && !strings.EqualFold(pr.ProposedBy, actor) {
+			return inventory.ErrNotYours
+		}
+	}
+	return f.decide(acct, id, actor, false)
+}
+
 func (f *fakeInventory) Proposals(_ context.Context, acct int64, st inventory.ProposalStatus) ([]inventory.Proposal, error) {
 	f.calls++
 	var out []inventory.Proposal
@@ -1070,5 +1080,63 @@ func TestInventory_SharedPasswordImportsOnlyForANewBusiness(t *testing.T) {
 	}
 	if first.Code != http.StatusSeeOther || signed.Code != http.StatusSeeOther || len(fi.imported) != 2 {
 		t.Fatalf("first %d signed %d imported %d", first.Code, signed.Code, len(fi.imported))
+	}
+}
+
+func TestInventory_SharedPasswordCannotWithdraw(t *testing.T) {
+	// Arrange
+	fp := sampleInventory()
+	fp.proposals = []inventory.Proposal{{ID: 1, AccountID: 3, ItemID: 10, ItemCode: "115-01", OldPrice: 990000, NewPrice: 1, ProposedBy: "owner@example.com", Status: inventory.ProposalPending}}
+	mux := invEnv(t, fp)
+
+	// Act
+	rec := serve(mux, invPost(url.Values{"action": {"withdraw"}, "account": {"3"}, "collection": {"1"}, "proposal": {"1"}}))
+
+	// Assert
+	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "not the shared admin password") {
+		t.Fatalf("code %d", rec.Code)
+	}
+	if fp.proposals[0].Status != inventory.ProposalPending || len(fp.writes) != 0 {
+		t.Fatal("a refused withdrawal changed something")
+	}
+}
+
+func TestInventory_OwnProposalOffersWithdrawAnothersReject(t *testing.T) {
+	// Arrange
+	fp := sampleInventory()
+	for i, by := range []string{"me@example.com", "other@example.com"} {
+		fp.proposals = append(fp.proposals, inventory.Proposal{ID: int64(i + 1), AccountID: 3, ItemID: int64(10 + i), ItemCode: "115", OldPrice: 990000, NewPrice: 1, ProposedBy: by, Status: inventory.ProposalPending})
+	}
+	mux := invEnv(t, fp)
+
+	// Act
+	body := serve(mux, as(gapGet("/admin/inventory?account=3&collection=1"), "me@example.com")).Body.String()
+
+	// Assert
+	rows := strings.Split(body, `<div class="change-row">`)
+	if len(rows) != 3 {
+		t.Fatalf("%d rows", len(rows)-1)
+	}
+	for i, want := range []struct{ has, hasNot string }{{`value="withdraw"`, `value="reject"`}, {`value="reject"`, `value="withdraw"`}} {
+		if !strings.Contains(rows[i+1], want.has) || strings.Contains(rows[i+1], want.hasNot) {
+			t.Errorf("proposal %d: want %s and not %s", i+1, want.has, want.hasNot)
+		}
+	}
+}
+
+// The count is empty and hidden until the script fills it in, and the button
+// works without a tick, so the usual message can say what is missing.
+func TestInventory_StatusBarCountsWithScriptOnly(t *testing.T) {
+	// Arrange
+	mux := invEnv(t, sampleInventory())
+
+	// Act
+	body := serve(mux, gapGet("/admin/inventory?account=3&collection=1")).Body.String()
+
+	// Assert
+	bar := body[strings.Index(body, `<form id="bulk"`):]
+	bar = bar[:strings.Index(bar, "</form>")]
+	if !strings.Contains(bar, `<p class="picked" role="status" data-picked="item" data-text="{n} selected" hidden></p>`) || strings.Contains(bar, "disabled") {
+		t.Fatalf("bar: %s", bar)
 	}
 }

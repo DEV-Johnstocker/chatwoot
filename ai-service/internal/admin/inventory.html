@@ -30,7 +30,14 @@
   .bulk-bar select { width: auto; min-width: 160px; }
   .pick-hit { margin: 0; }
   .client .pick-hit { display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; margin: -8px 0; cursor: pointer; }
-  .bulk-bar .hint { flex-basis: 100%; margin: 0; }
+  /* The bar stays in view while the items scroll. A keyboard user's item must
+     not end up behind it, so the items keep the bar's height clear. */
+  .pick-area { display: flex; flex-direction: column; --bar: 104px; }
+  .pick-area .bulk-bar { position: sticky; top: 0; z-index: 4; }
+  .pick-area table.items :is(input, summary, button) { scroll-margin: var(--bar) 0 16px; }
+  .bulk-bar .unsaved-note { display: none; } /* the count says it */
+  .picked { margin: 0; min-height: 44px; display: flex; align-items: center; font-weight: 600; font-variant-numeric: tabular-nums; }
+  @media (max-width: 860px) { .pick-area .bulk-bar { top: 56px; } }
   table.items td.num, table.items th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
   table.items td.pick { width: 1%; }
   table.items td.pick input { width: 20px; height: 20px; min-height: 0; margin: 0; }
@@ -66,8 +73,19 @@
     table.items.no-pick td.item-status { grid-column: 2; }
     table.items.no-pick td:not(.item-code):not(.item-status) { grid-column: 1 / 3; }
     .change-row { grid-template-columns: 1fr; }
-    .bulk-bar select, .bulk-bar button { width: 100%; }
+    /* On a phone the bar is within reach of the thumb. It comes after the
+       items, so at the end of the list it sits below the last one. */
+    .pick-area .bulk-bar { order: 1; top: auto; bottom: 0; margin: 0; padding: 8px 12px; gap: 4px 8px; align-items: center; }
+    .pick-area table.items :is(input, summary, button) { scroll-margin: 16px 0 calc(var(--bar) + 24px); }
+    /* Two short lines: what it does and the count, then the two controls. */
+    .bulk-bar > div { display: contents; }
+    .bulk-bar label { flex: 1 1 auto; }
+    .bulk-bar select { order: 2; flex: 1 1 130px; width: auto; min-width: 0; padding-inline: 8px; }
+    .bulk-bar button { order: 3; }
+    .picked { order: 1; min-height: 0; font-size: .9rem; }
   }
+  /* A phone held sideways has no room to give away. */
+  @media (max-height: 480px) { .pick-area .bulk-bar { position: static; } }
 </style>
 </head>
 <body{{if client}} class="client"{{end}}>
@@ -168,15 +186,17 @@
       <div>
         <strong>{{.Label}}</strong>
         <span class="prices"><s>{{.Old}}</s> → <strong>{{.New}}</strong> <span class="hint">{{.Change}}</span></span>
-        <span class="who">{{T "Proposed by %s, %s" .By .At}}{{with .Note}} · “{{.}}”{{end}}</span>
+        <span class="who">{{if .By}}{{T "Proposed by %s, %s" .By .At}}{{else}}{{T "Proposed %s" .At}}{{end}}{{with .Note}} · “{{.}}”{{end}}</span>
       </div>
-      {{if or ($.May "confirm") ($.May "reject")}}
+      {{$own := and .Mine (not $.SharedPass)}}
+      {{if or ($.May "confirm") ($.May "reject") (and $own ($.May "withdraw"))}}
       <div class="acts">
         <form method="post" action="/admin/inventory">
           {{template "inv-view-fields" $}}
           <input type="hidden" name="proposal" value="{{.ID}}">
           {{if $.May "confirm"}}<button type="submit" name="action" value="confirm" class="primary"{{if or .Mine $.SharedPass}} disabled aria-describedby="mine-{{.ID}}"{{end}}>{{T "Confirm"}}<span class="visually-hidden">: {{.Label}}</span></button>{{end}}
-          {{if $.May "reject"}}<button type="submit" name="action" value="reject">{{if .Mine}}{{T "Withdraw"}}{{else}}{{T "Reject"}}{{end}}<span class="visually-hidden">: {{.Label}}</span></button>{{end}}
+          {{if $own}}{{if $.May "withdraw"}}<button type="submit" name="action" value="withdraw">{{T "Withdraw"}}<span class="visually-hidden">: {{.Label}}</span></button>{{end}}
+          {{else if $.May "reject"}}<button type="submit" name="action" value="reject">{{T "Reject"}}<span class="visually-hidden">: {{.Label}}</span></button>{{end}}
         </form>
       </div>
       {{end}}
@@ -193,19 +213,21 @@
     {{else if not .Rows}}
     <p class="empty">{{.W.NoMatch}} <a href="{{.AllURL}}">{{.W.ShowAll}}</a></p>
     {{else}}
+    <div class="pick-area">
     {{if .May "status"}}
+    <p class="hint" id="tick-hint">{{.W.TickHint}}</p>
     <form id="bulk" method="post" action="/admin/inventory" class="bulk-bar">
       {{template "inv-view-fields" .}}
       <input type="hidden" name="action" value="status">
       <div>
         <label for="bulk-status">{{.W.ChangeTicked}}</label>
-        <select id="bulk-status" name="status" required>
+        <select id="bulk-status" name="status" required aria-describedby="tick-hint">
           <option value="">{{T "Choose a status"}}</option>
           {{range .Statuses}}<option value="{{.Value}}">{{.Label}}</option>{{end}}
         </select>
       </div>
       <button type="submit" class="primary">{{T "Change status"}}</button>
-      <p class="hint">{{.W.TickHint}}</p>
+      <p class="picked" role="status" data-picked="item" data-text="{{T "{n} selected"}}" hidden></p>
     </form>
     {{end}}
     {{if .SharedPass}}<p class="hint shared-note">{{T "Price changes need someone signed in with their own email, not the shared admin password."}}</p>{{end}}
@@ -249,6 +271,7 @@
       {{end}}
       </tbody>
     </table>
+    </div>
     {{end}}
   </section>
 

@@ -132,6 +132,7 @@ var inventoryRoles = map[string][]people.Role{
 	"propose":         teamAndStaff,
 	"confirm":         teamAndOwner,
 	"reject":          teamAndOwner,
+	"withdraw":        {people.RoleTeam, people.RoleOwner, people.RoleStaff}, // one's own only: inventory.Withdraw
 	"add_collection":  teamOnly,
 	"edit_collection": teamOnly,
 	"preview":         teamOnly,

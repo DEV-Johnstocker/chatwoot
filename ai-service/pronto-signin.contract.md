@@ -18,6 +18,10 @@ Decisions: `docs/decisions.md` ("Sign-in"). Production steps:
 
 Roles: `team`, `client_owner`, `client_staff`. One email has one role.
 
+The pages work without script. `admin.js` adds Copy, Show password and the
+"2 selected" count; it holds nothing private, so with sign-in on it is served
+without signing in, on both addresses.
+
 Off until `PRONTO_SECRET_KEY` and `DATABASE_URL` are both set: `/admin` then
 behaves as before, and `/admin/team` and the sign-in pages do not exist.
 
@@ -50,7 +54,11 @@ docker build -t chatwoot-ai-service:dev .
 | Refusals at sign-in do not tell who has an account | `TestSignIn_SameAnswerForEveryFailure`, `TestForgot_Silent` |
 | Code guessing is bounded per session and per person | `TestCode_FiveTries`, `TestCode_TwentyWrongAnHour` |
 | The shared password makes only the first team person, also with two requests at once | `TestTeam_SharedPasswordRefused`, `TestTeam_SharedPasswordCannotMakeTwoAtOnce` |
-| Logs carry ids only | `TestLogs_NoSecrets` |
+| Logs carry ids only | `TestLogs_NoSecrets`, `TestSignIn_SetupLeavesNoSecretInTheLog` |
+| The QR code is that person's own link, drawn inside a page that is not stored | `TestSignIn_SetupQRCodeIsThisSessionsLink` |
+| Only a working invitation link says what it is to | `TestWelcome_SaysWhatTheInvitationIsTo`, `TestWelcome_OnlyAWorkingInvitationSaysAnything` |
+| Client staff withdraw their own waiting proposal and nothing else | `TestApp_StaffWithdrawTheirOwnProposal`, `TestApp_WithdrawRefused`, `TestPostgres_WithdrawRefusedChangesNothing` |
+| No email but a client person's reaches the client address | `TestApp_ClientNeverSeesATeamEmail`, `TestApp_NamesLeftOutWhenPeopleCannotBeRead` |
 
 Manual, on STAGING after `deploy/README.md` steps 1–6: invite a client owner
 and client staff, sign in as each on the client address at 1280 px and
@@ -102,6 +110,11 @@ required variables and none of the sign-in ones: exit 0, the sign-in variables
 empty, ports 8080 and 8090 exposed, only 8080 published (loopback).
 `MAIL_FROM` resolves to Chatwoot's `MAILER_SENDER_EMAIL` when unset, to
 itself when set, and to nothing on STAGING with neither.
+
+Page improvements, same day, LOCAL: the built program in Chrome at 1280 and
+390 px, light and dark. macOS's own QR reader read the code on the set-up page
+as exactly its link; the key copied without spaces and the backup codes as ten
+lines; with the keyboard, no item was hidden behind the status bar.
 
 Not verified: real email delivery, the tunnel hostname, and anything on
 STAGING or PRODUCTION.
