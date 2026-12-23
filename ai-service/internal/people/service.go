@@ -51,7 +51,8 @@ const (
 	// mailTimeout bounds sending, and the whole of Forgot.
 	mailTimeout = 30 * time.Second
 
-	sessionCodeTries  = 5  // wrong codes before a session ends
+	sessionCodeTries = 5 // wrong codes before a session ends
+	// Both count in fixed hours, not a rolling one.
 	hourlyWrongCodes  = 20 // wrong codes per person, across sessions
 	hourlyResetEmails = 3  // reset emails per person
 )
@@ -362,6 +363,8 @@ func (s *Service) FinishCodeSetup(ctx context.Context, token, code string) (newT
 	// else's.
 	backup, hashes := NewBackupCodes()
 	if err := s.Store.SaveBackupCodes(ctx, p.ID, hashes); err != nil {
+		// The app is confirmed by now, so this person has no backup codes.
+		s.log().Error("backup codes not saved", "user_id", p.ID)
 		return "", nil, err
 	}
 	newToken, err = s.upgrade(ctx, old)
@@ -440,6 +443,21 @@ func (s *Service) Forgot(ctx context.Context, email string, side Side) {
 		defer cancel()
 		s.sendReset(ctx, email, side)
 	})
+}
+
+// Close waits for the mail Forgot is still sending, until ctx ends.
+func (s *Service) Close(ctx context.Context) error {
+	done := make(chan struct{})
+	go func() {
+		s.background.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func (s *Service) sendReset(ctx context.Context, email string, side Side) {

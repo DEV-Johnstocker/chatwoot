@@ -70,11 +70,11 @@ func (m SMTP) deliver(ctx context.Context, implicit bool, from, to string, msg [
 	if err != nil {
 		return "address", err
 	}
-	config := &tls.Config{}
+	config := &tls.Config{MinVersion: tls.VersionTLS12}
 	if m.tlsConfig != nil {
 		config = m.tlsConfig.Clone()
 	}
-	config.ServerName, config.MinVersion = host, tls.VersionTLS12
+	config.ServerName, config.MinVersion = host, tls.VersionTLS12 // also over a test's config
 
 	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", m.Addr)
 	if err != nil {

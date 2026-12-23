@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"maps"
 	"net/url"
@@ -25,7 +26,8 @@ type memStore struct {
 	sessions  map[[32]byte]*memSession
 	links     map[[32]byte]*memLink
 	totpReads int
-	ended     int // calls to EndSession
+	ended     int   // calls to EndSession
+	noBackup  error // SaveBackupCodes fails with it
 }
 
 type memPerson struct {
@@ -248,6 +250,9 @@ func (m *memStore) AcceptTOTPStep(_ context.Context, id, step int64) (bool, erro
 func (m *memStore) SaveBackupCodes(_ context.Context, id int64, hashes [][32]byte) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.noBackup != nil {
+		return m.noBackup
+	}
 	p := m.people[id]
 	p.backup = map[[32]byte]bool{}
 	for _, h := range hashes {
@@ -523,10 +528,18 @@ func TestCode_FiveTries(t *testing.T) {
 	_, secret := f.enrolled("team@example.com")
 	token := f.signedIn(t, "team@example.com", SideTeam).Token
 
+	// Six plain digits that are none of the codes accepted now.
+	step := f.clock.Unix() / totpStepSeconds
+	valid := []string{totpCode(secret, step-1), totpCode(secret, step), totpCode(secret, step+1)}
+	digits := "000000"
+	for n := 1; slices.Contains(valid, digits); n++ {
+		digits = fmt.Sprintf("%06d", n)
+	}
+
 	// Act
 	var errs []error
-	for range 5 {
-		_, err := f.Code(ctx, token, wrongCode)
+	for _, code := range []string{digits, wrongCode, digits, wrongCode, digits} {
+		_, err := f.Code(ctx, token, code)
 		errs = append(errs, err)
 	}
 	after, errRight := f.Code(ctx, token, f.appCode(secret))
@@ -814,6 +827,63 @@ func TestCodeSetup_Limits(t *testing.T) {
 	}
 	if !errors.Is(errRight, ErrTooManyCodes) || p.HasCode {
 		t.Fatalf("beyond the limit: %v", errRight)
+	}
+}
+
+func TestCodeSetup_BackupCodesNotSaved(t *testing.T) {
+	// Arrange
+	f := newFlows(t)
+	ctx := context.Background()
+	p := f.db.add("new@example.com", RoleTeam, goodPW)
+	token := f.signedIn(t, p.Email, SideTeam).Token
+	text, _, err := f.StartCodeSetup(ctx, token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.db.noBackup = errors.New("database gone")
+
+	// Act
+	done, backup, err := f.FinishCodeSetup(ctx, token, f.appCode(secretOf(t, text)))
+
+	// Assert: the person now has a code but no backup codes, so it is logged.
+	if err == nil || done != "" || backup != nil {
+		t.Fatalf("token=%q codes=%d err=%v", done, len(backup), err)
+	}
+	if log := f.log.String(); !strings.Contains(log, `"level":"ERROR","msg":"backup codes not saved","user_id":1}`) {
+		t.Fatalf("log: %s", log)
+	}
+}
+
+func TestClose_WaitsForBackgroundMail(t *testing.T) {
+	// Arrange: a reset email that is still being sent.
+	f := newFlows(t)
+	f.db.add("owner@example.com", RoleOwner, goodPW)
+	f.mail.block = make(chan struct{})
+	f.Forgot(context.Background(), "owner@example.com", SideClient)
+	over, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	// Act
+	early := f.Close(over)
+	close(f.mail.block)
+	err := f.Close(context.Background())
+
+	// Assert
+	if !errors.Is(early, context.Canceled) || err != nil || len(f.mail.sent) != 1 {
+		t.Fatalf("early=%v then=%v sent=%d", early, err, len(f.mail.sent))
+	}
+}
+
+func TestLimits_CountPerHour(t *testing.T) {
+	// Arrange
+	f := newFlows(t)
+
+	// Act
+	period := f.limits().Period
+
+	// Assert
+	if period != time.Hour {
+		t.Fatalf("period %v", period)
 	}
 }
 
