@@ -538,6 +538,38 @@ func TestHands_AskedAgainOnce(t *testing.T) {
 	}
 }
 
+// Setting somebody up in Chatwoot can wait long for another one who does it, and
+// that one needs turns too.
+func TestHands_AreWaitedForWithoutATurn(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		// Arrange: all the pool has is free, and Chatwoot refuses the first hands.
+		r, d, w := setup(mine)
+		d.Turns, r.deny = turns.New(3), 1
+		var free []bool
+		w.Hands = func(ctx context.Context, _ bool) (Hands, int64, error) {
+			var leave []func()
+			ok := true
+			for range 2 {
+				_, l, err := d.Turns.Enter(context.Background(), turns.Reply, time.Second)
+				leave, ok = append(leave, l), ok && err == nil
+			}
+			for _, l := range leave {
+				l()
+			}
+			free = append(free, ok)
+			return r, me, nil
+		}
+
+		// Act
+		err := d.Send(context.Background(), w, 42, reply("hello"))
+
+		// Assert
+		if err != nil || !slices.Equal(free, []bool{true, true}) || len(r.wrote) != 1 {
+			t.Fatalf("%v, both turns free: %v, wrote %q", err, free, r.wrote)
+		}
+	})
+}
+
 func TestSend_NothingWithoutTheStore(t *testing.T) {
 	// Arrange
 	r, d, who := setup(mine)

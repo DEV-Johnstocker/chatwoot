@@ -199,29 +199,31 @@ func (d *Desk) visit(ctx context.Context, w Who, chat int64, class turns.Class, 
 	if class == turns.Upload {
 		wait = fileWait
 	}
-	ctx, leave, err := d.Turns.Enter(turns.WithPerson(turns.InBusiness(ctx, w.Account), w.Person), class, wait)
-	if err != nil {
-		return v, err
+	ctx = turns.WithPerson(turns.InBusiness(ctx, w.Account), w.Person)
+	come := func(again bool) (in context.Context, leave func(), err error) {
+		// Without a turn: this can wait for another one who sets the person up in
+		// Chatwoot, and who needs turns for it.
+		if v.hands, v.me, err = w.Hands(ctx, again); err != nil {
+			return ctx, func() {}, err
+		}
+		if in, leave, err = d.Turns.Enter(ctx, class, wait); err != nil {
+			return in, leave, err
+		}
+		return in, leave, v.look(in)
+	}
+	in, leave, err := come(false)
+	if chatwoot.Why(err) == chatwoot.NotAllowed {
+		leave()
+		in, leave, err = come(true)
 	}
 	defer leave()
-	err = v.come(ctx, false)
-	if chatwoot.Why(err) == chatwoot.NotAllowed {
-		err = v.come(ctx, true)
-	}
 	if err != nil {
 		return v, err
 	}
 	if w.Limited && !v.chat.MaySee(v.me) {
 		return v, inbox.ErrNotFound
 	}
-	return v, do(ctx, v)
-}
-
-func (v *visit) come(ctx context.Context, again bool) (err error) {
-	if v.hands, v.me, err = v.who.Hands(ctx, again); err != nil {
-		return err
-	}
-	return v.look(ctx)
+	return v, do(in, v)
 }
 
 func (v *visit) look(ctx context.Context) (err error) {
