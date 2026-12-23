@@ -333,6 +333,8 @@ func saying(status int, text string) refusal {
 	return refusal{status: status, words: func(lang string, _ bool) string { return tr(lang, text) }}
 }
 
+const noTemplates = `A message cannot have "{{" in it, or "{" right before a percent sign. Put a space between the two signs and send it again. Nothing was sent.`
+
 // refusals are the ones that say the same for every chat.
 var refusals = []struct {
 	err error
@@ -347,6 +349,7 @@ var refusals = []struct {
 	{desk.ErrBusy, saying(http.StatusServiceUnavailable, "Somebody is busy with this chat right now. Nothing was sent. Try again in a moment.")},
 	{turns.ErrBusy, refusal{status: http.StatusServiceUnavailable, fault: true, words: failedWords}},
 	{desk.ErrEmpty, saying(http.StatusUnprocessableEntity, "Write a message or attach a file first.")},
+	{desk.ErrTemplate, saying(http.StatusUnprocessableEntity, noTemplates)},
 	{desk.ErrEmptyFile, saying(http.StatusUnprocessableEntity, emptyFile).ofFile()},
 	{identity.ErrNotAllowed, saying(http.StatusForbidden, identity.Reason(identity.ErrNotAllowed))},
 	{identity.ErrNotConnected, saying(http.StatusBadGateway, identity.Reason(identity.ErrNotConnected))},

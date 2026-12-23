@@ -10,6 +10,10 @@ package liquid
 
 import "strings"
 
+// Has reports whether s holds "{{" or "{%". What a person types is refused with
+// it rather than changed behind their back.
+func Has(s string) bool { return strings.Contains(s, "{{") || strings.Contains(s, "{%") }
+
 // Plain is s with a space after each brace that could begin a template: "{{"
 // becomes "{ {" and "{%" becomes "{ %". It stays readable and Chatwoot renders
 // it to exactly itself. Give it the finished text, because joining two

@@ -527,3 +527,36 @@ func TestTurns_WithoutOneNothingIsWritten(t *testing.T) {
 		}
 	})
 }
+
+// Chatwoot would run it (internal/liquid), so it is not asked for anything.
+func TestSend_NoTemplates(t *testing.T) {
+	file := &File{Name: "a", Type: "a/b", Size: 1, Body: strings.NewReader("a")}
+	for _, text := range []string{"Hi {{contact.name}}", "{% for i in (1..3) %}", "{{", "a {%", "{{{x}}}", "`{{x}}`"} {
+		for name, m := range map[string]Message{"reply": {Kind: Reply, Text: text}, "note": {Kind: Note, Text: text}, "caption": {Kind: Reply, Text: text, File: file}} {
+			// Arrange
+			r, d, who := setup(mine)
+			asked := false
+			who.Hands = func(context.Context, bool) (Hands, int64, error) { asked = true; return r, me, nil }
+
+			// Act
+			err := d.Send(context.Background(), who, 42, m)
+
+			// Assert
+			if !errors.Is(err, ErrTemplate) || asked || len(r.wrote) != 0 {
+				t.Errorf("%s %q: %v, asked %v, wrote %q", name, text, err, asked, r.wrote)
+			}
+		}
+	}
+	for _, text := range []string{"{name}", "{ {x}}", "50% {a} %}", "}}"} {
+		// Arrange
+		_, d, who := setup(mine)
+
+		// Act
+		err := d.Send(context.Background(), who, 42, reply(text))
+
+		// Assert
+		if err != nil {
+			t.Errorf("%q: %v", text, err)
+		}
+	}
+}

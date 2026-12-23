@@ -23,6 +23,7 @@ import (
 
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/chatwoot"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/inbox"
+	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/liquid"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/turns"
 )
 
@@ -41,6 +42,7 @@ var (
 	ErrEmptyFile  = errors.New("the file is empty")
 	ErrEmpty      = errors.New("nothing to send")
 	ErrKind       = errors.New("neither a reply nor a note")
+	ErrTemplate   = errors.New("the text could run as a template")
 	ErrAlready    = errors.New("this message was sent before")
 	ErrUnsure     = errors.New("nobody knows whether it was done")
 	ErrBusy       = errors.New("somebody else is busy with this chat")
@@ -406,6 +408,8 @@ func (m Message) check() error {
 		return ErrEmptyFile
 	case m.Text == "" && m.File == nil:
 		return ErrEmpty
+	case liquid.Has(m.Text):
+		return ErrTemplate
 	}
 	return nil
 }

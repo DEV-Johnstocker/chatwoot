@@ -19,6 +19,7 @@ import (
 	"strconv"
 
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/inbox"
+	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/liquid"
 )
 
 // InboxChat is a chat as the person sees it now, or inbox.ErrNotFound.
@@ -84,14 +85,14 @@ type OutgoingFile struct {
 // Post writes in a chat. It is asked once and never repeated here: Unsure says
 // whether Chatwoot may have the message although this failed. ctx bounds it.
 func (c *Client) Post(ctx context.Context, accountID, chatID int64, m Outgoing) error {
-	path := c.convPath(accountID, chatID, "/messages")
+	path, text := c.convPath(accountID, chatID, "/messages"), liquid.Plain(m.Text)
 	if m.File == nil {
-		return c.call(ctx, http.MethodPost, path, map[string]any{"content": m.Text, "message_type": "outgoing", "private": m.Private}, nil)
+		return c.call(ctx, http.MethodPost, path, map[string]any{"content": text, "message_type": "outgoing", "private": m.Private}, nil)
 	}
 	// The file is not held in memory: it is read between the two ends of the form.
 	var ends bytes.Buffer
 	form := multipart.NewWriter(&ends)
-	_ = form.WriteField("content", m.Text) // a Buffer does not fail
+	_ = form.WriteField("content", text) // a Buffer does not fail
 	_ = form.WriteField("message_type", "outgoing")
 	_ = form.WriteField("private", strconv.FormatBool(m.Private))
 	_, _ = form.CreatePart(textproto.MIMEHeader{

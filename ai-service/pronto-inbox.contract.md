@@ -214,8 +214,10 @@ people taking one chat, files, a phone without script, both languages.
 - What an Inbox action does in Chatwoot has a place in the pool. The bot's own
   calls and people on Chatwoot's page do not, so many of those at once can still
   make each other wait, and the Inbox.
-- Chatwoot fills in `{{...}}` in what agents write; a reply with such text
-  arrives filled in or without it.
+- Chatwoot runs every outgoing message as a Liquid template. The Inbox refuses
+  `{{` and `{%` in what a person writes, and everything ai-service sends goes
+  through `internal/liquid`. Chatwoot's own page and the channels' own apps are
+  not covered: what staff write there still runs.
 - Chatwoot hands a message to the channel after it has answered us. A channel's
   own refusal shows a moment later, as "Not delivered" with the reason.
 

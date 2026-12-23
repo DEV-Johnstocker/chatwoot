@@ -699,6 +699,8 @@ var badNames = map[string]string{
 	"written backwards": "Mali\u202eotnorP",
 	"a line separator":  "Mali\u2028Pronto",
 	"broken text":       "Mali\xff",
+	"a template":        "Mali {{contact.email}}",
+	"a template tag":    "Mali {% for",
 	"a hidden space":    "Ma\u200bli",
 	"a hidden joiner":   "Ma\u2060li",
 	"a byte order mark": "Mali\ufeff",

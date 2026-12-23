@@ -608,6 +608,27 @@ func TestSend_Limits(t *testing.T) {
 	}
 }
 
+func TestSend_TemplatesAreRefusedAndKept(t *testing.T) {
+	for _, typed := range []string{"Hi {{contact.name}}", "{% for i in (1..3) %}"} {
+		for _, kind := range []string{"reply", "note"} {
+			for _, file := range []*formFile{nil, {"map.png", "image/png", pngBytes}} {
+				// Arrange
+				e := newActEnv(t)
+				e.mine(41)
+
+				// Act
+				rec := e.open(t, e.writer(people.RoleOwner), sendForm(41, file, message(kind, typed)...))
+
+				// Assert
+				if rec.Code != 422 || len(e.took()) != 0 || len(e.files) != 0 || !strings.Contains(text(rec), typed+"</textarea>") {
+					t.Errorf("%s %q: %d, sent %q", kind, typed, rec.Code, e.took())
+				}
+				wantWords(t, rec, "Put a space between the two signs and send it again. Nothing was sent.")
+			}
+		}
+	}
+}
+
 func TestSend_LinesAreAsTheyWereTyped(t *testing.T) {
 	// Arrange
 	e := newActEnv(t)

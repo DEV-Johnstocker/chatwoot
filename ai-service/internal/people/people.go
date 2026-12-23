@@ -14,6 +14,8 @@ import (
 	"unicode/utf8"
 
 	"golang.org/x/text/unicode/norm"
+
+	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/liquid"
 )
 
 // Role says what a person may do. A person has exactly one.
@@ -69,7 +71,9 @@ const maxName = 100 // characters, as in schema v30
 
 // cleanName is ErrName for a name that is missing, too long, or holds signs
 // that show nothing or change the order of the text around it. The two joiners
-// (U+200C, U+200D) stay: Persian and several Indian scripts need them.
+// (U+200C, U+200D) stay: Persian and several Indian scripts need them. A template
+// is refused too: Chatwoot writes the name into a message when somebody starts a
+// video call there, and runs it (lib/integrations/dyte/processor_service.rb).
 func cleanName(name string, role Role) (string, error) {
 	name = strings.TrimSpace(name)
 	hidden := func(r rune) bool { // the two joiners are part of how some scripts are written
@@ -77,7 +81,7 @@ func cleanName(name string, role Role) (string, error) {
 			unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector)
 	}
 	if !utf8.ValidString(name) || utf8.RuneCountInString(name) > maxName ||
-		!strings.ContainsFunc(name, unicode.IsLetter) || strings.ContainsFunc(name, hidden) {
+		!strings.ContainsFunc(name, unicode.IsLetter) || strings.ContainsFunc(name, hidden) || liquid.Has(name) {
 		return "", ErrName
 	}
 	if role != RoleTeam && saysPronto(name) {

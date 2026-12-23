@@ -15,6 +15,7 @@ import (
 // reading are the functions that only read messages.
 var reading = []string{
 	"internal/chatwoot/gaps.go messages",
+	"internal/chatwoot/inbox.go messages",
 	"internal/chatwoot/reader.go RecentTurns",
 	"internal/chatwoot/recent.go LatestMessages",
 }
@@ -43,7 +44,8 @@ func TestEveryMessageIsMadePlain(t *testing.T) {
 	// Assert: the search itself finds what is there.
 	for _, want := range []string{
 		"internal/chatwoot/client.go SendMessage", "internal/chatwoot/client.go SendPrivateNote",
-		"internal/chatwoot/attachment.go SendAttachment", "internal/comments/graph.go SendPrivateReply",
+		"internal/chatwoot/attachment.go SendAttachment", "internal/chatwoot/inbox_write.go Post",
+		"internal/comments/graph.go SendPrivateReply",
 	} {
 		if !slices.Contains(senders, want) {
 			t.Errorf("%s was not found among the senders %q", want, senders)
