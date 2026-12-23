@@ -79,7 +79,8 @@ a chat.
   volume as `settings.json` and, like it, is not in the database backup).
 - `CHATWOOT_READER_TOKEN` is the access token of a dedicated Chatwoot user,
   "AI Reader", used to re-read chats, to assign handoffs by workload and to
-  show chats in the Inbox (without it that page is off). Keep
+  show chats in the Inbox (without it that page is off; when Chatwoot refuses
+  it, the log says so at ERROR and the page shows an outage). Keep
   that user an **Agent** (never Administrator), a member **only** of the
   inboxes the bot answers, and **Offline** (it is never given chats, but an
   online status adds noise). Its token can act as an agent in those inboxes,

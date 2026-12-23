@@ -39,6 +39,10 @@ type fakeChats struct {
 	accts    []int64 // every business that was asked about
 	threads  int
 	marks    []string
+	// What fails alone: the counts of the channels, one chat, its messages.
+	errCount, errChat, errThread error
+	more                         bool
+	missed                       error
 }
 
 func (f *fakeChats) List(_ context.Context, acct int64, q inbox.Query) (inbox.Page, error) {
@@ -58,7 +62,7 @@ func (f *fakeChats) List(_ context.Context, acct int64, q inbox.Query) (inbox.Pa
 
 func (f *fakeChats) Count(ctx context.Context, acct int64, status string, inboxes []int64) (int, error) {
 	p, err := f.List(ctx, acct, inbox.Query{Statuses: []string{status}, Inboxes: inboxes})
-	return p.Total, err
+	return p.Total, errors.Join(err, f.errCount)
 }
 
 func (f *fakeChats) Chat(_ context.Context, acct, id int64) (inbox.Chat, error) {
@@ -67,7 +71,7 @@ func (f *fakeChats) Chat(_ context.Context, acct, id int64) (inbox.Chat, error) 
 	f.accts = append(f.accts, acct)
 	for _, c := range f.chats {
 		if c.AccountID == acct && c.ID == id {
-			return c, f.err
+			return c, errors.Join(f.err, f.errChat)
 		}
 	}
 	return inbox.Chat{}, inbox.ErrNotFound
@@ -81,7 +85,7 @@ func (f *fakeChats) Messages(_ context.Context, acct, chat, before int64) (inbox
 	if before == 0 && len(th.Messages) > 0 {
 		th.Earlier = th.Messages[0].ID
 	}
-	return th, f.err
+	return th, errors.Join(f.err, f.errThread)
 }
 
 func (f *fakeChats) Message(_ context.Context, acct, chat, id int64) (inbox.Message, error) {
@@ -96,7 +100,7 @@ func (f *fakeChats) Message(_ context.Context, acct, chat, id int64) (inbox.Mess
 	return inbox.Message{}, inbox.ErrNotFound
 }
 
-func (f *fakeChats) Find(_ context.Context, acct int64, text string) ([]int64, error) {
+func (f *fakeChats) Find(_ context.Context, acct int64, text string) (inbox.Found, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.accts, f.marks = append(f.accts, acct), append(f.marks, text)
@@ -106,7 +110,7 @@ func (f *fakeChats) Find(_ context.Context, acct int64, text string) ([]int64, e
 			ids = append(ids, c.ID)
 		}
 	}
-	return ids, f.err
+	return inbox.Found{IDs: ids, More: f.more, Missed: f.missed}, f.err
 }
 
 func (f *fakeChats) Inboxes(context.Context, int64) ([]inbox.Inbox, error) {
@@ -122,6 +126,8 @@ func (f fakeChatUsers) ChatUser(_ context.Context, person int64) (int64, error) 
 // fakeFiles is a file store: address → bytes.
 type fakeFiles struct {
 	files  map[string]string
+	body   func() io.ReadCloser // instead of the bytes
+	mu     sync.Mutex
 	opened []string
 	err    error
 }
@@ -129,7 +135,12 @@ type fakeFiles struct {
 func (f *fakeFiles) Stored(raw string) bool { _, ok := f.files[raw]; return ok }
 
 func (f *fakeFiles) Open(_ context.Context, raw string) (io.ReadCloser, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.opened = append(f.opened, raw)
+	if f.body != nil && raw == store+"doc" {
+		return f.body(), nil
+	}
 	if f.err != nil {
 		return nil, f.err
 	}
@@ -657,7 +668,10 @@ func TestInbox_Empty(t *testing.T) {
 	owner := e.open(t, e.owner(), page("/admin/inbox"))
 
 	// Assert
-	wantText(t, staff, 200, "No customer is waiting", "The bot is answering 1 chat.", "See my chats")
+	wantText(t, staff, 200, "No customer is waiting", "The bot is answering 1 chat.")
+	if strings.Contains(staff.Body.String(), "See my chats") {
+		t.Error("a way to chats this person does not have")
+	}
 	wantText(t, mine, 200, "No chat is assigned to you.")
 	wantText(t, none, 200, "No chat matches “zzz”.")
 	wantText(t, owner, 200, "No open chats.")

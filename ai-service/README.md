@@ -155,7 +155,7 @@ Customer ─► Chatwoot ── Agent Bot webhook (HMAC signed) ──► POST /
 | GET/POST | `/webhooks/meta` | Facebook Page feed webhook (requires valid `X-Hub-Signature-256`; only when the `META_*` settings are set) |
 | GET/POST | `/admin/comments` | Comment leads: send one private reply or dismiss |
 | GET/POST | `/admin/signin`, `/admin/welcome`, `/admin/forgot`, `/admin/team` | Each person's own sign-in and the Team page (only with sign-in on) |
-| GET | `/admin/inbox`, `/admin/inbox/{chat}`, `/admin/inbox/{chat}/customer` | A business's chats, read from Chatwoot; needs `CHATWOOT_READER_TOKEN` |
+| GET | `/admin/inbox`, `/admin/inbox/{chat}`, `/admin/inbox/{chat}/customer` | A business's chats, read from Chatwoot; needs `CHATWOOT_READER_TOKEN`. Scope and limits: [`pronto-inbox.contract.md`](pronto-inbox.contract.md) |
 | GET/POST | the sign-in pages, `/admin/inventory` and the Inbox on `APP_LISTEN_ADDR` | The client address; pages outside this list are 404 |
 
 ## Configuration

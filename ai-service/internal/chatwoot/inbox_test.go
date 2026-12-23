@@ -11,7 +11,9 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/inbox"
 )
@@ -150,10 +152,14 @@ func TestInboxReader_WhatARefusalMeans(t *testing.T) {
 		call  func(*InboxReader) error
 		want  error
 	}{
-		"no such chat":           {"404|{}", func(r *InboxReader) error { _, err := r.Chat(context.Background(), 3, 42); return err }, inbox.ErrNotFound},
-		"a chat it may not see":  {"401|{}", func(r *InboxReader) error { _, err := r.Chat(context.Background(), 3, 42); return err }, inbox.ErrNotFound},
-		"business not connected": {"401|{}", func(r *InboxReader) error { _, err := r.List(context.Background(), 3, inbox.Query{}); return err }, inbox.ErrNotConnected},
-		"no such business":       {"404|{}", func(r *InboxReader) error { _, err := r.Inboxes(context.Background(), 3); return err }, inbox.ErrNotConnected},
+		"no such chat":                     {"404|{}", func(r *InboxReader) error { _, err := r.Chat(context.Background(), 3, 42); return err }, inbox.ErrNotFound},
+		"a chat it may not see":            {`401|{"error":"You are not authorized to do this action"}`, func(r *InboxReader) error { _, err := r.Chat(context.Background(), 3, 42); return err }, inbox.ErrNotFound},
+		"business not connected":           {`401|{"error":"You are not authorized to access this account"}`, func(r *InboxReader) error { _, err := r.List(context.Background(), 3, inbox.Query{}); return err }, inbox.ErrNotConnected},
+		"no such business":                 {"404|{}", func(r *InboxReader) error { _, err := r.Inboxes(context.Background(), 3); return err }, inbox.ErrNotConnected},
+		"the token is not one, for a chat": {`401|{"error":"Invalid Access Token"}`, func(r *InboxReader) error { _, err := r.Chat(context.Background(), 3, 42); return err }, inbox.ErrReaderRefused},
+		"the token is not one, for a list": {`401|{"error":"Invalid Access Token"}`, func(r *InboxReader) error { _, err := r.List(context.Background(), 3, inbox.Query{}); return err }, inbox.ErrReaderRefused},
+		"the token did not arrive":         {`401|{"errors":["You need to sign in or sign up before continuing."]}`, func(r *InboxReader) error { _, err := r.Inboxes(context.Background(), 3); return err }, inbox.ErrReaderRefused},
+		"something in front of Chatwoot":   {"401|<html>401</html>", func(r *InboxReader) error { _, err := r.Chat(context.Background(), 3, 42); return err }, inbox.ErrReaderRefused},
 	} {
 		t.Run(name, func(t *testing.T) {
 			// Arrange
@@ -232,7 +238,7 @@ const threadJSON = `{"payload":[
 	{"id":12,"conversation_id":42,"message_type":1,"private":true,"content":"🙋 **ลูกค้าขอคุยกับทีมงาน** · สรุปจากบอท\n\n- **เหตุผล:** ลูกค้าขอนัดหมาย\n\nai-handoff:customer-request","created_at":102,"sender":{"type":"agent_bot"}},
 	{"id":13,"conversation_id":42,"message_type":2,"content":"Conversation was marked open by Bot","created_at":103,"content_attributes":{"activity":{"type":"conversation_status_changed","status":"open"}}},
 	{"id":14,"conversation_id":42,"message_type":2,"content":"Bot added bot-handoff","created_at":103},
-	{"id":15,"conversation_id":42,"message_type":1,"private":true,"content":"ห้ามลดราคา","created_at":104,"sender":{"type":"user","name":"คุณนก"},"attachments":[{"id":8,"file_type":"file","data_url":"https://chat.example.com/rails/active_storage/x"}]},
+	{"id":15,"conversation_id":42,"message_type":1,"private":true,"content":"ห้ามลดราคา ถาม [@Nok](mention://user/70/Nok)","created_at":104,"sender":{"type":"user","name":"คุณนก"},"attachments":[{"id":8,"file_type":"file","data_url":"https://chat.example.com/rails/active_storage/x"}]},
 	{"id":16,"conversation_id":42,"message_type":1,"content":"สวัสดีค่ะ","created_at":105,"status":"failed","sender":{"type":"user","name":"Nok Full","available_name":"คุณนก"}},
 	{"id":17,"conversation_id":42,"message_type":1,"content":"จากเพจ","created_at":106,"content_attributes":{"external_echo":true}},
 	{"id":18,"conversation_id":42,"message_type":3,"content":"ขอบคุณที่ติดต่อเรา","created_at":107},
@@ -247,7 +253,7 @@ func TestInboxMessages_WhoSaidWhat(t *testing.T) {
 	// Act
 	th, err := r.Messages(context.Background(), 3, 42, 0)
 
-	// Assert: notes and Chatwoot's own housekeeping are left out.
+	// Assert: Chatwoot's own housekeeping is left out.
 	var got []string
 	for _, m := range th.Messages {
 		got = append(got, fmt.Sprint(m.ID, " ", m.From, " ", m.Who, "|", m.Text, "|", m.Event, m.Reason, m.Because, m.Failed, m.Deleted))
@@ -256,6 +262,7 @@ func TestInboxMessages_WhoSaidWhat(t *testing.T) {
 		"10 0 สมชาย|มีแปลงว่างไหม|false false", "11 1 |มีค่ะ|false false",
 		"12 4 ||handoffcustomer-requestลูกค้าขอนัดหมายfalse false", "16 2 คุณนก|สวัสดีค่ะ|true false",
 		"17 2 |จากเพจ|false false", "18 3 |ขอบคุณที่ติดต่อเรา|false false", "19 0 ||false true", "20 4 ||resolvedfalse false"}
+	want = slices.Insert(want, 3, "15 5 คุณนก|ห้ามลดราคา ถาม @Nok|false false")
 	if err != nil || !slices.Equal(got, want) {
 		t.Fatalf("err %v, got\n%s\nwant\n%s", err, strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
@@ -289,7 +296,8 @@ func TestInboxMessage_OnlyThatOneOfThatChat(t *testing.T) {
 
 	// Act
 	m, err := r.Message(ctx, 3, 42, 10)
-	_, note := r.Message(ctx, 3, 42, 15)
+	note, errNote := r.Message(ctx, 3, 42, 15)
+	_, bots := r.Message(ctx, 3, 42, 12)
 	_, other := r.Message(ctx, 3, 42, 21)
 	_, deleted := r.Message(ctx, 3, 42, 19)
 	_, missing := r.Message(ctx, 3, 42, 77)
@@ -298,7 +306,10 @@ func TestInboxMessage_OnlyThatOneOfThatChat(t *testing.T) {
 	if err != nil || m.ID != 10 || len(m.Files) != 1 || (*got)[0].query != "after=10&before=11" {
 		t.Fatalf("message %+v err %v asked %+v", m, err, (*got)[0])
 	}
-	for name, err := range map[string]error{"private note": note, "another chat's": other, "deleted": deleted, "missing": missing} {
+	if errNote != nil || note.From != inbox.Note || len(note.Files) != 1 {
+		t.Errorf("a note of staff can hold a file for the team: %+v %v", note, errNote)
+	}
+	for name, err := range map[string]error{"the bot's note": bots, "another chat's": other, "deleted": deleted, "missing": missing} {
 		if !errors.Is(err, inbox.ErrNotFound) {
 			t.Errorf("%s: %v", name, err)
 		}
@@ -318,7 +329,7 @@ func TestInboxFind_NamesFirstThenWords(t *testing.T) {
 	some, err2 := onlyNames.Find(context.Background(), 3, "x")
 
 	// Assert
-	if err != nil || !slices.Equal(ids, []int64{5, 7}) || len(*got) != 2 {
+	if err != nil || !slices.Equal(ids.IDs, []int64{5, 7}) || ids.Missed != nil || ids.More || len(*got) != 2 {
 		t.Fatalf("ids %v err %v", ids, err)
 	}
 	for _, a := range *got {
@@ -326,7 +337,130 @@ func TestInboxFind_NamesFirstThenWords(t *testing.T) {
 			t.Errorf("query %q", a.query)
 		}
 	}
-	if err2 != nil || !slices.Equal(some, []int64{5}) {
+	if err2 != nil || !slices.Equal(some.IDs, []int64{5}) || some.Missed == nil {
 		t.Fatalf("names alone: %v %v", some, err2)
+	}
+}
+
+// thai is a message of n letters, three bytes each: Chatwoot takes 150,000.
+func thai(n int) string { return strings.Repeat("ก", n) }
+
+func TestInboxReader_LongMessagesBlockNothing(t *testing.T) {
+	// Arrange: Chatwoot repeats the last message of every chat in its list.
+	var rows, lines []string
+	for i := range 25 {
+		m := fmt.Sprintf(`{"id":%d,"conversation_id":42,"message_type":0,"content":"%s"}`, i+1, thai(150_000))
+		rows = append(rows, fmt.Sprintf(`{"id":%d,"account_id":3,"status":"open","messages":[%s],"last_non_activity_message":%s}`, i+1, m, m))
+		lines = append(lines, m)
+	}
+	r, _ := inboxServer(t, map[string]string{
+		"/api/v1/accounts/3/conversations/filter":      `{"meta":{"all_count":25},"payload":[` + strings.Join(rows, ",") + `]}`,
+		"/api/v1/accounts/3/conversations/1":           rows[0],
+		"/api/v1/accounts/3/conversations/42/messages": `{"meta":{"x":1},"payload":[` + strings.Join(lines[:20], ",") + `]}`,
+		"/api/v1/accounts/3/search/conversations":      `{"payload":{"conversations":[` + strings.Join(rows[:15], ",") + `]}}`,
+		"/api/v1/accounts/3/conversations/search":      `{"meta":{},"payload":[` + strings.Join(rows, ",") + `]}`})
+	ctx := context.Background()
+
+	// Act
+	list, errList := r.List(ctx, 3, inbox.Query{Statuses: []string{"open"}})
+	chat, errChat := r.Chat(ctx, 3, 1)
+	thread, errThread := r.Messages(ctx, 3, 42, 0)
+	found, errFind := r.Find(ctx, 3, "ก")
+
+	// Assert: everything is there, and only what is shown is kept.
+	if errList != nil || len(list.Chats) != 25 || list.Total != 25 || len(list.Chats[0].LastText) > 5000 || list.Chats[0].LastText == "" {
+		t.Errorf("list: %d chats, preview %d bytes, err %v", len(list.Chats), len(chat.LastText), errList)
+	}
+	if errChat != nil || len(chat.LastText) > 5000 {
+		t.Errorf("chat: preview %d bytes, err %v", len(chat.LastText), errChat)
+	}
+	if errThread != nil || len(thread.Messages) != 20 || !thread.Messages[0].Cut || len(thread.Messages[0].Text) > 100_000 || thread.Messages[0].Text == "" {
+		t.Errorf("thread: %d messages, err %v", len(thread.Messages), errThread)
+	}
+	if errFind != nil || found.Missed != nil || len(found.IDs) != 25 || !found.More {
+		t.Errorf("search: %d ids, more %v, missed %v, err %v", len(found.IDs), found.More, found.Missed, errFind)
+	}
+}
+
+func TestInboxReader_AnEndlessAnswerStops(t *testing.T) {
+	// Arrange
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"payload":[{"id":1,"account_id":3,"x":"`)
+		for block := strings.Repeat("x", 1<<20); ; {
+			if _, err := io.WriteString(w, block); err != nil {
+				return
+			}
+		}
+	}))
+	defer srv.Close()
+
+	// Act
+	_, err := NewInboxReader(srv.URL, "t").List(context.Background(), 3, inbox.Query{})
+
+	// Assert
+	if !errors.Is(err, inbox.ErrTooLong) {
+		t.Fatalf("err %v", err)
+	}
+}
+
+func TestInboxReader_OneOddChatDoesNotHideTheOthers(t *testing.T) {
+	// Arrange
+	r, _ := inboxServer(t, map[string]string{"/api/v1/accounts/3/conversations/filter": `{"meta":{"all_count":2},"payload":[{"id":7,"account_id":3,"status":"open","waiting_since":"soon"},` + oneChat + `]}`})
+
+	// Act
+	page, err := r.List(context.Background(), 3, inbox.Query{})
+
+	// Assert
+	if err != nil || len(page.Chats) != 2 || page.Chats[0].ID != 7 || page.Chats[1].ID != 42 {
+		t.Fatalf("%+v %v", page, err)
+	}
+}
+
+func TestInboxReader_AsksFewThingsAtOnce(t *testing.T) {
+	// Arrange
+	var now, most atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if n := now.Add(1); n > most.Load() {
+			most.Store(n)
+		}
+		time.Sleep(5 * time.Millisecond)
+		now.Add(-1)
+		_, _ = io.WriteString(w, `{"payload":[]}`)
+	}))
+	defer srv.Close()
+	r := NewInboxReader(srv.URL, "t")
+	var wg sync.WaitGroup
+	var failed atomic.Int32
+
+	// Act
+	for range 30 {
+		wg.Go(func() {
+			if _, err := r.Inboxes(context.Background(), 3); err != nil {
+				failed.Add(1)
+			}
+		})
+	}
+	wg.Wait()
+
+	// Assert: Chatwoot answers five requests at a time in PRODUCTION, for everybody.
+	if failed.Load() != 0 || most.Load() > maxReads {
+		t.Fatalf("%d failed, %d at once", failed.Load(), most.Load())
+	}
+}
+
+func TestInboxReader_LeavesRequestsForTheBot(t *testing.T) {
+	// Arrange
+	r, got := inboxServer(t, map[string]string{"/api/v1/accounts/3/inboxes": `{"payload":[]}`})
+	r.budget = 5
+	var err error
+
+	// Act
+	for range 9 {
+		_, err = r.Inboxes(context.Background(), 3)
+	}
+
+	// Assert
+	if !errors.Is(err, inbox.ErrBusy) || len(*got) != 5 {
+		t.Fatalf("%d requests, err %v", len(*got), err)
 	}
 }

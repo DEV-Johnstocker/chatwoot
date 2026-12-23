@@ -20,14 +20,20 @@ import (
 	"unicode"
 
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/inbox"
+	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/ratelimit"
 )
 
 // InboxReader implements inbox.Source.
-type InboxReader struct{ r *Reader }
+type InboxReader struct {
+	r            *Reader
+	reads, finds gate
+	budget       int
+	spent        *ratelimit.Limiter
+}
 
 // NewInboxReader returns an InboxReader. baseURL has no trailing slash.
 func NewInboxReader(baseURL, token string) *InboxReader {
-	return &InboxReader{NewReader(baseURL, token, noRedirects())}
+	return newInboxReader(baseURL, token, noRedirects())
 }
 
 var channelNames = map[string]inbox.Channel{
@@ -119,11 +125,12 @@ func (c inboxChat) chat() inbox.Chat {
 	if c.Last.Private { // a note to staff is no preview, but the bot's says what the customer wants
 		out.LastSender = inbox.Event
 		if m.Event == inbox.Handoff {
-			out.LastText = noteLine(c.Last.Content, "ลูกค้าต้องการ")
+			out.LastText, _ = begin(noteLine(c.Last.Content, "ลูกค้าต้องการ"), maxPreviewText)
 		}
 		return out
 	}
-	out.LastText, out.LastIncoming = m.Text, c.Last.MessageType == 0
+	out.LastText, _ = begin(m.Text, maxPreviewText)
+	out.LastIncoming = c.Last.MessageType == 0
 	if len(m.Files) > 0 {
 		out.LastFile = m.Files[0].Kind
 	}
@@ -133,6 +140,9 @@ func (c inboxChat) chat() inbox.Chat {
 // handoffCode is the last line of the bot's note when it passes a chat on
 // (internal/bot, note.go).
 var handoffCode = regexp.MustCompile(`(?m)^ai-handoff:([a-z-]{1,40})\s*$`)
+
+// mention is how Chatwoot writes a colleague's name into a note.
+var mention = regexp.MustCompile(`\[(@[^\]\n]{1,200})\]\(mention://[^)\s]{1,400}\)`)
 
 // noteLine is one labelled line of that note.
 func noteLine(note, label string) string {
@@ -145,7 +155,7 @@ func noteLine(note, label string) string {
 }
 
 // message is m as the page tells it. From an Event without a kind there is
-// nothing to show: a note to staff, or Chatwoot's own housekeeping.
+// nothing to show: a technical note of the bot, or Chatwoot's own housekeeping.
 func (m inboxMessage) message() inbox.Message {
 	out := inbox.Message{ID: m.ID, At: unixTime(m.CreatedAt)}
 	kind := ""
@@ -153,10 +163,13 @@ func (m inboxMessage) message() inbox.Message {
 		kind = m.Sender.Type
 	}
 	switch {
-	case m.Private:
+	case m.Private && kind == "user" && m.MessageType != 2:
+		out.From = inbox.Note
+	case m.Private: // the bot's technical notes
 		out.From = inbox.Event
 		if code := handoffCode.FindStringSubmatch(m.Content); code != nil && kind == "agent_bot" {
-			out.Event, out.Reason, out.Because = inbox.Handoff, code[1], noteLine(m.Content, "เหตุผล")
+			out.Event, out.Reason = inbox.Handoff, code[1]
+			out.Because, _ = begin(noteLine(m.Content, "เหตุผล"), maxPreviewText)
 		}
 		return out
 	case m.MessageType == 2:
@@ -177,7 +190,7 @@ func (m inboxMessage) message() inbox.Message {
 	default: // staff in Chatwoot, or on the page itself (no sender)
 		out.From = inbox.Staff
 	}
-	if m.Sender != nil && (out.From == inbox.Customer || out.From == inbox.Staff) {
+	if m.Sender != nil && (out.From == inbox.Customer || out.From == inbox.Staff || out.From == inbox.Note) {
 		if out.Who = m.Sender.AvailableName; out.Who == "" {
 			out.Who = m.Sender.Name
 		}
@@ -185,7 +198,11 @@ func (m inboxMessage) message() inbox.Message {
 	if out.Deleted = m.Attributes.Deleted; out.Deleted {
 		return out
 	}
-	out.Text, out.Failed = m.Content, m.Status == "failed"
+	out.Text, out.Cut = begin(m.Content, maxText)
+	out.Failed = m.Status == "failed"
+	if out.From == inbox.Note {
+		out.Text = mention.ReplaceAllString(out.Text, "$1")
+	}
 	for _, f := range m.Attachments[:min(len(m.Attachments), inbox.MaxFiles)] {
 		out.Files = append(out.Files, inbox.File{ID: f.ID, Kind: f.FileType, Name: fileName(f.DataURL), Size: f.FileSize, URL: f.DataURL, Small: f.ThumbURL})
 	}
@@ -220,7 +237,12 @@ func refused(err error, missing error) error {
 		return err
 	}
 	switch api.Status {
-	case http.StatusNotFound, http.StatusUnauthorized, http.StatusForbidden:
+	case http.StatusUnauthorized:
+		if tokenRefused(api.Body) {
+			return inbox.ErrReaderRefused
+		}
+		return missing
+	case http.StatusNotFound, http.StatusForbidden:
 		return missing
 	}
 	return fmt.Errorf("chatwoot %s: status %d", api.Path, api.Status)
@@ -252,23 +274,23 @@ func (r *InboxReader) List(ctx context.Context, acct int64, q inbox.Query) (inbo
 	if q.Longest {
 		sort = "waiting_since_asc"
 	}
-	var res struct {
-		Meta struct {
-			AllCount int `json:"all_count"`
-		} `json:"meta"`
-		Payload []inboxChat `json:"payload"`
-	}
 	path := fmt.Sprintf("/api/v1/accounts/%d/conversations/filter?page=%d&sort_by=%s", acct, max(q.Page, 1), sort)
-	if err := r.r.getJSON(ctx, path, map[string]any{"payload": filters}, &res); err != nil {
-		return inbox.Page{}, refused(err, inbox.ErrNotConnected)
-	}
-	out := inbox.Page{Total: res.Meta.AllCount}
-	for _, c := range res.Payload {
+	var meta listMeta
+	var out inbox.Page
+	err := r.read(ctx, path, map[string]any{"payload": filters}, fields{"meta": value(&meta), "payload": each(func(c inboxChat) {
 		if c.AccountID == acct {
 			out.Chats = append(out.Chats, c.chat())
 		}
+	})})
+	if err != nil {
+		return inbox.Page{}, refused(err, inbox.ErrNotConnected)
 	}
+	out.Total = meta.AllCount
 	return out, nil
+}
+
+type listMeta struct {
+	AllCount int `json:"all_count"`
 }
 
 // Count implements inbox.Source.
@@ -277,20 +299,19 @@ func (r *InboxReader) Count(ctx context.Context, acct int64, status string, inbo
 	for _, id := range inboxes {
 		q.Add("inbox_id[]", strconv.FormatInt(id, 10))
 	}
-	var res struct {
-		Meta struct {
-			AllCount int `json:"all_count"`
-		} `json:"meta"`
-	}
-	err := r.r.getJSON(ctx, fmt.Sprintf("/api/v1/accounts/%d/conversations/meta?%s", acct, q.Encode()), nil, &res)
-	return res.Meta.AllCount, refused(err, inbox.ErrNotConnected)
+	var meta listMeta
+	err := r.read(ctx, fmt.Sprintf("/api/v1/accounts/%d/conversations/meta?%s", acct, q.Encode()), nil, fields{"meta": value(&meta)})
+	return meta.AllCount, refused(err, inbox.ErrNotConnected)
 }
 
 // Chat implements inbox.Source. Chatwoot refuses a chat of an inbox the reader
 // is not in; here that chat does not exist.
 func (r *InboxReader) Chat(ctx context.Context, acct, id int64) (inbox.Chat, error) {
 	var c inboxChat
-	if err := r.r.getJSON(ctx, fmt.Sprintf("/api/v1/accounts/%d/conversations/%d", acct, id), nil, &c); err != nil {
+	want := fields{"id": value(&c.ID), "account_id": value(&c.AccountID), "inbox_id": value(&c.InboxID), "status": value(&c.Status),
+		"waiting_since": value(&c.WaitingSince), "last_activity_at": value(&c.LastActivity), "created_at": value(&c.CreatedAt),
+		"meta": value(&c.Meta), "last_non_activity_message": value(&c.Last)}
+	if err := r.read(ctx, fmt.Sprintf("/api/v1/accounts/%d/conversations/%d", acct, id), nil, want); err != nil {
 		return inbox.Chat{}, refused(err, inbox.ErrNotFound)
 	}
 	if c.AccountID != acct || c.ID != id {
@@ -299,12 +320,10 @@ func (r *InboxReader) Chat(ctx context.Context, acct, id int64) (inbox.Chat, err
 	return c.chat(), nil
 }
 
-func (r *InboxReader) messages(ctx context.Context, acct, chat int64, query string) ([]inboxMessage, error) {
-	var res struct {
-		Payload []inboxMessage `json:"payload"`
-	}
-	err := r.r.getJSON(ctx, fmt.Sprintf("/api/v1/accounts/%d/conversations/%d/messages%s", acct, chat, query), nil, &res)
-	return res.Payload, refused(err, inbox.ErrNotFound)
+// messages reads one page of a chat and gives each message to take.
+func (r *InboxReader) messages(ctx context.Context, acct, chat int64, query string, take func(inboxMessage)) error {
+	err := r.read(ctx, fmt.Sprintf("/api/v1/accounts/%d/conversations/%d/messages%s", acct, chat, query), nil, fields{"payload": each(take)})
+	return refused(err, inbox.ErrNotFound)
 }
 
 // openedBy is how long after the bot's note Chatwoot may tell the same thing
@@ -317,44 +336,52 @@ func (r *InboxReader) Messages(ctx context.Context, acct, chat, before int64) (i
 	if before > 0 {
 		query = "?before=" + strconv.FormatInt(before, 10)
 	}
-	list, err := r.messages(ctx, acct, chat, query)
-	if err != nil {
-		return inbox.Thread{}, err
-	}
 	var out inbox.Thread
-	if len(list) >= messagesPerPage {
-		out.Earlier = list[0].ID
-	}
 	var handed time.Time
-	for _, raw := range list {
+	var first int64
+	read := 0
+	err := r.messages(ctx, acct, chat, query, func(raw inboxMessage) {
+		if read++; read == 1 {
+			first = raw.ID
+		}
 		m := raw.message()
 		if raw.ConversationID != chat || m.From == inbox.Event && m.Event == "" {
-			continue
+			return
 		}
 		if m.Event == inbox.Handoff {
 			handed = m.At
 		}
 		if m.Event == inbox.Opened && !handed.IsZero() && m.At.Sub(handed) < openedBy {
-			continue
+			return
 		}
 		out.Messages = append(out.Messages, m)
+	})
+	if err != nil {
+		return inbox.Thread{}, err
+	}
+	if read >= messagesPerPage {
+		out.Earlier = first
 	}
 	return out, nil
 }
 
-// Message implements inbox.Source: one message a customer or staff sent in
-// that chat. Notes are not among them.
+// Message implements inbox.Source: one message of that chat, for a file of it.
+// The files that are asked for next come out of the budget here, the small
+// picture and the whole one, since they are requests to Chatwoot too.
 func (r *InboxReader) Message(ctx context.Context, acct, chat, id int64) (inbox.Message, error) {
-	list, err := r.messages(ctx, acct, chat, fmt.Sprintf("?after=%d&before=%d", id, id+1))
-	if err != nil {
+	if err := r.spend(2); err != nil {
 		return inbox.Message{}, err
 	}
-	for _, raw := range list {
+	out, err := inbox.Message{}, inbox.ErrNotFound
+	errRead := r.messages(ctx, acct, chat, fmt.Sprintf("?after=%d&before=%d", id, id+1), func(raw inboxMessage) {
 		if m := raw.message(); raw.ID == id && raw.ConversationID == chat && m.From != inbox.Event && !m.Deleted {
-			return m, nil
+			out, err = m, nil
 		}
+	})
+	if errRead != nil {
+		return inbox.Message{}, errRead
 	}
-	return inbox.Message{}, inbox.ErrNotFound
+	return out, err
 }
 
 type foundChat struct {
@@ -362,58 +389,60 @@ type foundChat struct {
 	AccountID int64 `json:"account_id"`
 }
 
+// A full page of each search; behind it there may be more.
+const (
+	namesPerPage = 15
+	wordsPerPage = 25
+)
+
 // Find implements inbox.Source: chats by the customer's name, phone or the
 // chat's number, then by words in their messages. The second is the slower
-// search; without it the first still helps.
-func (r *InboxReader) Find(ctx context.Context, acct int64, text string) ([]int64, error) {
-	var names struct {
-		Payload struct {
-			Conversations []foundChat `json:"conversations"`
-		} `json:"payload"`
+// search; without it the first still helps. One search runs at a time: they
+// are the most work for Chatwoot.
+func (r *InboxReader) Find(ctx context.Context, acct int64, text string) (inbox.Found, error) {
+	if err := r.finds.enter(ctx); err != nil {
+		return inbox.Found{}, err
 	}
-	var words struct {
-		Payload []foundChat `json:"payload"`
+	defer r.finds.leave()
+	var names, words []foundChat
+	keep := func(list *[]foundChat) func(*pieces) error {
+		return each(func(c foundChat) { *list = append(*list, c) })
 	}
 	var errNames, errWords error
 	q := "?q=" + url.QueryEscape(text)
 	var wg sync.WaitGroup
 	wg.Go(func() {
-		errNames = r.r.getJSON(ctx, fmt.Sprintf("/api/v1/accounts/%d/search/conversations%s", acct, q), nil, &names)
+		errNames = r.read(ctx, fmt.Sprintf("/api/v1/accounts/%d/search/conversations%s", acct, q), nil,
+			fields{"payload": func(p *pieces) error { return object(p, fields{"conversations": keep(&names)}) }})
 	})
 	wg.Go(func() {
-		errWords = r.r.getJSON(ctx, fmt.Sprintf("/api/v1/accounts/%d/conversations/search%s", acct, q), nil, &words)
+		errWords = r.read(ctx, fmt.Sprintf("/api/v1/accounts/%d/conversations/search%s", acct, q), nil, fields{"payload": keep(&words)})
 	})
 	wg.Wait()
 	if errNames != nil {
-		return nil, refused(errNames, inbox.ErrNotConnected)
+		return inbox.Found{}, refused(errNames, inbox.ErrNotConnected)
 	}
-	found := names.Payload.Conversations
-	if errWords == nil {
-		found = append(found, words.Payload...)
-	}
-	var ids []int64
-	for _, c := range found {
-		if c.AccountID == acct && !slices.Contains(ids, c.ID) {
-			ids = append(ids, c.ID)
+	out := inbox.Found{More: len(names) >= namesPerPage || len(words) >= wordsPerPage, Missed: refused(errWords, inbox.ErrNotConnected)}
+	for _, c := range append(names, words...) {
+		if c.AccountID == acct && !slices.Contains(out.IDs, c.ID) {
+			out.IDs = append(out.IDs, c.ID)
 		}
 	}
-	return ids, nil
+	return out, nil
 }
 
 // Inboxes implements inbox.Source.
 func (r *InboxReader) Inboxes(ctx context.Context, acct int64) ([]inbox.Inbox, error) {
-	var res struct {
-		Payload []struct {
-			ID   int64  `json:"id"`
-			Kind string `json:"channel_type"`
-		} `json:"payload"`
+	type box struct {
+		ID   int64  `json:"id"`
+		Kind string `json:"channel_type"`
 	}
-	if err := r.r.getJSON(ctx, fmt.Sprintf("/api/v1/accounts/%d/inboxes", acct), nil, &res); err != nil {
-		return nil, refused(err, inbox.ErrNotConnected)
-	}
-	out := make([]inbox.Inbox, 0, len(res.Payload))
-	for _, i := range res.Payload {
+	out := []inbox.Inbox{}
+	err := r.read(ctx, fmt.Sprintf("/api/v1/accounts/%d/inboxes", acct), nil, fields{"payload": each(func(i box) {
 		out = append(out, inbox.Inbox{ID: i.ID, Channel: channelOf(i.Kind)})
+	})})
+	if err != nil {
+		return nil, refused(err, inbox.ErrNotConnected)
 	}
 	return out, nil
 }

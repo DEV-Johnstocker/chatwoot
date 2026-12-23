@@ -6,72 +6,96 @@ import (
 	"time"
 )
 
-// maxKept bounds each cache; when it is full, what is no longer fresh goes,
-// and then everything.
+// maxKept bounds each cache; when it is full, everything goes.
 const maxKept = 256
 
 // cache keeps answers for a moment and lets everybody who asks the same thing
-// at the same time wait for one answer. Failures are not kept.
+// at the same time wait for one answer, however long that takes. Failures are
+// not kept, and an answer leaves memory when it has run out: it may hold what
+// customers wrote.
 type cache[K comparable, V any] struct {
 	keep time.Duration
+	long func(V) time.Duration // overrides keep for some answers; may be nil
 	mu   sync.Mutex
 	m    map[K]*entry[V]
 }
 
 type entry[V any] struct {
-	at   time.Time
-	done chan struct{} // closed once v and err are set
-	v    V
-	err  error
+	began  time.Time // by the clock of who asked
+	until  time.Time // zero while it is being loaded
+	done   chan struct{}
+	v      V
+	err    error
+	asking int // who still waits for it
+	stop   context.CancelFunc
 }
 
 // get returns the kept answer for k or loads it. The load goes on when the one
-// who asked first leaves, since others may be waiting for it.
+// who asked first leaves, and stops when nobody waits for it any more.
 func (c *cache[K, V]) get(ctx context.Context, k K, now time.Time, load func(context.Context) (V, error)) (V, error) {
 	c.mu.Lock()
 	e := c.m[k]
-	if e == nil || now.Sub(e.at) >= c.keep {
-		e = &entry[V]{at: now, done: make(chan struct{})}
-		c.makeRoom(now)
+	if e == nil || !e.until.IsZero() && !now.Before(e.until) {
+		e = &entry[V]{began: now, done: make(chan struct{})}
+		if c.m == nil {
+			c.m = map[K]*entry[V]{}
+		}
+		if len(c.m) >= maxKept {
+			clear(c.m)
+		}
 		c.m[k] = e
-		go c.load(context.WithoutCancel(ctx), k, e, load)
+		var its context.Context
+		its, e.stop = context.WithTimeout(context.WithoutCancel(ctx), loadTimeout)
+		go c.load(its, k, e, load)
 	}
+	e.asking++
 	c.mu.Unlock()
 	select {
 	case <-e.done:
 		return e.v, e.err
 	case <-ctx.Done():
+		c.left(k, e)
 		var none V
 		return none, ctx.Err()
 	}
 }
 
-func (c *cache[K, V]) load(ctx context.Context, k K, e *entry[V], load func(context.Context) (V, error)) {
-	ctx, cancel := context.WithTimeout(ctx, loadTimeout)
-	defer cancel()
-	v, err := load(ctx)
+// left is one who waited for e no longer waiting.
+func (c *cache[K, V]) left(k K, e *entry[V]) {
 	c.mu.Lock()
-	if e.v, e.err = v, err; err != nil && c.m[k] == e {
-		delete(c.m, k)
+	defer c.mu.Unlock()
+	if e.asking--; e.asking == 0 && e.until.IsZero() {
+		c.drop(k, e) // the next one to ask begins again
+		e.stop()
 	}
-	c.mu.Unlock()
-	close(e.done)
 }
 
-// makeRoom is called with the lock held.
-func (c *cache[K, V]) makeRoom(now time.Time) {
-	if c.m == nil {
-		c.m = map[K]*entry[V]{}
-	}
-	if len(c.m) < maxKept {
+func (c *cache[K, V]) load(ctx context.Context, k K, e *entry[V], load func(context.Context) (V, error)) {
+	defer e.stop()
+	began := time.Now()
+	v, err := load(ctx)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	defer close(e.done)
+	if e.v, e.err = v, err; err != nil {
+		c.drop(k, e)
 		return
 	}
-	for k, e := range c.m {
-		if now.Sub(e.at) >= c.keep {
-			delete(c.m, k)
-		}
+	keep := c.keep
+	if c.long != nil {
+		keep = max(keep, c.long(v))
 	}
-	if len(c.m) >= maxKept {
-		clear(c.m)
+	e.until = e.began.Add(keep)
+	time.AfterFunc(keep-time.Since(began), func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		c.drop(k, e)
+	})
+}
+
+// drop is called with the lock held; k may hold a newer answer by now.
+func (c *cache[K, V]) drop(k K, e *entry[V]) {
+	if c.m[k] == e {
+		delete(c.m, k)
 	}
 }

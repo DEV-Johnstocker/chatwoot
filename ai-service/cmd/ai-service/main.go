@@ -307,7 +307,7 @@ func run() error {
 			Ads:       adminAds(adStore),
 			Nudge:     nudgeSettings, NudgeReady: reader != nil,
 			People: signIn,
-			Inbox:  adminInbox(cfg, profiles, leadStore),
+			Inbox:  adminInbox(cfg, profiles, leadStore, logger.With("component", "inbox")),
 		}
 		if chatUsers != nil { // a nil pointer in the interface would not be nil
 			adminPage.ChatUsers = chatUsers
@@ -871,13 +871,15 @@ const maxInboxFile = 40 << 20
 // adminInbox shows the chats; nil without the reader's token, which is what
 // sees them. Without a database the customer column has fewer facts and nobody
 // has chats of their own.
-func adminInbox(cfg config.Config, profiles *profile.Postgres, stages *leads.Postgres) *admin.InboxPage {
+func adminInbox(cfg config.Config, profiles *profile.Postgres, stages *leads.Postgres, logger *slog.Logger) *admin.InboxPage {
 	if cfg.ChatwootReaderToken == "" {
 		return nil
 	}
 	files := attachmentFetcher(cfg)
 	files.MaxBytes = maxInboxFile
-	page := &admin.InboxPage{Chats: inbox.NewService(chatwoot.NewInboxReader(cfg.ChatwootBaseURL, cfg.ChatwootReaderToken)), Files: files}
+	chats := inbox.NewService(chatwoot.NewInboxReader(cfg.ChatwootBaseURL, cfg.ChatwootReaderToken))
+	chats.Logger = logger
+	page := &admin.InboxPage{Chats: chats, Files: files}
 	if stages != nil {
 		page.Stages = stages
 	}

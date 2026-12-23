@@ -270,6 +270,13 @@ func (r *Reader) Assignee(ctx context.Context, accountID, conversationID int64) 
 
 // getJSON GETs path (or POSTs body when it is not nil) and decodes the reply.
 func (r *Reader) getJSON(ctx context.Context, path string, body any, out any) error {
+	return r.ask(ctx, path, body, func(answer io.Reader) error {
+		return json.NewDecoder(io.LimitReader(answer, 4<<20)).Decode(out)
+	})
+}
+
+// ask is one request; read is given the answer when it is a good one.
+func (r *Reader) ask(ctx context.Context, path string, body any, read func(io.Reader) error) error {
 	method, reader := http.MethodGet, io.Reader(nil)
 	if body != nil {
 		buf, err := json.Marshal(body)
@@ -301,7 +308,7 @@ func (r *Reader) getJSON(ctx context.Context, path string, body any, out any) er
 		snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
 		return &APIError{Path: logPath, Status: resp.StatusCode, Body: string(snippet)}
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(out); err != nil {
+	if err := read(resp.Body); err != nil {
 		return fmt.Errorf("chatwoot %s: %w", logPath, err)
 	}
 	return nil

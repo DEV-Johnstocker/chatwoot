@@ -67,7 +67,11 @@ func (h *Handler) sessionFor(r *http.Request, side people.Side) (people.Session,
 	if err != nil {
 		return people.Session{}, false, nil
 	}
-	sess, err := h.People.Store.Session(r.Context(), people.HashToken(c.Value), time.Now())
+	read := h.People.Store.Session
+	if refreshes(r) {
+		read = h.People.Store.PeekSession
+	}
+	sess, err := read(r.Context(), people.HashToken(c.Value), time.Now())
 	switch {
 	case errors.Is(err, people.ErrNotFound):
 		return people.Session{}, false, nil

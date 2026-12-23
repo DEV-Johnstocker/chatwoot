@@ -70,6 +70,8 @@
   .say { max-width: 100%; padding: 10px 14px; border-radius: 14px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55; background: var(--text); color: var(--card); }
   .customer .say { background: var(--card); color: var(--text); border: 1px solid var(--border); }
   .bot .say { background: var(--info-bg); color: var(--text); }
+  .note .say { background: var(--warn-bg); color: var(--text); border: 1px solid var(--warn-text); }
+  .note .by { color: var(--warn-text); }
   .say.quiet { font-style: italic; }
   .by { color: var(--muted); font-size: .75rem; overflow-wrap: anywhere; }
   .bot .by { color: var(--info-text); }
@@ -158,8 +160,10 @@
     {{end}}
     <div class="inbox-chips" data-part="chips">{{range .Chips}}{{template "inbox-view" .}}{{end}}</div>
     {{if not .AllQuiet}}
-    <div data-part="rows">
+    <div data-part="rows"{{if .Held}} data-held{{end}}>
       {{if .Search}}<p class="inbox-note"><a href="{{.ClearURL}}">{{T "Clear the search"}}</a></p>{{end}}
+      {{with .ListProblem}}<p class="inbox-note" role="alert">{{.}}</p>{{end}}
+      {{with .Partial}}<p class="inbox-note">{{.}}</p>{{end}}
       {{if .Rows}}<ul class="inbox-rows">
         {{range .Rows}}<li data-key="{{.Key}}"><a href="{{.URL}}"{{if .Current}} aria-current="page"{{end}}>
           <span class="face" aria-hidden="true">{{th .Initial}}</span>
@@ -179,12 +183,16 @@
   <section class="wide" aria-label="{{T "Chat"}}" data-part="chat">
     <div class="inbox-quiet">
       <svg aria-hidden="true" width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8 12.5l3 3 5-6"/></svg>
-      <h2>{{T "No customer is waiting"}}</h2><p>{{.AllQuiet.Text}}</p><a class="btn" href="{{.AllQuiet.MineURL}}">{{T "See my chats"}}</a>
+      <h2>{{T "No customer is waiting"}}</h2><p>{{.AllQuiet.Text}}</p>{{with .AllQuiet.MineURL}}<a class="btn" href="{{.}}">{{T "See my chats"}}</a>{{end}}
     </div>
   </section>
   {{else if .Missing}}
   <section class="rest" aria-label="{{T "Chat"}}" data-part="chat">
     <div class="inbox-quiet"><h2>{{T "This chat is not here"}}</h2><p>{{T "It may have been closed or given back to the bot, or the address is wrong."}}</p><a class="btn" href="{{.ListURL}}">{{T "Back to the chats"}}</a></div>
+  </section>
+  {{else if .ChatProblem}}
+  <section class="rest" aria-label="{{T "Chat"}}" data-part="chat">
+    <div class="inbox-quiet"><p role="alert">{{.ChatProblem}}</p><a class="btn" href="{{.RetryURL}}">{{T "Try again"}}</a><a href="{{.ListURL}}">{{T "Back to the chats"}}</a></div>
   </section>
   {{else if .Chat}}
   {{template "inbox-chat" .Chat}}
@@ -228,8 +236,9 @@
                 {{- else}}<div class="say quiet">{{.Note}}</div>{{end}}
               {{- end}}
               {{- with .Text}}<div class="say" dir="auto">{{th .}}</div>{{end}}
+              {{- if .Cut}}<span class="by">{{T "This is only the beginning of a very long message."}}</span>{{end}}
               {{- with .Quiet}}<div class="say quiet">{{.}}</div>{{end -}}
-              <span class="by"><bdi>{{th .Who}}</bdi> · {{.When}}{{if .Failed}} · <span class="bad">{{T "Not delivered"}}</span>{{end}}</span>
+              <span class="by"><bdi>{{th .Who}}</bdi>{{if .Private}} · {{T "Only your team sees this"}}{{end}} · {{.When}}{{if .Failed}} · <span class="bad">{{T "Not delivered"}}</span>{{end}}</span>
             {{- end}}</li>
           {{end}}
         </ol>

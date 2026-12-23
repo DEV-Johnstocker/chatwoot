@@ -141,8 +141,10 @@ func TestReaderInboxes(t *testing.T) {
 
 	// Act
 	ids, err := list(context.Background(), 3)
-	code, body = http.StatusUnauthorized, `{}`
+	code, body = http.StatusUnauthorized, `{"error":"You are not authorized to access this account"}`
 	_, refused := list(context.Background(), 3)
+	body = `{"error":"Invalid Access Token"}`
+	_, noToken := list(context.Background(), 3)
 	code = http.StatusBadGateway
 	_, down := list(context.Background(), 3)
 
@@ -150,8 +152,8 @@ func TestReaderInboxes(t *testing.T) {
 	if err != nil || !slices.Equal(ids, []int64{31, 32}) {
 		t.Errorf("%v %v", ids, err)
 	}
-	if !errors.Is(refused, identity.ErrNotConnected) || down == nil || errors.Is(down, identity.ErrNotConnected) {
-		t.Errorf("refused %v, down %v", refused, down)
+	if !errors.Is(refused, identity.ErrNotConnected) || down == nil || errors.Is(down, identity.ErrNotConnected) || noToken == nil || errors.Is(noToken, identity.ErrNotConnected) {
+		t.Errorf("refused %v, down %v, without the reader's token %v", refused, down, noToken)
 	}
 }
 

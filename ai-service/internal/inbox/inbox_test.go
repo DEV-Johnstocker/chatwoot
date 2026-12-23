@@ -25,6 +25,9 @@ type fakeSource struct {
 	calls map[string]int
 	err   error
 	gate  chan struct{} // when set, List waits for it
+	find  func(context.Context) (Found, error)
+	meta  func() error // may refuse a count
+	boxes []Inbox
 }
 
 func (f *fakeSource) called(name string) error {
@@ -84,6 +87,11 @@ func (f *fakeSource) Count(_ context.Context, acct int64, status string, inboxes
 	if err := f.called("count"); err != nil {
 		return 0, err
 	}
+	if f.meta != nil {
+		if err := f.meta(); err != nil {
+			return 0, err
+		}
+	}
 	return len(f.match(acct, Query{Statuses: []string{status}, Inboxes: inboxes})), nil
 }
 
@@ -118,22 +126,28 @@ func (f *fakeSource) Message(_ context.Context, _, chat, id int64) (Message, err
 	return Message{}, ErrNotFound
 }
 
-func (f *fakeSource) Find(_ context.Context, acct int64, _ string) ([]int64, error) {
+func (f *fakeSource) Find(ctx context.Context, acct int64, _ string) (Found, error) {
 	if err := f.called("find"); err != nil {
-		return nil, err
+		return Found{}, err
 	}
-	var ids []int64
+	if f.find != nil {
+		return f.find(ctx)
+	}
+	var out Found
 	for _, c := range f.chats {
 		if c.AccountID == acct {
-			ids = append(ids, c.ID)
+			out.IDs = append(out.IDs, c.ID)
 		}
 	}
-	return ids, nil
+	return out, nil
 }
 
 func (f *fakeSource) Inboxes(_ context.Context, acct int64) ([]Inbox, error) {
 	if err := f.called("inboxes"); err != nil {
 		return nil, err
+	}
+	if f.boxes != nil {
+		return f.boxes, nil
 	}
 	return []Inbox{{ID: acct*10 + 1, Channel: Messenger}, {ID: acct*10 + 2, Channel: LINE}, {ID: acct*10 + 3, Channel: Messenger}}, nil
 }
@@ -241,8 +255,8 @@ func TestCounts_SayWhenThereAreMoreThanWereRead(t *testing.T) {
 	if len(needs.Chats) != PageSize || !needs.More || needs.Next {
 		t.Fatalf("last page: %d chats, more %v, next %v", len(needs.Chats), needs.More, needs.Next)
 	}
-	if n := src.calls["list"]; n != MaxOpen/PageSize {
-		t.Fatalf("%d pages read, want %d", n, MaxOpen/PageSize)
+	if n := src.calls["list"]; n != MaxOpen/PageSize+1 { // and the bot's
+		t.Fatalf("%d pages read, want %d", n, MaxOpen/PageSize+1)
 	}
 }
 

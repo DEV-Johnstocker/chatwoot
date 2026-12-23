@@ -21,11 +21,13 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -33,6 +35,7 @@ import (
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/inventory"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/leads"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/people"
+	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/ratelimit"
 )
 
 const (
@@ -43,6 +46,10 @@ const (
 	maxPreview   = 140 // letters of a message in the list
 	maxReason    = 200
 	maxQuoted    = 20
+	// maxSearches is how often one person may search in a minute.
+	maxSearches = 30
+	// refreshHeader marks what admin.js asks by itself, with nobody there.
+	refreshHeader = "X-Pronto-Refresh"
 )
 
 // inboxCSP is partsCSP for a page that may ask its own server for news.
@@ -67,6 +74,9 @@ type InboxPage struct {
 	Quotes interface {
 		Quotes(ctx context.Context, acct, chat int64) ([]inventory.Quote, error)
 	}
+
+	files    fileQueue
+	searches ratelimit.Limiter // by person
 }
 
 // inboxRoutes registers the pages through each address's own checks.
@@ -86,6 +96,9 @@ type inboxAsk struct {
 	before   int64 // the chat's messages before this one
 	filter   inbox.Filter
 	limited  bool // client staff
+	// held: admin.js asks, so nothing is searched and the found chats that are
+	// on the page stay there.
+	held bool
 }
 
 // readAsk reads the address. An id or business that is not a plain number is
@@ -112,8 +125,10 @@ func (h *Handler) readAsk(r *http.Request) (inboxAsk, bool) {
 	if n, ok := formAccount(q.Get("before")); ok && a.chat != 0 {
 		a.before = n
 	}
-	person, _ := personOf(r)
-	a.limited = person.Role == people.RoleStaff
+	// Only the owner, the team and the sign-in without a person see all. A role
+	// that is added later sees less until somebody decides otherwise.
+	person, named := personOf(r)
+	a.limited = named && person.Role != people.RoleOwner && person.Role != people.RoleTeam
 	a.filter = inbox.Filter{View: inbox.View(q.Get("view")), Search: inbox.CleanSearch(q.Get("q")), Limited: a.limited}
 	a.filter.Page, _ = strconv.Atoi(q.Get("page"))
 	a.filter.Page = max(a.filter.Page, 1)
@@ -126,7 +141,21 @@ func (h *Handler) readAsk(r *http.Request) (inboxAsk, bool) {
 	if ch := inbox.Channel(q.Get("channel")); !a.limited && channelNamed(ch) {
 		a.filter.Channel, a.filter.View = ch, inbox.All
 	}
+	a.held = a.filter.Search != "" && refreshes(r)
 	return a, a.acct > 0
+}
+
+// refreshes reports a request that admin.js makes by itself on an open Inbox.
+// It is no use of the session. Only the Inbox has such requests: a header that
+// kept any page from counting would hide what somebody does.
+func refreshes(r *http.Request) bool {
+	if r.Method != http.MethodGet || !strings.HasPrefix(r.URL.Path+"/", inboxPath+"/") {
+		return false
+	}
+	// A small picture is fetched by the page that shows it, also when a new
+	// message brings one.
+	picture := strings.Contains(r.URL.Path, "/files/") && r.URL.Query().Get("size") == "small"
+	return picture || r.URL.Path == inboxPath+"/changed" || r.Header.Get(refreshHeader) != ""
 }
 
 // viewsFor lists a person's views in the drawing's order. Client staff answer
@@ -172,10 +201,19 @@ type inboxRead struct {
 	Chat    *inbox.Chat
 	Missing bool // the chat asked for is not one this person may open
 	Thread  inbox.Thread
+	// Why the list or the chat is not there. Part of the version, so that an
+	// open page is drawn again when it is back.
+	ListOff, ChatOff bool
+
+	errCounts, errList, errChat error
 }
 
 // version names what is shown: two reads with the same version need no new page.
-func (d inboxRead) version(day string) string {
+// The chats a search found are not in it: they are not looked for again.
+func (d inboxRead) version(a inboxAsk, day string) string {
+	if a.filter.Search != "" {
+		d.List, d.ListOff = inbox.List{}, false
+	}
 	b, err := json.Marshal(d)
 	if err != nil { // no field can fail; a page that always refreshes is safe
 		return ""
@@ -194,32 +232,70 @@ func (h *Handler) openChat(ctx context.Context, a inboxAsk, me int64) (inbox.Cha
 }
 
 // readInbox reads the counts, the list and the chat side by side. The messages
-// are read only once the chat is known to be the business's.
-func (h *Handler) readInbox(ctx context.Context, r *http.Request, a inboxAsk) (inboxRead, error) {
+// are read only once the chat is known to be the business's. What fails is
+// missing alone; the errors say what.
+func (h *Handler) readInbox(ctx context.Context, r *http.Request, a inboxAsk) inboxRead {
 	d := inboxRead{Me: h.chatUser(ctx, r)}
 	a.filter.Me = d.Me
-	var errCounts, errList, errChat error
-	done := make(chan struct{}, 2)
-	go func() { d.Counts, errCounts = h.Inbox.Chats.Counts(ctx, a.acct, d.Me); done <- struct{}{} }()
-	go func() { d.List, errList = h.Inbox.Chats.List(ctx, a.acct, a.filter); done <- struct{}{} }()
+	var wg sync.WaitGroup
+	wg.Go(func() { d.Counts, d.errCounts = h.Inbox.Chats.Counts(ctx, a.acct, d.Me) })
+	if !a.held {
+		wg.Go(func() { d.List, d.errList = h.Inbox.Chats.List(ctx, a.acct, a.filter) })
+	}
 	if a.chat != 0 {
 		var c inbox.Chat
-		if c, errChat = h.openChat(ctx, a, d.Me); errChat == nil {
-			d.Chat = &c
-			d.Thread, errChat = h.Inbox.Chats.Thread(ctx, a.acct, a.chat, a.before)
+		var th inbox.Thread
+		if c, d.errChat = h.openChat(ctx, a, d.Me); d.errChat == nil {
+			th, d.errChat = h.Inbox.Chats.Thread(ctx, a.acct, a.chat, a.before)
 		}
-		if errors.Is(errChat, inbox.ErrNotFound) {
-			d.Chat, d.Thread, d.Missing, errChat = nil, inbox.Thread{}, true, nil
-		}
-	}
-	<-done
-	<-done
-	for _, err := range []error{errCounts, errList, errChat} {
-		if err != nil {
-			return inboxRead{}, err
+		switch {
+		case d.errChat == nil:
+			d.Chat, d.Thread = &c, th
+		case errors.Is(d.errChat, inbox.ErrNotFound):
+			d.Missing, d.errChat = true, nil
 		}
 	}
-	return d, nil
+	wg.Wait()
+	d.ListOff, d.ChatOff = d.errList != nil, d.errChat != nil
+	return d
+}
+
+// notConnected reports that Chatwoot does not let the reader into the business.
+func (d inboxRead) notConnected() bool {
+	return errors.Is(errors.Join(d.errCounts, d.errList), inbox.ErrNotConnected)
+}
+
+// nothing is why there is no page to show: neither a list nor a chat.
+func (d inboxRead) nothing(a inboxAsk) error {
+	if a.chat != 0 && d.errChat == nil && !d.Missing {
+		return nil
+	}
+	return d.errList
+}
+
+// passing is a failure that may be over at the next question. An open page
+// keeps what it shows and asks again; an answer that is too long stays so.
+func (d inboxRead) passing() bool {
+	for _, err := range []error{d.errCounts, d.errList, d.errChat} {
+		if err != nil && !errors.Is(err, inbox.ErrTooLong) {
+			return true
+		}
+	}
+	return false
+}
+
+// logFailures logs each failure once: one outage often fails all three.
+func (h *Handler) logFailures(a inboxAsk, d inboxRead) {
+	seen := map[string]bool{}
+	for _, err := range []error{d.errList, d.errChat, d.errCounts} {
+		if err != nil && !seen[err.Error()] {
+			seen[err.Error()] = true
+			h.inboxFailed(a, err)
+		}
+	}
+	if err := d.List.Missed; err != nil {
+		h.Logger.Warn("inbox: messages not searched", "account_id", a.acct, "error", err)
+	}
 }
 
 // chatUser is the Chatwoot user of the person looking, 0 when they have none.
@@ -258,33 +334,49 @@ func (h *Handler) showInbox(w http.ResponseWriter, r *http.Request) {
 		h.renderPage(w, r, http.StatusOK, inboxTemplate, data)
 		return
 	}
+	tooMany := false
+	if a.filter.Search != "" && !a.held {
+		if tooMany = !h.Inbox.searches.Allow(asker(r), maxSearches); tooMany {
+			a.held = true
+		}
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), inboxTimeout)
 	defer cancel()
-	read, err := h.readInbox(ctx, r, a)
-	data.ChangedURL = a.changedURL(read.version(h.today()))
+	read := h.readInbox(ctx, r, a)
+	h.logFailures(a, read)
+	data.ChangedURL = a.changedURL(read.version(a, h.today()))
+	data.RetryURL = r.URL.RequestURI()
 	status := http.StatusOK
 	switch {
-	case errors.Is(err, inbox.ErrNotConnected):
-		data.Problem = tr(lang, "This business is not connected to the Inbox yet. Ask the Pronto team.")
-	case err != nil:
-		h.inboxFailed(a, err)
+	case read.notConnected():
+		data.Problem, data.RetryURL = tr(lang, "This business is not connected to the Inbox yet. Ask the Pronto team."), ""
+	case read.nothing(a) != nil:
 		status = http.StatusServiceUnavailable
-		data.Problem, data.RetryURL = tr(lang, "The chats cannot be reached right now. Try again in a moment."), r.URL.RequestURI()
+		data.Problem = tr(lang, "The chats cannot be reached right now. Try again in a moment.")
 	default:
 		h.fillInbox(ctx, r, lang, a, read, &data)
 		if read.Missing {
 			status = http.StatusNotFound
 		}
+		if tooMany {
+			status, data.Held = http.StatusTooManyRequests, false
+			data.ListProblem = tr(lang, "You searched many times in a short while. Wait a minute and try again.")
+		}
 	}
 	h.renderPage(w, r, status, inboxTemplate, data)
 }
 
-// inboxFailed logs an outage with ids only.
+// inboxFailed logs an outage with ids only. Chatwoot not taking the reader's
+// token needs somebody to act: no business has an Inbox until then.
 func (h *Handler) inboxFailed(a inboxAsk, err error) {
 	if errors.Is(err, context.Canceled) { // the visitor left
 		return
 	}
-	h.Logger.Warn("inbox: chatwoot not read", "account_id", a.acct, "conversation_id", a.chat, "error", err)
+	level := slog.LevelWarn
+	if errors.Is(err, inbox.ErrReaderRefused) {
+		level = slog.LevelError
+	}
+	h.Logger.Log(context.Background(), level, "inbox: chatwoot not read", "account_id", a.acct, "conversation_id", a.chat, "error", err)
 }
 
 // changedURL is where admin.js asks whether the page is still what it was.
@@ -311,14 +403,14 @@ func (h *Handler) inboxChanged(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), inboxTimeout)
 	defer cancel()
-	read, err := h.readInbox(ctx, r, a)
-	if err != nil {
-		h.inboxFailed(a, err)
+	read := h.readInbox(ctx, r, a)
+	h.logFailures(a, read)
+	if read.passing() {
 		http.Error(w, "not now", http.StatusServiceUnavailable)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	changed := read.version(h.today()) != r.URL.Query().Get("v")
+	changed := read.version(a, h.today()) != r.URL.Query().Get("v")
 	_ = json.NewEncoder(w).Encode(map[string]bool{"changed": changed})
 }
 
@@ -337,6 +429,10 @@ type inboxData struct {
 	Rows                   []inboxRow
 	ListEmpty              string
 	Limit                  string // "Only the 200 … are sorted here."
+	Partial                string // the messages could not be searched
+	ListProblem            string // instead of the list
+	ChatProblem            string // instead of the chat
+	Held                   bool   // the found chats on the open page stay as they are
 	PrevURL, NextURL       string
 	AllQuiet               *quietView // nobody waits: it takes the place of the list and the chat
 	Missing                bool
@@ -373,8 +469,10 @@ type inboxChatView struct {
 // inboxLine is a day, an event or a message.
 type inboxLine struct {
 	Key                      string
-	Kind                     string // day, event, customer, bot, staff
+	Kind                     string // day, event, customer, bot, staff, note
 	Text, Because, Who, When string
+	Private                  bool   // a note: only the team sees it
+	Cut                      bool   // only the beginning of the text
 	Quiet                    string // said instead of the text: deleted, cannot be shown
 	Failed                   bool
 	Files                    []inboxFileView
@@ -410,14 +508,12 @@ func (h *Handler) fillInbox(ctx context.Context, r *http.Request, lang string, a
 	h.fillViews(lang, a, d, data)
 	h.fillList(lang, a, d, data)
 	data.Missing = d.Missing
+	if d.ChatOff {
+		data.ChatProblem = tr(lang, "This chat cannot be shown right now. Try again in a moment.")
+	}
 	if d.Chat == nil {
-		if a.filter.View == inbox.Needs && d.List.Total == 0 && a.filter.Search == "" && !d.Missing {
-			bot := tr(lang, "The bot is answering %d chats.", d.Counts.Bot)
-			if d.Counts.Bot == 1 {
-				bot = tr(lang, "The bot is answering 1 chat.")
-			}
-			mine := inboxAsk{acct: a.acct, filter: inbox.Filter{View: inbox.Mine}}
-			data.AllQuiet = &quietView{Text: bot + " " + tr(lang, "When a customer needs a person, the chat appears here."), MineURL: mine.link(inboxPath)}
+		if a.filter.View == inbox.Needs && d.List.Total == 0 && a.filter.Search == "" && !d.Missing && !d.ListOff && !d.ChatOff {
+			data.AllQuiet = quiet(lang, a, d.Counts)
 		}
 		return
 	}
@@ -425,10 +521,25 @@ func (h *Handler) fillInbox(ctx context.Context, r *http.Request, lang string, a
 	data.Customer = h.customerView(ctx, r, lang, a, *d.Chat)
 }
 
+// quiet says that nobody waits and what else there is.
+func quiet(lang string, a inboxAsk, n inbox.Counts) *quietView {
+	v := &quietView{Text: tr(lang, "When a customer needs a person, the chat appears here.")}
+	switch {
+	case n.Bot == 1:
+		v.Text = tr(lang, "The bot is answering 1 chat.") + " " + v.Text
+	case n.Bot != inbox.NoCount:
+		v.Text = tr(lang, "The bot is answering %d chats.", n.Bot) + " " + v.Text
+	}
+	if n.Mine > 0 {
+		v.MineURL = inboxAsk{acct: a.acct, filter: inbox.Filter{View: inbox.Mine}}.link(inboxPath)
+	}
+	return v
+}
+
 func (h *Handler) fillViews(lang string, a inboxAsk, d inboxRead, data *inboxData) {
 	plain := inboxAsk{acct: a.acct}
-	counts := map[inbox.View]string{inbox.Mine: strconv.Itoa(d.Counts.Mine), inbox.Needs: atLeast(d.Counts.Needs, d.Counts.More),
-		inbox.Bot: strconv.Itoa(d.Counts.Bot), inbox.Waiting: atLeast(d.Counts.Waiting, d.Counts.More), inbox.All: strconv.Itoa(d.Counts.All)}
+	counts := map[inbox.View]string{inbox.Mine: countText(d.Counts.Mine, false), inbox.Needs: countText(d.Counts.Needs, d.Counts.More),
+		inbox.Bot: countText(d.Counts.Bot, false), inbox.Waiting: countText(d.Counts.Waiting, d.Counts.More), inbox.All: countText(d.Counts.All, false)}
 	view := func(v inbox.View, label string) inboxView {
 		plain.filter = inbox.Filter{View: v}
 		return inboxView{Label: tr(lang, label), Count: counts[v], URL: plain.link(inboxPath), Current: a.filter.View == v && a.filter.Channel == ""}
@@ -440,7 +551,7 @@ func (h *Handler) fillViews(lang string, a inboxAsk, d inboxRead, data *inboxDat
 	if !a.limited {
 		for _, c := range d.Counts.Channels {
 			plain.filter = inbox.Filter{Channel: c.Channel}
-			data.Channels = append(data.Channels, inboxView{Label: tr(lang, channelLooks[c.Channel].name), Count: strconv.Itoa(c.N), URL: plain.link(inboxPath), Current: a.filter.Channel == c.Channel})
+			data.Channels = append(data.Channels, inboxView{Label: tr(lang, channelLooks[c.Channel].name), Count: countText(c.N, false), URL: plain.link(inboxPath), Current: a.filter.Channel == c.Channel})
 		}
 	}
 	// A phone has them in one row, the widest view first and in short words.
@@ -458,9 +569,13 @@ func (h *Handler) fillViews(lang string, a inboxAsk, d inboxRead, data *inboxDat
 	data.Chips = append(data.Chips, data.Channels...)
 }
 
-// atLeast writes a count, with a plus when there may be more.
-func atLeast(n int, more bool) string {
-	if more {
+// countText writes a count, with a plus when there may be more, and nothing
+// when it is not known.
+func countText(n int, more bool) string {
+	switch {
+	case n == inbox.NoCount:
+		return ""
+	case more:
 		return strconv.Itoa(n) + "+"
 	}
 	return strconv.Itoa(n)
@@ -477,6 +592,13 @@ func (h *Handler) fillList(lang string, a inboxAsk, d inboxRead, data *inboxData
 		data.Keep = append(data.Keep, inboxField{"channel", string(a.filter.Channel)})
 	} else {
 		data.Keep = append(data.Keep, inboxField{"view", string(a.filter.View)})
+	}
+	if d.ListOff {
+		data.ListProblem = tr(lang, "The chats cannot be reached right now. Try again in a moment.")
+		return
+	}
+	if data.Held = a.held; a.held {
+		return
 	}
 	for _, c := range d.List.Chats {
 		at := c.LastActivity
@@ -503,7 +625,13 @@ func (h *Handler) fillList(lang string, a inboxAsk, d inboxRead, data *inboxData
 	if d.List.Next {
 		data.NextURL = step(d.List.Page + 1)
 	}
-	if d.List.More && !d.List.Next {
+	if d.List.Missed != nil {
+		data.Partial = tr(lang, "The messages could not be searched, so chats may be missing here.")
+	}
+	switch {
+	case a.filter.Search != "" && d.List.More:
+		data.Limit = tr(lang, "There may be more. Add a word to find others.")
+	case d.List.More && !d.List.Next:
 		data.Limit = tr(lang, "There are more open chats than the %d sorted here. Search finds the others.", inbox.MaxOpen)
 	}
 	if len(data.Rows) == 0 {
@@ -714,7 +842,7 @@ func (h *Handler) chatView(lang string, a inboxAsk, d inboxRead) *inboxChatView 
 }
 
 func (h *Handler) lineView(lang string, a inboxAsk, c inbox.Chat, m inbox.Message) inboxLine {
-	l := inboxLine{Key: strconv.FormatInt(m.ID, 10), When: m.At.In(h.loc()).Format("15:04"), Text: strings.TrimSpace(m.Text), Failed: m.Failed}
+	l := inboxLine{Key: strconv.FormatInt(m.ID, 10), When: m.At.In(h.loc()).Format("15:04"), Text: strings.TrimSpace(m.Text), Failed: m.Failed, Cut: m.Cut}
 	switch m.From {
 	case inbox.Event:
 		l.Kind = "event"
@@ -722,6 +850,8 @@ func (h *Handler) lineView(lang string, a inboxAsk, c inbox.Chat, m inbox.Messag
 		return l
 	case inbox.Customer:
 		l.Kind, l.Who = "customer", customerName(lang, m.Who)
+	case inbox.Note:
+		l.Kind, l.Who, l.Private = "note", staffName(lang, m.Who), true
 	case inbox.BotSender:
 		l.Kind, l.Who = "bot", tr(lang, "Bot")
 	case inbox.Automatic:

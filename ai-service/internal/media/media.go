@@ -34,6 +34,9 @@ type Fetcher struct {
 	RetryWait time.Duration
 	AllowHTTP bool // tests, and Docker service names (rails:3000); public hosts need https
 	Client    *http.Client
+	// Idle is how long Open waits for an answer, and for the next bytes of
+	// one. Zero means 20 seconds.
+	Idle time.Duration
 }
 
 // Fetch returns the file and its content type. max (if smaller) tightens

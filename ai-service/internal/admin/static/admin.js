@@ -440,14 +440,16 @@
   // changes what differs, so the place in the list, the keyboard's place and a
   // half-typed search stay. It asks nothing while the tab is hidden, less often
   // while the server fails, and stops when nobody has touched the page for two
-  // hours: asking counts as use and would keep a forgotten sign-in alive.
+  // hours. What it asks is marked (X-Pronto-Refresh): nobody is there, so it does
+  // not count as use of the sign-in and searches nothing again. The part with
+  // data-held stays as it is on the open page.
   const keyOf = (node) => (node && node.dataset ? node.dataset.key : undefined);
   const matchAttributes = (now, next) => {
     for (const { name } of [...now.attributes]) if (!next.hasAttribute(name)) now.removeAttribute(name);
     for (const { name, value } of next.attributes) if (now.getAttribute(name) !== value) now.setAttribute(name, value);
   };
   const match = (now, next) => {
-    if (now.isEqualNode(next)) return;
+    if (now.isEqualNode(next) || next instanceof Element && next.hasAttribute('data-held')) return;
     if (now.nodeName !== next.nodeName) {
       now.replaceWith(document.importNode(next, true));
     } else if (now instanceof Element) {
@@ -490,6 +492,7 @@
     ask.onload = () => (ask.status < 500 && ask.response ? resolve(ask.response) : reject(new Error('no page')));
     ask.onerror = ask.ontimeout = reject;
     ask.open('GET', location.href);
+    ask.setRequestHeader('X-Pronto-Refresh', '1');
     ask.send();
   });
   const keepFresh = (main) => {

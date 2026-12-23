@@ -19,6 +19,17 @@ var ErrNotFound = errors.New("not in this business")
 // ErrNotConnected is a business Pronto's reader may not see in Chatwoot.
 var ErrNotConnected = errors.New("business not connected")
 
+// ErrReaderRefused is Chatwoot not accepting the reader's token at all. It is an
+// outage for every business, not something about one of them.
+var ErrReaderRefused = errors.New("chatwoot does not accept the reader's token")
+
+// ErrBusy is a question that was not asked, so that Chatwoot's limits are left
+// to the bot (chatwoot.InboxReader).
+var ErrBusy = errors.New("too many questions to chatwoot in this minute")
+
+// ErrTooLong is an answer over the reader's limit. Asking again does not help.
+var ErrTooLong = errors.New("chatwoot's answer is too long")
+
 // The states of a chat in Chatwoot. Pending means the bot has it.
 const (
 	Open     = "open"
@@ -93,6 +104,7 @@ const (
 	Staff
 	Automatic // Chatwoot or the page answered by itself
 	Event
+	Note // a staff member's private note: only the team sees it
 )
 
 // EventKind is what happened.
@@ -115,6 +127,7 @@ type Message struct {
 	From    Sender
 	Who     string // the staff member's name; "" when Chatwoot gives none
 	Text    string
+	Cut     bool // Text is only the beginning of a very long message
 	At      time.Time
 	Deleted bool
 	Failed  bool // it did not reach the customer
@@ -160,6 +173,13 @@ type Page struct {
 // PageSize is Chatwoot's.
 const PageSize = 25
 
+// Found is what a search came upon.
+type Found struct {
+	IDs    []int64
+	More   bool  // Chatwoot gave a full page: there may be others
+	Missed error // why the messages were not searched, so names only
+}
+
 // Source reads chats (chatwoot.InboxReader). Everything it returns is of the
 // business that was asked for.
 type Source interface {
@@ -168,6 +188,6 @@ type Source interface {
 	Chat(ctx context.Context, acct, id int64) (Chat, error)
 	Messages(ctx context.Context, acct, chat, before int64) (Thread, error)
 	Message(ctx context.Context, acct, chat, id int64) (Message, error)
-	Find(ctx context.Context, acct int64, text string) ([]int64, error)
+	Find(ctx context.Context, acct int64, text string) (Found, error)
 	Inboxes(ctx context.Context, acct int64) ([]Inbox, error)
 }

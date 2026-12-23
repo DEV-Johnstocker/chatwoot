@@ -9,6 +9,13 @@ func init() {
 		"Your chat access could not be set up. Ask the Pronto team.":            "ตั้งค่าสิทธิ์ตอบแชทของคุณไม่สำเร็จ กรุณาติดต่อทีม Pronto",
 		"The chats cannot be reached right now. Try again in a moment.":         "ตอนนี้ยังเข้าถึงแชทไม่ได้ กรุณาลองใหม่อีกครั้งในอีกสักครู่",
 
+		"This chat cannot be shown right now. Try again in a moment.":            "ตอนนี้ยังแสดงแชทนี้ไม่ได้ กรุณาลองใหม่อีกครั้งในอีกสักครู่",
+		"You searched many times in a short while. Wait a minute and try again.": "คุณค้นหาหลายครั้งในเวลาสั้น ๆ กรุณารอหนึ่งนาทีแล้วลองใหม่",
+		"The messages could not be searched, so chats may be missing here.":      "ค้นหาในข้อความไม่สำเร็จ รายการนี้อาจมีแชทไม่ครบ",
+		"There may be more. Add a word to find others.":                          "อาจมีแชทอื่นอีก เพิ่มคำค้นหาเพื่อหาแชทอื่น",
+		"Only your team sees this":                                               "เฉพาะทีมของคุณเห็นข้อความนี้",
+		"This is only the beginning of a very long message.":                     "นี่เป็นเพียงส่วนต้นของข้อความที่ยาวมาก",
+
 		"Inbox":                  "กล่องข้อความ",
 		"Inbox · Pronto":         "กล่องข้อความ · Pronto",
 		"Try again":              "ลองใหม่",
