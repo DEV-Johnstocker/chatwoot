@@ -7,8 +7,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -566,76 +568,225 @@ func (e *teamEnv) shared(r *http.Request) *httptest.ResponseRecorder {
 	return e.do(r)
 }
 
-func TestTeam_SharedPasswordInvitesOnlyTheFirstPeople(t *testing.T) {
-	// setUp has one person with no password yet, and a team person who is
-	// either signed up or only invited.
-	setUp := func(t *testing.T, teamActive bool) (*teamEnv, *peopletest.Person) {
-		t.Helper()
-		e := &teamEnv{signInEnv: newSignInEnv(t), ev: &memEvents{}}
-		e.h.Events = e.ev
-		if teamActive {
-			e.me, _ = e.enrolled("admin@example.com")
-		} else {
-			e.me = e.db.Add("admin@example.com", people.RoleTeam, "")
-		}
-		p := e.db.Add("invited@example.com", people.RoleStaff, "")
-		p.Accounts = []int64{3}
-		return e, p
+// sharedEnv has a client person still to sign up, and no team person: the
+// state in which the shared password makes the first one.
+func sharedEnv(t *testing.T) (*teamEnv, *peopletest.Person) {
+	t.Helper()
+	e := &teamEnv{signInEnv: newSignInEnv(t), ev: &memEvents{}}
+	e.h.Events = e.ev
+	staff := e.db.Add("invited@example.com", people.RoleStaff, "")
+	staff.Accounts = []int64{3}
+	return e, staff
+}
+
+func inviteAs(role people.Role, email string) *http.Request {
+	return teamForm("invite", "email", email, "role", string(role))
+}
+
+func TestTeam_SharedPasswordMakesTheFirstTeamPerson(t *testing.T) {
+	// Arrange
+	e, _ := sharedEnv(t)
+
+	// Act
+	rec := e.shared(inviteAs(people.RoleTeam, "first@example.com"))
+
+	// Assert
+	wantRedirect(t, rec, "/admin/team?account=3&done=sent")
+	if p := e.byEmail("first@example.com"); p == nil || p.Role != people.RoleTeam || len(e.mail.Sent) != 1 || len(e.ev.events) != 1 {
+		t.Fatalf("person %+v, mails %d, events %+v", p, len(e.mail.Sent), e.ev.events)
 	}
-	requests := map[string]func(p *peopletest.Person) *http.Request{
-		"invite": func(*peopletest.Person) *http.Request {
-			return teamForm("invite", "email", "new@example.com", "role", "client_owner")
-		},
-		"resend": func(p *peopletest.Person) *http.Request { return rowForm("resend", p) },
+}
+
+func TestTeam_SharedPasswordResendsOnlyThePendingTeamPerson(t *testing.T) {
+	// Arrange
+	e, _ := sharedEnv(t)
+	first := e.db.Add("first@example.com", people.RoleTeam, "")
+
+	// Act
+	rec := e.shared(rowForm("resend", first))
+
+	// Assert
+	wantRedirect(t, rec, "/admin/team?account=3&done=sent")
+	if len(e.mail.Sent) != 1 || e.mail.Sent[0].To != first.Email || len(e.db.Links) != 1 {
+		t.Fatalf("mails %+v, links %d", e.mail.Sent, len(e.db.Links))
 	}
-	for name, request := range requests {
-		t.Run(name+" before a team person is active", func(t *testing.T) {
+}
+
+func TestTeam_SharedPasswordRefused(t *testing.T) {
+	type state struct{ staff, team *peopletest.Person }
+	cases := map[string]struct {
+		team    string // the team person there already: "", "pending" or "active"
+		request func(state) *http.Request
+	}{
+		"a client owner, before any team person": {"", func(state) *http.Request { return inviteAs(people.RoleOwner, "new@example.com") }},
+		"client staff, before any team person":   {"", func(state) *http.Request { return inviteAs(people.RoleStaff, "new@example.com") }},
+		"a client resend":                        {"", func(s state) *http.Request { return rowForm("resend", s.staff) }},
+		"a second team person, first pending":    {"pending", func(state) *http.Request { return inviteAs(people.RoleTeam, "new@example.com") }},
+		"a second team person, first active":     {"active", func(state) *http.Request { return inviteAs(people.RoleTeam, "new@example.com") }},
+		"the active one again":                   {"active", func(state) *http.Request { return inviteAs(people.RoleTeam, "admin@example.com") }},
+		"a client resend beside a pending team":  {"pending", func(s state) *http.Request { return rowForm("resend", s.staff) }},
+		"a client resend after sign-up":          {"active", func(s state) *http.Request { return rowForm("resend", s.staff) }},
+		"a client invite after sign-up":          {"active", func(state) *http.Request { return inviteAs(people.RoleOwner, "new@example.com") }},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
 			// Arrange
-			e, p := setUp(t, false)
-
-			// Act
-			rec := e.shared(request(p))
-
-			// Assert
-			wantRedirect(t, rec, "/admin/team?account=3&done=sent")
-			if len(e.mail.Sent) != 1 || len(e.db.Links) != 1 || len(e.ev.events) != 1 {
-				t.Fatalf("mails %d, links %d, events %+v", len(e.mail.Sent), len(e.db.Links), e.ev.events)
+			e, staff := sharedEnv(t)
+			s := state{staff: staff}
+			switch c.team {
+			case "pending":
+				s.team = e.db.Add("admin@example.com", people.RoleTeam, "")
+			case "active":
+				s.team, _ = e.enrolled("admin@example.com")
 			}
-		})
-		t.Run(name+" after", func(t *testing.T) {
-			// Arrange
-			e, p := setUp(t, true)
 			e.h.People.Mail = nil // a link would be on the page
+			before := len(e.db.People)
 
 			// Act
-			rec := e.shared(request(p))
+			rec := e.shared(c.request(s))
 
 			// Assert
 			wantText(t, rec, http.StatusForbidden, "Sign in as yourself to invite people.")
-			if body := rec.Body.String(); strings.Contains(body, "/admin/welcome") || strings.Contains(body, `value="invite"`) || strings.Contains(body, `value="resend"`) {
-				t.Fatalf("the page still offers or shows an invitation:\n%s", body)
+			if strings.Contains(rec.Body.String(), "/admin/welcome") {
+				t.Fatal("an invitation link is shown")
 			}
-			e.refused(t, 2)
+			e.refused(t, before)
 		})
 	}
-	t.Run("the page", func(t *testing.T) {
+}
+
+func TestTeam_SharedPasswordOffersOnlyWhatItMayDo(t *testing.T) {
+	// offered lists the roles of the invitation form and the people with a
+	// Resend button.
+	offered := func(body string) (roles []string, resend []string) {
+		for _, m := range regexp.MustCompile(`<option value="(team|client_owner|client_staff)"`).FindAllStringSubmatch(body, -1) {
+			roles = append(roles, m[1])
+		}
+		for _, m := range regexp.MustCompile(`name="action" value="resend">.*?name="person" value="(\d+)"`).FindAllStringSubmatch(body, -1) {
+			resend = append(resend, m[1])
+		}
+		return roles, resend
+	}
+	id := func(p *peopletest.Person) string { return strconv.FormatInt(p.ID, 10) }
+
+	t.Run("no team person", func(t *testing.T) {
 		// Arrange
-		before, _ := setUp(t, false)
-		after, _ := setUp(t, true)
+		e, _ := sharedEnv(t)
 
 		// Act
-		first := before.shared(page("/admin/team?account=3")).Body.String()
-		later := after.shared(page("/admin/team?account=3"))
-		named := after.open(t, page("/admin/team?account=3")).Body.String()
+		body := e.shared(page("/admin/team?account=3")).Body.String()
 
 		// Assert
-		for _, form := range []string{`value="invite"`, `value="resend"`} {
-			if !strings.Contains(first, form) || !strings.Contains(named, form) || strings.Contains(later.Body.String(), form) {
-				t.Errorf("%s offered wrongly", form)
-			}
+		roles, resend := offered(body)
+		if !slices.Equal(roles, []string{"team"}) || len(resend) != 0 || strings.Contains(body, "Sign in as yourself") {
+			t.Fatalf("roles %v, resend %v", roles, resend)
 		}
-		wantText(t, later, http.StatusOK, "Sign in as yourself to invite people.", `value="disable"`, `value="remove"`, `value="reset_code"`)
 	})
+	t.Run("a pending team person", func(t *testing.T) {
+		// Arrange
+		e, _ := sharedEnv(t)
+		first := e.db.Add("first@example.com", people.RoleTeam, "")
+
+		// Act
+		rec := e.shared(page("/admin/team?account=3"))
+
+		// Assert
+		roles, resend := offered(rec.Body.String())
+		if len(roles) != 0 || !slices.Equal(resend, []string{id(first)}) {
+			t.Fatalf("roles %v, resend %v", roles, resend)
+		}
+		wantText(t, rec, http.StatusOK, "Sign in as yourself to invite people.", `value="disable"`, `value="remove"`)
+	})
+	t.Run("a named person", func(t *testing.T) {
+		// Arrange
+		e, staff := sharedEnv(t)
+		e.me, _ = e.enrolled("admin@example.com")
+
+		// Act
+		body := e.open(t, page("/admin/team?account=3")).Body.String()
+
+		// Assert
+		roles, resend := offered(body)
+		if len(roles) != 3 || !slices.Equal(resend, []string{id(staff)}) {
+			t.Fatalf("roles %v, resend %v", roles, resend)
+		}
+	})
+}
+
+// slowList holds every listing for a moment, so two requests overlap between
+// the check and the invitation.
+type slowList struct{ *peopletest.Store }
+
+func (s slowList) List(ctx context.Context, account int64) ([]people.Person, error) {
+	list, err := s.Store.List(ctx, account)
+	time.Sleep(100 * time.Millisecond)
+	return list, err
+}
+
+func TestTeam_SharedPasswordCannotMakeTwoAtOnce(t *testing.T) {
+	// Arrange
+	e, _ := sharedEnv(t)
+	e.h.People.Store = slowList{e.db}
+
+	// Act
+	var wg sync.WaitGroup
+	for _, email := range []string{"one@example.com", "two@example.com"} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			e.shared(inviteAs(people.RoleTeam, email))
+		}()
+	}
+	wg.Wait()
+
+	// Assert
+	if len(e.db.People) != 2 || len(e.db.Links) != 1 {
+		t.Fatalf("people %d, links %d: want one team person beside the staff one", len(e.db.People), len(e.db.Links))
+	}
+}
+
+// Without a client address a client's link would lead nowhere.
+func TestTeam_NoClientAddressNoClientInvitations(t *testing.T) {
+	// Arrange
+	e := newTeamEnv(t)
+	e.h.People.AppURL = ""
+	staff := e.db.Add("invited@example.com", people.RoleStaff, "")
+	staff.Accounts = []int64{3}
+
+	// Act
+	shown := e.open(t, page("/admin/team?account=3"))
+	invited := e.open(t, inviteAs(people.RoleOwner, "new@example.com"))
+	resent := e.open(t, rowForm("resend", staff))
+
+	// Assert
+	if body := shown.Body.String(); strings.Contains(body, `<option value="client_`) || strings.Contains(body, `value="resend"`) {
+		t.Fatalf("a client invitation is offered:\n%s", body)
+	}
+	const why = "The client address is not set up yet."
+	wantText(t, invited, http.StatusUnprocessableEntity, why)
+	wantText(t, resent, http.StatusUnprocessableEntity, why)
+	e.refused(t, 2)
+}
+
+func TestTeam_UnreadListShowsOnlyTheError(t *testing.T) {
+	// Arrange
+	e, _ := sharedEnv(t)
+	e.h.People.Store = unlisted{e.db}
+
+	// Act
+	rec := e.shared(page("/admin/team?account=3"))
+
+	// Assert
+	wantText(t, rec, http.StatusInternalServerError, "Something went wrong. Try again in a moment.")
+	if body := rec.Body.String(); strings.Contains(body, "Sign in as yourself") || strings.Contains(body, `value="invite"`) {
+		t.Fatalf("more than the error:\n%s", body)
+	}
+}
+
+type unlisted struct{ *peopletest.Store }
+
+func (unlisted) List(context.Context, int64) ([]people.Person, error) {
+	return nil, errors.New("database is down")
 }
 
 func TestTeam_InviteWithoutALinkIsStillRecorded(t *testing.T) {

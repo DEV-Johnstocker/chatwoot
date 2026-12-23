@@ -62,7 +62,7 @@
       <p class="hint" id="role-hint">{{T "Pronto team can open every business, whichever one is selected."}}</p>
     </form>
   </section>
-  {{else}}
+  {{else if .SignInHint}}
   <p class="hint">{{T "Sign in as yourself to invite people."}}</p>
   {{end}}
 
@@ -78,7 +78,7 @@
           <td data-label="{{T "Last seen"}}">{{.LastSeen}}</td>
           <td>
             <div class="team-acts">
-              {{if and .Invited $.CanInvite}}
+              {{if .Resend}}
               <form method="post" action="/admin/team">
                 <input type="hidden" name="action" value="resend"><input type="hidden" name="account" value="{{$.AccountID}}"><input type="hidden" name="person" value="{{.ID}}">
                 <button type="submit">{{T "Resend"}}<span class="visually-hidden">: {{.Email}}</span></button>

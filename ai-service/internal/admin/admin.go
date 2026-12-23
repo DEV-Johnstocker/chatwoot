@@ -200,6 +200,8 @@ type Handler struct {
 	// People keeps each person's own sign-in (signin.go). Nil: /admin is
 	// opened by Cloudflare Access or the shared password only.
 	People *people.Service
+	// firstTeam lets the shared password make only one team person (team.go).
+	firstTeam sync.Mutex
 
 	// Tries are counted apart for the two addresses, so that strangers on the
 	// client one cannot use up the allowance that guards /admin. The embedded

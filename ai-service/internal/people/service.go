@@ -436,14 +436,14 @@ func (s *Service) Invite(ctx context.Context, email string, role Role, account i
 
 // Resend gets a person who has not set a password yet a new invitation link.
 // Unlike Invite it changes nothing else, so it cannot bring back someone who
-// was just disabled.
-func (s *Service) Resend(ctx context.Context, id int64, by string) (InviteResult, error) {
+// was just disabled. account is the business it was asked from, for the log.
+func (s *Service) Resend(ctx context.Context, id, account int64, by string) (InviteResult, error) {
 	token, hash := NewToken()
 	p, err := s.Store.NewInviteLink(ctx, id, hash, by, inviteTTL)
 	if err != nil {
 		return InviteResult{}, err
 	}
-	return s.deliver(ctx, p, token), nil
+	return s.deliver(ctx, p, token, "account_id", account), nil
 }
 
 // deliver emails the invitation, or returns the link to hand over when there is

@@ -818,7 +818,7 @@ func TestResend(t *testing.T) {
 	p := f.db.Add("invited@example.com", RoleStaff, "")
 
 	// Act
-	got, err := f.Resend(context.Background(), p.ID, "team@example.com")
+	got, err := f.Resend(context.Background(), p.ID, 7, "team@example.com")
 
 	// Assert
 	if err != nil || got != (InviteResult{UserID: p.ID, Sent: true}) || len(f.mail.Sent) != 1 || f.mail.Sent[0].To != p.Email {
@@ -827,6 +827,24 @@ func TestResend(t *testing.T) {
 	l := f.db.Links[HashToken(linkToken(t, f.mailedLink(t), appURL))]
 	if l == nil || l.User != p.ID || l.Kind != LinkInvite || l.TTL != 7*24*time.Hour {
 		t.Fatalf("link %+v", l)
+	}
+}
+
+func TestResend_MailFailsNamesTheAccount(t *testing.T) {
+	// Arrange
+	f := newFlows(t)
+	p := f.db.Add("invited@example.com", RoleStaff, "")
+	f.mail.Fail = errors.New("mail: rcpt: server answered 550")
+
+	// Act
+	got, err := f.Resend(context.Background(), p.ID, 7, "team@example.com")
+
+	// Assert
+	if err != nil || got.Sent {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if log := f.log.String(); !strings.Contains(log, `"user_id":1`) || !strings.Contains(log, `"account_id":7`) {
+		t.Fatalf("log: %s", log)
 	}
 }
 
@@ -840,7 +858,7 @@ func TestResend_Refused(t *testing.T) {
 
 	for id, want := range map[int64]error{off.ID: ErrNotFound, on.ID: ErrHasPassword, 99: ErrNotFound} {
 		// Act
-		got, err := f.Resend(context.Background(), id, "team@example.com")
+		got, err := f.Resend(context.Background(), id, 7, "team@example.com")
 
 		// Assert
 		if !errors.Is(err, want) || got != (InviteResult{}) {

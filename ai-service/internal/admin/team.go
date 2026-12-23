@@ -53,16 +53,18 @@ type teamData struct {
 	// is set up.
 	Link       string
 	MailFailed bool
-	// CanInvite shows the invitation form and the Resend buttons.
-	CanInvite bool
+	// CanInvite shows the invitation form; SignInHint says why it is not
+	// there. Neither when the list was not read.
+	CanInvite, SignInHint bool
 }
 
 type teamRow struct {
-	ID                        int64
-	Name, Email               string
-	Role, Does, LastSeen      string
-	Invited                   bool // no password yet
-	Remove, Disable, CodeLost bool // which actions apply
+	ID                   int64
+	Name, Email          string
+	Role, Does, LastSeen string
+	Invited              bool // no password yet
+	// Which actions apply.
+	Resend, Remove, Disable, CodeLost bool
 }
 
 // isSelf reports whether p is who is using the page: a person signed in as
@@ -71,18 +73,51 @@ func isSelf(r *http.Request, p people.Person) bool {
 	return strings.EqualFold(actor(r), p.Email)
 }
 
-// mayInvite reports whether whoever sent the request may invite, given the
-// business's list (the team is on every one). The shared password names nobody:
-// with it one could invite two people and act as both, past the rule that
-// nobody confirms their own price proposal. So it only invites until a team
-// person can sign in, which is how the first one is made.
-func mayInvite(r *http.Request, list []people.Person) bool {
-	return actor(r) != sharedActor || !slices.ContainsFunc(list, func(p people.Person) bool {
-		return p.Role == people.RoleTeam && p.Active
-	})
+// The shared password names nobody: with it one could invite two people and
+// act as both, past the rule that nobody confirms their own price proposal. So
+// it only makes the first Pronto team person, and sends that person's
+// invitation again until they have signed up. Named people are not limited.
+
+// teamOf is the Pronto team people on a business's list, which has them all.
+func teamOf(list []people.Person) []people.Person {
+	return slices.DeleteFunc(slices.Clone(list), func(p people.Person) bool { return p.Role != people.RoleTeam })
 }
 
-const signInToInvite = "Sign in as yourself to invite people."
+// sharedMayInvite reports whether the shared password may still invite.
+func sharedMayInvite(list []people.Person) bool { return len(teamOf(list)) == 0 }
+
+// sharedMayResend reports whether the shared password may send p's invitation
+// again: p is the one Pronto team person, and has no password yet.
+func sharedMayResend(list []people.Person, p people.Person) bool {
+	team := teamOf(list)
+	return len(team) == 1 && team[0].ID == p.ID && !team[0].Active
+}
+
+// sharedRefused reports whether the shared password may not send this form.
+func (h *Handler) sharedRefused(r *http.Request, acct int64, action string) (bool, error) {
+	list, err := h.People.Store.List(r.Context(), acct)
+	if err != nil {
+		return false, err
+	}
+	if action == "invite" {
+		return people.Role(r.PostForm.Get("role")) != people.RoleTeam || !sharedMayInvite(list), nil
+	}
+	named := r.PostForm.Get("person")
+	return !slices.ContainsFunc(list, func(p people.Person) bool {
+		return strconv.FormatInt(p.ID, 10) == named && sharedMayResend(list, p)
+	}), nil
+}
+
+// hasAddress reports whether a link for the role would lead somewhere: the
+// client address is optional.
+func (h *Handler) hasAddress(role people.Role) bool {
+	return role == people.RoleTeam || h.People.AppURL != ""
+}
+
+const (
+	signInToInvite  = "Sign in as yourself to invite people."
+	noClientAddress = "The client address is not set up yet."
+)
 
 func (h *Handler) showTeam(w http.ResponseWriter, r *http.Request) {
 	data := teamData{AccountID: currentAccount(r), Done: r.URL.Query().Get("done")}
@@ -92,19 +127,24 @@ func (h *Handler) showTeam(w http.ResponseWriter, r *http.Request) {
 // renderTeam fills the list and the role choice, and shows the page.
 func (h *Handler) renderTeam(w http.ResponseWriter, r *http.Request, status int, data teamData, chosen people.Role) {
 	lang := langOf(r)
+	shared := actor(r) == sharedActor
 	for _, role := range teamRoles {
-		data.Roles = append(data.Roles, option{Value: string(role.Value), Label: tr(lang, role.Label), Selected: role.Value == chosen})
+		if h.hasAddress(role.Value) && (!shared || role.Value == people.RoleTeam) {
+			data.Roles = append(data.Roles, option{Value: string(role.Value), Label: tr(lang, role.Label), Selected: role.Value == chosen})
+		}
 	}
 	list, err := h.People.Store.List(r.Context(), data.AccountID)
 	if err != nil {
 		h.Logger.Error("admin: team not read", "account_id", data.AccountID, "error", err)
 		status, data.Error = http.StatusInternalServerError, tr(lang, "Something went wrong. Try again in a moment.")
 	}
-	data.CanInvite = err == nil && mayInvite(r, list)
+	data.CanInvite = err == nil && (!shared || sharedMayInvite(list))
+	data.SignInHint = err == nil && !data.CanInvite
 	for _, p := range list {
 		role := roleOf(p.Role)
 		row := teamRow{ID: p.ID, Name: p.Name, Email: p.Email, Role: tr(lang, role.Label), Does: tr(lang, role.Does),
 			LastSeen: tr(lang, "Never"), Invited: !p.Active,
+			Resend: !p.Active && h.hasAddress(p.Role) && (!shared || sharedMayResend(list, p)),
 			Remove: p.Role != people.RoleTeam, Disable: !isSelf(r, p), CodeLost: p.HasCode && !isSelf(r, p)}
 		if !p.LastSeen.IsZero() {
 			row.LastSeen = h.stampIn(lang, p.LastSeen)
@@ -127,13 +167,17 @@ func (h *Handler) submitTeam(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	action := r.PostForm.Get("action")
-	if action == "invite" || action == "resend" {
-		list, err := h.People.Store.List(r.Context(), acct)
+	if actor(r) == sharedActor && (action == "invite" || action == "resend") {
+		// Held until the invitation is stored, so two requests sent together
+		// cannot both find no team person.
+		h.firstTeam.Lock()
+		defer h.firstTeam.Unlock()
+		refused, err := h.sharedRefused(r, acct, action)
 		if err != nil {
 			h.teamFailed(w, r, acct, err)
 			return
 		}
-		if !mayInvite(r, list) {
+		if refused {
 			h.teamRefused(w, r, http.StatusForbidden, acct, signInToInvite)
 			return
 		}
@@ -197,6 +241,10 @@ func (h *Handler) teamInvite(w http.ResponseWriter, r *http.Request, acct int64)
 		h.teamRefused(w, r, http.StatusUnprocessableEntity, acct, "Choose a role.")
 		return
 	}
+	if !h.hasAddress(role) {
+		h.teamRefused(w, r, http.StatusUnprocessableEntity, acct, noClientAddress)
+		return
+	}
 	res, err := h.People.Invite(r.Context(), r.PostForm.Get("email"), role, acct, actor(r))
 	h.teamInvited(w, r, acct, "person invited", role, res, err)
 }
@@ -241,10 +289,12 @@ func (h *Handler) teamMember(ctx context.Context, acct int64, raw string) (peopl
 const hasPassword = "This person already has a password."
 
 // rowRefusal says why the action does not apply to p; "" when it does.
-func rowRefusal(r *http.Request, action string, p people.Person) string {
+func (h *Handler) rowRefusal(r *http.Request, action string, p people.Person) string {
 	switch {
 	case action == "resend" && p.Active:
 		return hasPassword
+	case action == "resend" && !h.hasAddress(p.Role):
+		return noClientAddress
 	case action == "remove" && p.Role == people.RoleTeam:
 		return "A Pronto team person can only be disabled."
 	case (action == "disable" || action == "reset_code") && isSelf(r, p):
@@ -263,14 +313,14 @@ func (h *Handler) teamRowAction(w http.ResponseWriter, r *http.Request, acct int
 		h.teamFailed(w, r, acct, err)
 		return
 	}
-	if why := rowRefusal(r, action, p); why != "" {
+	if why := h.rowRefusal(r, action, p); why != "" {
 		h.teamRefused(w, r, http.StatusUnprocessableEntity, acct, why)
 		return
 	}
 	var done, event string
 	switch action {
 	case "resend":
-		res, err := h.People.Resend(r.Context(), p.ID, actor(r))
+		res, err := h.People.Resend(r.Context(), p.ID, acct, actor(r))
 		h.teamInvited(w, r, acct, "invitation resent", p.Role, res, err)
 		return
 	case "remove":
