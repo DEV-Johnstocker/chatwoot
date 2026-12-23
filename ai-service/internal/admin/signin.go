@@ -191,8 +191,12 @@ func (s *signInPages) home() string {
 	return "/admin"
 }
 
-// form reads a small posted form, or answers 400.
+// form reads a small posted form, or answers 415 or 400. Both come before
+// anything is counted or looked up.
 func (s *signInPages) form(w http.ResponseWriter, r *http.Request) bool {
+	if !plainForm(w, r) {
+		return false
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxSignInForm)
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, "invalid form", http.StatusBadRequest)

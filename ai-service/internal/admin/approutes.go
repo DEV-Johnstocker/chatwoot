@@ -63,9 +63,7 @@ func (h *Handler) scopeAccount(next http.HandlerFunc) http.Handler {
 			return
 		}
 		if r.Method == http.MethodPost {
-			kind, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-			if err != nil || kind != "application/x-www-form-urlencoded" {
-				http.Error(w, "only a plain form is accepted here", http.StatusUnsupportedMediaType)
+			if !plainForm(w, r) {
 				return
 			}
 			r.Body = http.MaxBytesReader(w, r.Body, maxAppForm)
@@ -96,6 +94,17 @@ func (h *Handler) scopeAccount(next http.HandlerFunc) http.Handler {
 	})
 }
 
+// plainForm admits only the form a browser sends without files, or answers 415.
+// ParseForm reads nothing from any other kind of body.
+func plainForm(w http.ResponseWriter, r *http.Request) bool {
+	kind, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || kind != "application/x-www-form-urlencoded" {
+		http.Error(w, "only a plain form is accepted here", http.StatusUnsupportedMediaType)
+		return false
+	}
+	return true
+}
+
 // withAccount is r with acct as its only account, in the address and the form.
 func withAccount(r *http.Request, acct int64) *http.Request {
 	r = r.Clone(r.Context())
@@ -116,8 +125,8 @@ var (
 )
 
 // inventoryRoles says who may do what on Inventory & prices. An owner decides
-// price changes and staff propose them, so no business can do both with one
-// role; setting up lists stays with the team.
+// price changes and staff propose them, so no single client role can do both;
+// setting up lists stays with the team.
 var inventoryRoles = map[string][]people.Role{
 	"view":            {people.RoleTeam, people.RoleOwner, people.RoleStaff},
 	"status":          teamAndStaff,

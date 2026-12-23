@@ -1025,3 +1025,29 @@ func TestSignIn_Accessibility(t *testing.T) {
 		t.Error("a label without a control")
 	}
 }
+
+func TestSignIn_OnlyAPlainFormIsRead(t *testing.T) {
+	// Arrange
+	e := newSignInEnv(t)
+	e.enrolled("team@example.com")
+	for name, mux := range map[string]*env{"team": e.env, "client": e.client()} {
+		t.Run(name, func(t *testing.T) {
+			// Act: more posts than an address has tries.
+			for range loginMaxFails + 1 {
+				r := submit("/admin/signin", "email", "team@example.com", "password", "not the password")
+				r.Header.Set("Content-Type", "multipart/form-data; boundary=x")
+				if rec := mux.do(r); rec.Code != http.StatusUnsupportedMediaType {
+					t.Fatalf("code %d, want 415", rec.Code)
+				}
+			}
+
+			// Assert: no password was looked at and no try was spent.
+			if e.db.EmailReads != 0 {
+				t.Fatalf("%d emails read", e.db.EmailReads)
+			}
+			rec := mux.do(submit("/admin/signin", "email", "team@example.com", "password", "not the password"))
+			e.db.EmailReads = 0
+			wantText(t, rec, http.StatusUnprocessableEntity, "Email or password is wrong.")
+		})
+	}
+}

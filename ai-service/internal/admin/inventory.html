@@ -80,7 +80,7 @@
   </div>
 
   {{if not .Enabled}}
-  <div class="alert err" role="alert"><strong>{{T "Inventory & prices is off."}}</strong> {{T "Set %s for ai-service and restart it." "DATABASE_URL"}}</div>
+  <div class="alert err" role="alert">{{if client}}{{T "Something went wrong. Try again in a moment."}}{{else}}<strong>{{T "Inventory & prices is off."}}</strong> {{T "Set %s for ai-service and restart it." "DATABASE_URL"}}{{end}}</div>
   {{else}}
   {{if .Error}}<div class="alert err" role="alert">{{.Error}}</div>{{end}}
   {{if .Done}}<div class="alert ok" role="status">{{.Done}}</div>{{end}}

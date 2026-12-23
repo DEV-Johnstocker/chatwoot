@@ -539,7 +539,11 @@ func priceChange(old, new int64) string {
 // collection come from the form, and the store refuses another business's rows.
 func (h *Handler) submitInventory(w http.ResponseWriter, r *http.Request) {
 	if h.Inventory == nil {
-		http.Error(w, "inventory disabled: set DATABASE_URL", http.StatusServiceUnavailable)
+		msg := "inventory disabled: set DATABASE_URL"
+		if _, ok := clientOf(r); ok { // a client is not told how we are set up
+			msg = tr(langOf(r), "Something went wrong. Try again in a moment.")
+		}
+		http.Error(w, msg, http.StatusServiceUnavailable)
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxInvForm)

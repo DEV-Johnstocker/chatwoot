@@ -611,3 +611,21 @@ func TestAdmin_InventoryWithoutAPersonUnchanged(t *testing.T) {
 	}
 	wantText(t, shown, http.StatusOK, "Change status", "add_collection", `type="file"`, "AI admin", "AI spend", "Rival Land Co")
 }
+
+func TestApp_InventoryOffNamesNoSetting(t *testing.T) {
+	// Arrange
+	e := newAppEnv(t)
+	e.h.Inventory = nil
+	owner := e.member("owner@example.com", people.RoleOwner, 3)
+
+	for _, r := range []*http.Request{page("/admin/inventory"), submit("/admin/inventory", inventoryForm("confirm")...)} {
+		// Act
+		rec := e.open(t, owner, r)
+
+		// Assert
+		body := html.UnescapeString(rec.Body.String())
+		if strings.Contains(body, "DATABASE_URL") || !strings.Contains(body, "Something went wrong. Try again in a moment.") {
+			t.Errorf("%s: %d %s", r.Method, rec.Code, body)
+		}
+	}
+}
