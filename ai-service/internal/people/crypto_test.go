@@ -73,11 +73,19 @@ func TestCheckPassword_DamagedHash(t *testing.T) {
 		t.Fatal(err)
 	}
 	b64 := base64.RawStdEncoding.EncodeToString
+	// The start of the real key: it would match if the stored length were obeyed.
+	full, err := pbkdf2.Key(sha256.New, pw, salt, 600_000, 32)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ours := "pbkdf2-sha256$600000$" + b64(salt) + "$"
 	for name, hash := range map[string]string{
 		"empty":        "",
 		"garbage":      "garbage",
 		"other rounds": "pbkdf2-sha256$1$" + b64(salt) + "$" + b64(key),
 		"bad base64":   "pbkdf2-sha256$600000$!!$!!",
+		"empty key":    ours,
+		"short key":    ours + b64(full[:16]),
 	} {
 		// Act and Assert
 		if CheckPassword(hash, pw) {
@@ -86,11 +94,17 @@ func TestCheckPassword_DamagedHash(t *testing.T) {
 	}
 }
 
-func TestPassword_AtMostTwoHashesAtOnce(t *testing.T) {
-	// Arrange: both slots are taken.
-	for range 2 {
-		hashSlots <- struct{}{}
+func TestPassword_OneHashAtATime(t *testing.T) {
+	// Arrange: time one real hash, so "blocked" means clearly longer than that.
+	if cap(hashSlots) != 1 {
+		t.Fatalf("%d hashing slots, want 1: production has two CPUs", cap(hashSlots))
 	}
+	start := time.Now()
+	if _, err := HashPassword("correct horse battery"); err != nil {
+		t.Fatal(err)
+	}
+	wait := 3 * time.Since(start)
+	hashSlots <- struct{}{} // the only slot is taken
 	done := make(chan string, 2)
 	go func() {
 		_, _ = HashPassword("correct horse battery")
@@ -114,16 +128,17 @@ func TestPassword_AtMostTwoHashesAtOnce(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Error("over-long password waited for a hashing slot")
 	}
+	waiting := 2
 	select {
 	case name := <-done:
-		t.Errorf("%s ran while two hashes were already running", name)
-	case <-time.After(100 * time.Millisecond):
+		t.Errorf("%s ran while another hash held the slot", name)
+		waiting--
+	case <-time.After(wait):
 	}
-	for range 2 {
-		<-hashSlots
+	<-hashSlots
+	for range waiting {
+		<-done
 	}
-	<-done
-	<-done
 }
 
 func TestPassword_SameThaiTextInAnotherUnicodeForm(t *testing.T) {
@@ -192,6 +207,22 @@ func TestTOTP_Window(t *testing.T) {
 		}
 		if ok != c.ok || got != want {
 			t.Errorf("%s: step %d ok %v, want %d %v", c.name, got, ok, want, c.ok)
+		}
+	}
+}
+
+func TestTOTP_SecretOfWrongLength(t *testing.T) {
+	now := time.Unix(1111111109, 0)
+	for name, secret := range map[string][]byte{"nil": nil, "empty": {}, "short": rfcSecret[:19], "long": append([]byte("x"), rfcSecret...)} {
+		// Arrange: the right code for this secret, which anyone could work out.
+		code := totpCode(secret, now.Unix()/30)
+
+		// Act
+		step, ok := CheckTOTP(secret, code, now, 0)
+
+		// Assert
+		if ok || step != 0 {
+			t.Errorf("%s secret: accepted", name)
 		}
 	}
 }
@@ -301,7 +332,8 @@ func TestHashBackupCode_HowItIsTyped(t *testing.T) {
 	want := HashBackupCode("abcd-efgh-ijkl-mnop")
 
 	// Act and Assert
-	for _, typed := range []string{"ABCD-EFGH-IJKL-MNOP", "abcdefghijklmnop", " abcd efgh ijkl mnop\n"} {
+	for _, typed := range []string{"ABCD-EFGH-IJKL-MNOP", "abcdefghijklmnop", " abcd efgh ijkl mnop\n",
+		"abcd\u2013efgh\u2014ijkl\u2010mnop"} {
 		if HashBackupCode(typed) != want {
 			t.Errorf("%q: another hash", typed)
 		}

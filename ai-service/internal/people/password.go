@@ -39,9 +39,9 @@ const (
 // ErrPasswordLength reports a new password that is too short or too long.
 var ErrPasswordLength = fmt.Errorf("password must be %d to %d characters", MinPasswordRunes, MaxPasswordRunes)
 
-// hashSlots lets two password hashes run at once, so a flood of sign-ins cannot
-// take every CPU from the bot.
-var hashSlots = make(chan struct{}, 2)
+// hashSlots lets one password hash run at a time: production has two CPUs, so
+// two would let a flood of sign-ins take both from the bot.
+var hashSlots = make(chan struct{}, 1)
 
 var b64 = base64.RawStdEncoding
 

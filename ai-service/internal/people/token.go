@@ -45,10 +45,11 @@ func NewBackupCodes() (codes []string, hashes [][32]byte) {
 }
 
 // HashBackupCode is the stored form of a backup code. Case, spaces and dashes
-// are ignored because people retype these by hand.
+// of any kind are ignored: people retype these by hand, and notes apps turn "-"
+// into a longer dash.
 func HashBackupCode(code string) [32]byte {
 	plain := strings.Map(func(r rune) rune {
-		if r == '-' || unicode.IsSpace(r) {
+		if unicode.Is(unicode.Pd, r) || unicode.IsSpace(r) {
 			return -1
 		}
 		return unicode.ToLower(r)

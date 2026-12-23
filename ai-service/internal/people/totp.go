@@ -44,6 +44,11 @@ func TOTPURL(secret []byte, email string) string {
 // clock drift. It returns the step used; the caller stores it and passes it back
 // as lastStep, so a code cannot be used twice.
 func CheckTOTP(secret []byte, code string, now time.Time, lastStep int64) (step int64, ok bool) {
+	// HMAC takes an empty key too, and anyone can compute its codes, so a
+	// missing or cut-off secret lets nobody in.
+	if len(secret) != totpSecretBytes {
+		return 0, false
+	}
 	current := now.Unix() / totpStepSeconds
 	// Every step is compared, so timing does not show which one matched. Only
 	// an exact 6-digit code can equal totpCode.
