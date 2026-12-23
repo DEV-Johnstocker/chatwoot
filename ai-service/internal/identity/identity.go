@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -71,7 +72,10 @@ type Service struct {
 	Store    *Postgres
 	Platform *chatwoot.Platform
 	Logger   *slog.Logger
-	Now      func() time.Time // nil: time.Now
+	// Inboxes lists the inboxes that people answer in; it may refuse with
+	// ErrNotConnected. Without it only somebody in no inbox at all is added.
+	Inboxes func(ctx context.Context, account int64) ([]int64, error)
+	Now     func() time.Time // nil: time.Now
 
 	once sync.Once
 	wake chan struct{}
@@ -126,6 +130,9 @@ func (s *Service) Agent(ctx context.Context, p people.Person, account int64) (Ag
 		a, err := s.setUp(ctx, c, p, account)
 		if err == nil {
 			s.keep(key, a)
+		} else if errors.Is(err, ErrRefused) {
+			// Waiting does not help: deploy/README.md says how to repair it.
+			s.Logger.Error("identity: Chatwoot user could not be set up", "user_id", p.ID, "account_id", account, "error", err)
 		}
 		s.release(ctx, c)
 		return a, err
@@ -156,13 +163,13 @@ func (s *Service) Removed(person int64) {
 	}
 }
 
-// Run removes people from Chatwoot when Removed is called and every minute,
-// which also finds what an earlier process left undone.
+// Run removes people from Chatwoot when Removed is called and every minute. It
+// also finishes what an earlier process left undone.
 func (s *Service) Run(ctx context.Context) {
 	tick := time.NewTicker(time.Minute)
 	defer tick.Stop()
 	for {
-		s.removeDue(ctx)
+		s.round(ctx)
 		select {
 		case <-ctx.Done():
 			return
@@ -177,6 +184,7 @@ func (s *Service) known(key membership) (Agent, bool) {
 	defer s.mu.Unlock()
 	c, ok := s.agents[key]
 	if !ok || !s.now().Before(c.until) {
+		delete(s.agents, key)
 		return Agent{}, false
 	}
 	return c.agent, true
@@ -217,9 +225,15 @@ func (s *Service) setUp(ctx context.Context, c claim, p people.Person, account i
 	if name == "" {
 		name = unnamed
 	}
-	userID, client, err := s.user(ctx, c, name)
+	u, token, err := s.user(ctx, c, name)
 	if err != nil {
 		return Agent{}, err
+	}
+	userID, client := u.ID, s.Platform.As(token)
+	if u.Name != name {
+		if err := s.Platform.RenameUser(ctx, userID, name); err != nil {
+			return Agent{}, chatwootError(err)
+		}
 	}
 	// Set every time: a role raised by hand in Chatwoot is lowered again.
 	if err := s.Platform.SetRole(ctx, account, userID, chatwoot.RoleAgent); err != nil {
@@ -236,48 +250,38 @@ func (s *Service) setUp(ctx context.Context, c claim, p people.Person, account i
 	return Agent{AccountID: account, UserID: userID, Client: client}, nil
 }
 
-// user returns the claimed Chatwoot user, made now if there is none.
-func (s *Service) user(ctx context.Context, c claim, name string) (int64, *chatwoot.Client, error) {
-	id := c.userID
-	var u chatwoot.PlatformUser
-	var token string
-	var err error
-	if id != 0 {
-		u, token, err = s.Platform.UserToken(ctx, id)
-	}
-	if id == 0 || status(err) == http.StatusNotFound { // or deleted in Chatwoot
-		// The same address again gives the user an earlier try made, if any.
-		made, err := s.Platform.CreateUser(ctx, c.address, name, newPassword())
-		if err != nil {
-			return 0, nil, chatwootError(err)
+// user returns the claimed Chatwoot user and its token. The address decides who
+// it is: after one of the two databases was restored or copied, the stored id
+// can be somebody else's, or nobody's. The user is then looked up by address,
+// and made if there is none; the name is only for that.
+func (s *Service) user(ctx context.Context, c claim, name string) (chatwoot.PlatformUser, string, error) {
+	if c.userID != 0 {
+		u, token, err := s.Platform.UserToken(ctx, c.userID)
+		if err == nil && isOurs(u, c) == nil {
+			return u, token, nil
 		}
-		if err := isOurs(made, c); err != nil {
-			return 0, nil, err
-		}
-		id = made.ID
-		if err := s.Store.setUser(ctx, c, id); err != nil {
-			return 0, nil, err
-		}
-		u, token, err = s.Platform.UserToken(ctx, id)
-		if err != nil {
-			return 0, nil, chatwootError(err)
-		}
-	} else if err != nil {
-		return 0, nil, chatwootError(err)
-	}
-	if err := isOurs(u, c); err != nil {
-		return 0, nil, err
-	}
-	if u.Name != name {
-		if err := s.Platform.RenameUser(ctx, id, name); err != nil {
-			return 0, nil, chatwootError(err)
+		if err != nil && !chatwoot.NotFound(err) && !chatwoot.NotPermissible(err) {
+			return u, "", chatwootError(err)
 		}
 	}
-	return id, s.Platform.As(token), nil
+	made, err := s.Platform.CreateUser(ctx, c.address, name, newPassword())
+	if err != nil {
+		return made, "", chatwootError(err)
+	}
+	if err := isOurs(made, c); err != nil {
+		return made, "", err
+	}
+	if err := s.Store.setUser(ctx, c, made.ID); err != nil {
+		return made, "", err
+	}
+	u, token, err := s.Platform.UserToken(ctx, made.ID)
+	if err != nil {
+		return u, "", chatwootError(err)
+	}
+	return u, token, isOurs(u, c)
 }
 
-// isOurs refuses a Chatwoot user with another address. After one of the two
-// databases was restored or copied, a stored id can be somebody else.
+// isOurs refuses a Chatwoot user with another address.
 func isOurs(u chatwoot.PlatformUser, c claim) error {
 	if !strings.EqualFold(u.Email, c.address) {
 		return fmt.Errorf("%w (chatwoot user %d is not the one Pronto made)", ErrRefused, u.ID)
@@ -286,11 +290,19 @@ func isOurs(u chatwoot.PlatformUser, c claim) error {
 }
 
 // joinInboxes makes the person a member of every inbox of the business. Only
-// an administrator may, so the business's service user is one for as long as
-// this takes. It is not left one: Chatwoot addresses an administrators' alert
-// to all of them in one email, and an address that cannot receive mail could
-// stop it for the real ones.
+// an administrator may, so if one is missing the business's service user is one
+// for as long as this takes. It is not left one: Chatwoot addresses an
+// administrators' alert to all of them in one email, and an address that cannot
+// receive mail could stop it for the real ones.
 func (s *Service) joinInboxes(ctx context.Context, account, userID int64, person *chatwoot.Client) error {
+	joined, err := person.Inboxes(ctx, account)
+	if err != nil {
+		return chatwootError(err)
+	}
+	missing, err := s.missing(ctx, account, joined)
+	if err != nil || !missing {
+		return err
+	}
 	c, err := s.Store.claimService(ctx, account, newAddress())
 	for errors.Is(err, errBusy) {
 		if pause(ctx) != nil {
@@ -302,23 +314,25 @@ func (s *Service) joinInboxes(ctx context.Context, account, userID int64, person
 		return err
 	}
 	defer s.release(ctx, c)
-	serviceID, service, err := s.user(ctx, c, serviceName)
+	u, token, err := s.user(ctx, c, serviceName)
 	if err != nil {
 		return err
 	}
-	// Before the first call: one that failed for us may still have worked.
-	defer s.lower(ctx, account, serviceID)
-	if err := s.Platform.SetRole(ctx, account, serviceID, chatwoot.RoleAdministrator); err != nil {
+	// Noted before it is done, so that Run lowers it if we cannot.
+	if err := s.Store.toLower(ctx, c, 0); err != nil {
+		return err
+	}
+	// The first call too: one that failed for us may still work, even later.
+	err = s.Platform.SetRole(ctx, account, u.ID, chatwoot.RoleAdministrator)
+	defer s.lower(ctx, c, account, u.ID, err == nil)
+	if err != nil {
 		return businessError(err)
 	}
+	service := s.Platform.As(token)
 	if err := service.MuteNotifications(ctx, account); err != nil {
 		return chatwootError(err)
 	}
 	all, err := service.Inboxes(ctx, account)
-	if err != nil {
-		return chatwootError(err)
-	}
-	joined, err := person.Inboxes(ctx, account)
 	if err != nil {
 		return chatwootError(err)
 	}
@@ -333,14 +347,104 @@ func (s *Service) joinInboxes(ctx context.Context, account, userID int64, person
 	return nil
 }
 
+// missing reports whether the person, who is in the joined inboxes, is not in
+// one that people answer in.
+func (s *Service) missing(ctx context.Context, account int64, joined []int64) (bool, error) {
+	if s.Inboxes == nil {
+		return len(joined) == 0, nil
+	}
+	all, err := s.Inboxes(ctx, account)
+	if errors.Is(err, ErrNotConnected) {
+		return false, err
+	}
+	if err != nil {
+		return false, fmt.Errorf("%w (%w)", ErrUnavailable, err)
+	}
+	return slices.ContainsFunc(all, func(id int64) bool { return !slices.Contains(joined, id) }), nil
+}
+
 // lower makes the service user an agent, who sees no inbox at all. If that
-// fails the next set-up in the business does it.
-func (s *Service) lower(ctx context.Context, account, serviceID int64) {
+// fails Run does it. It also does it again when the raise got no clear answer:
+// that call may still take effect.
+func (s *Service) lower(ctx context.Context, c claim, account, serviceID int64, answered bool) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), lowerLimit)
 	defer cancel()
+	log := s.Logger.With("account_id", account, "chatwoot_user_id", serviceID)
 	if err := s.Platform.SetRole(ctx, account, serviceID, chatwoot.RoleAgent); err != nil {
-		s.Logger.Warn("identity: service user is still an administrator", "account_id", account, "chatwoot_user_id", serviceID, "error", err)
+		log.Warn("identity: service user is still an administrator, will try again", "error", err)
+		return
 	}
+	var err error
+	if answered {
+		err = s.Store.lowered(ctx, c)
+	} else {
+		err = s.Store.toLower(ctx, c, settle)
+	}
+	if err != nil {
+		log.Warn("identity: lowering not recorded, will be repeated", "error", err)
+	}
+}
+
+// lowerDue lowers service users that were left administrators.
+func (s *Service) lowerDue(ctx context.Context) {
+	accounts, err := s.Store.raised(ctx)
+	if err != nil {
+		if ctx.Err() == nil {
+			s.Logger.Error("identity: service users to lower not read", "error", err)
+		}
+		return
+	}
+	for _, account := range accounts {
+		if ctx.Err() != nil {
+			return
+		}
+		s.lowerLeft(ctx, account)
+	}
+}
+
+func (s *Service) lowerLeft(ctx context.Context, account int64) {
+	ctx, cancel := context.WithTimeout(ctx, workLimit)
+	defer cancel()
+	log := s.Logger.With("account_id", account)
+	c, err := s.Store.claimRaised(ctx, account)
+	if errors.Is(err, errNotDue) {
+		return
+	}
+	if err != nil {
+		log.Error("identity: service user not lowered", "error", err)
+		return
+	}
+	defer s.release(ctx, c)
+	u, _, err := s.user(ctx, c, serviceName)
+	if err == nil {
+		err = s.Platform.SetRole(ctx, account, u.ID, chatwoot.RoleAgent)
+	}
+	later, cancel := context.WithTimeout(context.WithoutCancel(ctx), lowerLimit) // the try may have used up its time
+	defer cancel()
+	if err != nil && !chatwoot.NotFound(err) { // not found: the business was deleted
+		log.Error("identity: service user is still an administrator, will try again", "error", err)
+		if err := s.Store.toLower(later, c, settle); err != nil {
+			log.Error("identity: lowering not put off", "error", err)
+		}
+		return
+	}
+	if err := s.Store.lowered(later, c); err != nil {
+		log.Error("identity: lowering not recorded, will be repeated", "error", err)
+	}
+}
+
+func (s *Service) round(ctx context.Context) {
+	s.forget()
+	s.removeDue(ctx)
+	s.lowerDue(ctx)
+}
+
+// forget drops tokens nobody has used for a while.
+func (s *Service) forget() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.now()
+	maps.DeleteFunc(s.agents, func(_ membership, c cached) bool { return !now.Before(c.until) })
 }
 
 func (s *Service) removeDue(ctx context.Context) {
@@ -373,18 +477,18 @@ func (s *Service) remove(ctx context.Context, m membership) {
 	log := s.Logger.With("user_id", m.person, "account_id", m.account)
 	if err != nil {
 		log.Warn("identity: removal from Chatwoot not started, will try again", "error", err)
+		s.putOff(ctx, m, log)
 		return
 	}
 	defer s.release(ctx, c)
 	s.Drop(m.person, m.account)
 	if err := s.leave(ctx, c, m.account); err != nil {
-		log.Warn("identity: not removed from Chatwoot, will try again", "error", err)
-		// The try may have used up its time.
-		later, cancel := context.WithTimeout(context.WithoutCancel(ctx), lowerLimit)
-		defer cancel()
-		if err := s.Store.removeLater(later, m); err != nil {
-			log.Error("identity: removal not put off", "error", err)
+		level := slog.LevelWarn
+		if errors.Is(err, ErrRefused) { // needs a repair: deploy/README.md
+			level = slog.LevelError
 		}
+		log.Log(ctx, level, "identity: not removed from Chatwoot, will try again", "error", err)
+		s.putOff(ctx, m, log)
 		return
 	}
 	if err := s.Store.removed(ctx, m); err != nil {
@@ -394,22 +498,29 @@ func (s *Service) remove(ctx context.Context, m membership) {
 	log.Info("identity: removed from Chatwoot")
 }
 
+// putOff leaves the next try to the others in line. This one may have used up
+// its time, so the write gets its own.
+func (s *Service) putOff(ctx context.Context, m membership, log *slog.Logger) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), lowerLimit)
+	defer cancel()
+	if err := s.Store.removeLater(ctx, m); err != nil {
+		log.Error("identity: removal not put off", "error", err)
+	}
+}
+
+// leave succeeds only for a user confirmed to be the person's own: taking out a
+// stranger, or nobody, would leave the person in. That can mean making the user
+// again, which then is in no business.
 func (s *Service) leave(ctx context.Context, c claim, account int64) error {
-	if c.userID == 0 {
-		return nil // never got as far as joining
-	}
-	// Whose id it is comes first: taking a stranger out would be worse.
-	u, _, err := s.Platform.UserToken(ctx, c.userID)
-	if status(err) == http.StatusNotFound {
-		return nil // deleted in Chatwoot
-	}
+	u, _, err := s.user(ctx, c, unnamed)
 	if err != nil {
 		return err
 	}
-	if err := isOurs(u, c); err != nil {
-		return err
+	err = s.Platform.RemoveFromAccount(ctx, account, u.ID)
+	if err == nil || chatwoot.NotFound(err) { // not found: the business was deleted
+		return nil
 	}
-	return s.Platform.RemoveFromAccount(ctx, account, c.userID)
+	return chatwootError(err)
 }
 
 func status(err error) int {
@@ -420,10 +531,11 @@ func status(err error) int {
 	return 0
 }
 
-// chatwootError says whether trying again can help.
+// chatwootError says whether trying again can help. A 404 that is not
+// Chatwoot's own comes from the proxy in front while it restarts.
 func chatwootError(err error) error {
 	code := status(err)
-	if code == 0 || code >= 500 || code == http.StatusTooManyRequests {
+	if code == 0 || code >= 500 || code == http.StatusTooManyRequests || (code == http.StatusNotFound && !chatwoot.NotFound(err)) {
 		return fmt.Errorf("%w (%w)", ErrUnavailable, err)
 	}
 	return fmt.Errorf("%w (%w)", ErrRefused, err)
@@ -431,7 +543,7 @@ func chatwootError(err error) error {
 
 // businessError is chatwootError for a call about the business itself.
 func businessError(err error) error {
-	if chatwoot.NotPermissible(err) || status(err) == http.StatusNotFound {
+	if chatwoot.NotPermissible(err) || chatwoot.NotFound(err) {
 		return fmt.Errorf("%w (%w)", ErrNotConnected, err)
 	}
 	return chatwootError(err)

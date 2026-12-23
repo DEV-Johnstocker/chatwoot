@@ -8,7 +8,10 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Role says what a person may do. A person has exactly one.
@@ -60,6 +63,20 @@ func (p Person) MayUse(account int64) bool {
 	return p.Role == RoleTeam || slices.Contains(p.Accounts, account)
 }
 
+const maxName = 100 // characters, as in schema v30
+
+// cleanName is ErrName for a name that is missing, too long, or holds signs
+// that show nothing or change the order of the text around it.
+func cleanName(name string) (string, error) {
+	name = strings.TrimSpace(name)
+	hidden := func(r rune) bool { return unicode.In(r, unicode.Cc, unicode.Zl, unicode.Zp, unicode.Bidi_Control) }
+	if !utf8.ValidString(name) || utf8.RuneCountInString(name) > maxName ||
+		!strings.ContainsFunc(name, unicode.IsLetter) || strings.ContainsFunc(name, hidden) {
+		return "", ErrName
+	}
+	return name, nil
+}
+
 // Session is a signed-in browser.
 type Session struct {
 	Person Person
@@ -75,6 +92,7 @@ var (
 	ErrLastTeam       = errors.New("the last team person cannot be disabled")
 	ErrCodeAlreadySet = errors.New("a one-time code is already set up")
 	ErrHasPassword    = errors.New("this person already has a password")
+	ErrName           = errors.New("the name is missing, too long or not plain text")
 )
 
 // Store keeps people, sessions and links.
@@ -115,9 +133,12 @@ type Store interface {
 	// password ErrHasPassword. It enables nobody.
 	NewInviteLink(ctx context.Context, userID int64, hash [32]byte, by string, ttl time.Duration) (Person, error)
 	Link(ctx context.Context, hash [32]byte) (p Person, kind string, err error) // reads only
-	// UseLink sets the password, ends every session of the person and voids
+	// UseLink sets the name and the password, ends every session of the person and voids
 	// their other links.
-	UseLink(ctx context.Context, hash [32]byte, passwordHash string) (Person, error)
+	UseLink(ctx context.Context, hash [32]byte, name, passwordHash string) (Person, error)
+	// SetName changes what customers and colleagues see. Someone disabled is
+	// ErrNotFound.
+	SetName(ctx context.Context, id int64, name string) error
 
 	// SaveTOTP stores a code secret that is not confirmed yet. It never
 	// replaces a confirmed one: a stolen password alone must not.

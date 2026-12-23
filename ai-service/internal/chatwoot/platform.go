@@ -13,6 +13,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 )
@@ -24,8 +25,15 @@ const (
 )
 
 // notPermissible is Chatwoot's answer for a user or business that the platform
-// token was not given. It is the only part of a refusal that is kept.
+// token was not given.
 const notPermissible = "Non permissible resource"
+
+// kept are the only refusals whose words are kept. The last two are Chatwoot's
+// for a record that is not there: Rails' own, which the Platform API uses, and
+// the one of its other controllers.
+var kept = []string{notPermissible, "Not Found", "Resource could not be found"}
+
+const notShown = "answer not shown"
 
 // Platform calls Chatwoot with a Platform App's token.
 type Platform struct {
@@ -155,6 +163,14 @@ func NotPermissible(err error) bool {
 	return errors.As(err, &refused) && refused.Status == http.StatusUnauthorized && refused.Body == notPermissible
 }
 
+// NotFound reports whether Chatwoot itself said that the record is not there.
+// The proxy in front answers 404 too while Chatwoot restarts: that is no news
+// about the record.
+func NotFound(err error) bool {
+	var refused *APIError
+	return errors.As(err, &refused) && refused.Status == http.StatusNotFound && refused.Body != notShown
+}
+
 // call sends one request. These answers can hold tokens, emails and passwords,
 // so an error has the path and the status and never the body.
 func call(ctx context.Context, hc *http.Client, baseURL, token, method, path string, body, out any) error {
@@ -190,10 +206,11 @@ func call(ctx context.Context, hc *http.Client, baseURL, token, method, path str
 			Error string `json:"error"`
 		}
 		_ = json.NewDecoder(limited).Decode(&refusal)
-		if strings.TrimSpace(refusal.Error) != notPermissible {
-			refusal.Error = "answer not shown"
+		said := strings.TrimSpace(refusal.Error)
+		if !slices.Contains(kept, said) {
+			said = notShown
 		}
-		return &APIError{Path: path, Status: resp.StatusCode, Body: strings.TrimSpace(refusal.Error)}
+		return &APIError{Path: path, Status: resp.StatusCode, Body: said}
 	}
 	if out == nil {
 		_, _ = io.Copy(io.Discard, limited)

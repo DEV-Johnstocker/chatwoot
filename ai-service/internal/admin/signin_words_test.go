@@ -207,7 +207,7 @@ func TestWelcome_InvitationOnTheOtherAddress(t *testing.T) {
 
 			// Act
 			open := wrong.do(page("/admin/welcome?t=" + token))
-			set := wrong.do(submit("/admin/welcome", "t", token, "password", personPW))
+			set := wrong.do(submit("/admin/welcome", "t", token, "name", "Mali", "password", personPW))
 			invented := wrong.do(page("/admin/welcome?t=made-up"))
 			unchanged := p.Password == "" && !e.db.Links[people.HashToken(token)].Used
 			works := right.do(page("/admin/welcome?t=" + token))

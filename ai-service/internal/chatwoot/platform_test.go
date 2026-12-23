@@ -36,12 +36,19 @@ func TestPlatform_ErrorsKeepNoAnswer(t *testing.T) {
 		code         int
 		body         string
 		notPermitted bool
+		notFound     bool
 	}{
-		"refused":       {401, `{"error":"Non permissible resource"}`, true},
-		"bad token":     {401, `{"error":"Invalid access_token platform-secret"}`, false},
-		"invalid":       {422, `{"message":"someone@example.com has been taken"}`, false},
-		"not JSON":      {200, `<p>someone@example.com</p>`, false},
-		"without an id": {200, `{"email":"someone@example.com"}`, false},
+		"refused":              {401, `{"error":"Non permissible resource"}`, true, false},
+		"bad token":            {401, `{"error":"Invalid access_token platform-secret"}`, false, false},
+		"invalid":              {422, `{"message":"someone@example.com has been taken"}`, false, false},
+		"not JSON":             {200, `<p>someone@example.com</p>`, false, false},
+		"without an id":        {200, `{"email":"someone@example.com"}`, false, false},
+		"no record":            {404, `{"status":404,"error":"Not Found"}`, false, true},
+		"no record, worded":    {404, `{"error":"Resource could not be found"}`, false, true},
+		"the proxy's 404":      {404, "404 page not found\n", false, false},
+		"another program's":    {404, `{"error":"no route for someone@example.com"}`, false, false},
+		"a 404 without a word": {404, "", false, false},
+		"not a 404":            {500, `{"error":"Not Found"}`, false, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			// Arrange
@@ -60,6 +67,9 @@ func TestPlatform_ErrorsKeepNoAnswer(t *testing.T) {
 			}
 			if NotPermissible(err) != tc.notPermitted {
 				t.Errorf("not permissible %v", !tc.notPermitted)
+			}
+			if NotFound(err) != tc.notFound {
+				t.Errorf("not found %v", !tc.notFound)
 			}
 		})
 	}

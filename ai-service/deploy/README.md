@@ -97,6 +97,8 @@ a chat.
   answer chats under their own names; empty means a read-only Inbox. It can act
   as every person it made, so treat it as a password. While it is empty, people
   removed on *Team* are not taken out of Chatwoot; that is done when it is back.
+  Keep the same Platform App: a new one may not use the people the old one made
+  (see "Chat access could not be set up").
 - GitHub Actions secrets (not Dokploy) for the nightly answer smoke check:
   `SMOKE_LLM_BASE_URL`, `SMOKE_LLM_API_KEY`, `SMOKE_LLM_MODEL`,
   `SMOKE_EMBED_BASE_URL`, `SMOKE_EMBED_API_KEY`, `SMOKE_EMBED_MODEL`. Use a
@@ -189,6 +191,30 @@ key again brings every sign-in back.
   stop working with an error. Backup codes still work. On *Team*, use **Reset
   code** for each person; if nobody can sign in, do it with the shared
   password (in a private window, as in step 6).
+
+**Chat access could not be set up.** Someone sees "Your chat access could not be
+set up. Ask the Pronto team.", and the log has the error "Chatwoot user could
+not be set up" with their `user_id`. Look at the end of that line:
+
+- *`Non permissible resource`:* `CHATWOOT_PLATFORM_TOKEN` belongs to another
+  Platform App than the one that made the person's Chatwoot user, for example
+  because the app was made again. Put the old app's token back if it still
+  exists. Otherwise give the new app the users, in the Chatwoot Rails console,
+  with the app's own name:
+
+  ```ruby
+  app = PlatformApp.find_by!(name: "Pronto")
+  User.where("email LIKE ?", "pronto-%@inbox.invalid").find_each do |user|
+    app.platform_app_permissibles.find_or_create_by!(permissible: user)
+  end
+  ```
+
+- *`status 401` without those words:* the token itself is wrong.
+
+The next use of the Inbox tries again. People waiting to be taken out of
+Chatwoot are tried again within the hour; until then they are still in it, but
+Pronto no longer lets them in. Restoring one of the two databases needs no
+repair: each user is found again by its address.
 
 **After restoring a real backup**, sessions and links that were ended or used
 since the backup work again. End them all:

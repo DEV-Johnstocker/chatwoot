@@ -1,6 +1,7 @@
 package identity
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -23,6 +24,7 @@ type fakeChatwoot struct {
 	nextID   int64
 	users    map[int64]*fakeUser
 	foreign  map[int64]bool                 // users the platform token did not make
+	deleted  map[int64]bool                 // businesses deleted in Chatwoot
 	accounts map[int64][]int64              // businesses given to the token, and their inboxes
 	roles    map[[2]int64]string            // {account, user}
 	muted    map[[2]int64]bool              // {account, user}
@@ -31,6 +33,8 @@ type fakeChatwoot struct {
 	admins   []string                       // calls made while a user was an administrator
 	fail     func(call string) int          // a status to answer with instead of doing it
 	after    func(call string) (status int) // the same, after doing it
+	proxy    func(call string) bool         // answer 404 as the proxy in front does while Chatwoot restarts
+	stuck    bool                           // an administrator cannot be made an agent again
 }
 
 type fakeUser struct {
@@ -42,7 +46,7 @@ const platformToken = "platform-token-secret"
 
 func newFakeChatwoot(t *testing.T) *fakeChatwoot {
 	t.Helper()
-	f := &fakeChatwoot{nextID: 100, users: map[int64]*fakeUser{}, foreign: map[int64]bool{}, accounts: map[int64][]int64{},
+	f := &fakeChatwoot{nextID: 100, users: map[int64]*fakeUser{}, foreign: map[int64]bool{}, deleted: map[int64]bool{}, accounts: map[int64][]int64{},
 		roles: map[[2]int64]string{}, muted: map[[2]int64]bool{}, members: map[int64]map[int64]bool{}}
 	srv := httptest.NewServer(f)
 	t.Cleanup(srv.Close)
@@ -94,6 +98,13 @@ func (f *fakeChatwoot) callCount() int {
 	return len(f.calls)
 }
 
+// inboxes is what the Inbox's reader sees.
+func (f *fakeChatwoot) inboxes(_ context.Context, account int64) ([]int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.accounts[account]), nil
+}
+
 // touched reports whether any call named the business.
 func (f *fakeChatwoot) touched(account int64) bool {
 	f.mu.Lock()
@@ -114,6 +125,10 @@ func (f *fakeChatwoot) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			f.admins = append(f.admins, call)
 			break
 		}
+	}
+	if f.proxy != nil && f.proxy(call) {
+		http.Error(w, "404 page not found", http.StatusNotFound)
+		return
 	}
 	if f.fail != nil {
 		if code := f.fail(call); code != 0 {
@@ -187,7 +202,7 @@ func (f *fakeChatwoot) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			f.muted[[2]int64{account, me.ID}] = true
 			code, answer = 200, map[string]any{}
 		default:
-			code, answer = 404, map[string]any{"error": "not found"}
+			code, answer = 404, map[string]any{"error": "Resource could not be found"}
 		}
 	}
 	if f.after != nil {
@@ -199,6 +214,10 @@ func (f *fakeChatwoot) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(code)
 	_ = json.NewEncoder(w).Encode(answer)
 }
+
+// noRecord is what Rails answers for a record that is not there: the Platform
+// API does not word it itself, as the other controllers do.
+func noRecord() (int, any) { return 404, map[string]any{"status": 404, "error": "Not Found"} }
 
 func (f *fakeChatwoot) platform(method string, parts []string, email, name, password, role string, userID int64) (int, any) {
 	refused := map[string]any{"error": "Non permissible resource"}
@@ -227,7 +246,7 @@ func (f *fakeChatwoot) platform(method string, parts []string, email, name, pass
 		u := f.users[id]
 		switch {
 		case u == nil:
-			return 404, map[string]any{"error": "not found"}
+			return noRecord()
 		case f.foreign[id]:
 			return 401, refused
 		case method == "POST" && parts[2] == "token":
@@ -236,6 +255,8 @@ func (f *fakeChatwoot) platform(method string, parts []string, email, name, pass
 			u.Name = name
 			return 200, f.show(u)
 		}
+	case len(parts) == 3 && parts[2] == "account_users" && f.deleted[id]:
+		return noRecord()
 	case len(parts) == 3 && parts[2] == "account_users":
 		if _, given := f.accounts[id]; !given {
 			return 401, refused
@@ -243,6 +264,9 @@ func (f *fakeChatwoot) platform(method string, parts []string, email, name, pass
 		key := [2]int64{id, userID}
 		switch method {
 		case "POST":
+			if f.stuck && f.roles[key] == "administrator" && role == "agent" {
+				return 503, map[string]any{"error": "busy"}
+			}
 			if f.roles[key] == "" {
 				f.muted[key] = false // Chatwoot turns the assignment email on
 			}
@@ -256,7 +280,7 @@ func (f *fakeChatwoot) platform(method string, parts []string, email, name, pass
 			return 200, nil
 		}
 	}
-	return 404, map[string]any{"error": "not found"}
+	return noRecord()
 }
 
 func (f *fakeChatwoot) show(u *fakeUser) map[string]any {

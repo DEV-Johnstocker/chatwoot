@@ -1695,8 +1695,9 @@ func TestMigrate_V31AddsChatwootUsersClosedToAPIRoles(t *testing.T) {
 	// Act
 	err := db.Migrate(ctx)
 	again := db.Migrate(ctx)
-	seed := code(`WITH m AS (INSERT INTO pronto_chatwoot_members (user_id, account_id) SELECT min(id), 1 FROM pronto_users)
-		INSERT INTO pronto_chatwoot_users (user_id, address, chatwoot_user_id) SELECT min(id), 'a@inbox.invalid', 7 FROM pronto_users`)
+	seed := code(`INSERT INTO pronto_chatwoot_users (user_id, address, chatwoot_user_id) SELECT min(id), 'a@inbox.invalid', 7 FROM pronto_users;
+		INSERT INTO pronto_chatwoot_members (user_id, account_id) SELECT min(id), 1 FROM pronto_users;
+		INSERT INTO pronto_chatwoot_users (service_account_id, address, lower_after) VALUES (9, 's@inbox.invalid', now())`)
 	refused := []struct{ name, got, want string }{
 		{"second user of a person", code(`INSERT INTO pronto_chatwoot_users (user_id, address) SELECT min(id), 'b@inbox.invalid' FROM pronto_users`), "23505"},
 		{"shared Chatwoot user", code(`INSERT INTO pronto_chatwoot_users (user_id, address, chatwoot_user_id) SELECT max(id), 'b@inbox.invalid', 7 FROM pronto_users`), "23505"},
@@ -1705,6 +1706,9 @@ func TestMigrate_V31AddsChatwootUsersClosedToAPIRoles(t *testing.T) {
 		{"nobody's user", code(`INSERT INTO pronto_chatwoot_users (address) VALUES ('b@inbox.invalid')`), "23514"},
 		{"person and service at once", code(`INSERT INTO pronto_chatwoot_users (user_id, service_account_id, address) SELECT max(id), 1, 'b@inbox.invalid' FROM pronto_users`), "23514"},
 		{"unknown person", code(`INSERT INTO pronto_chatwoot_users (user_id, address) VALUES (999999, 'b@inbox.invalid')`), "23503"},
+		{"member without a user", code(`INSERT INTO pronto_chatwoot_members (user_id, account_id) SELECT max(id), 1 FROM pronto_users`), "23503"},
+		{"user of a member deleted", code(`DELETE FROM pronto_chatwoot_users WHERE user_id IS NOT NULL`), "23503"},
+		{"a person to lower", code(`UPDATE pronto_chatwoot_users SET lower_after = now() WHERE user_id IS NOT NULL`), "23514"},
 		{"account zero", code(`INSERT INTO pronto_chatwoot_members (user_id, account_id) SELECT min(id), 0 FROM pronto_users`), "23514"},
 	}
 

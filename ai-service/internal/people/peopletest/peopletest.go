@@ -362,7 +362,7 @@ func (m *Store) Link(_ context.Context, hash [32]byte) (people.Person, string, e
 	return m.People[l.User].Person, l.Kind, nil
 }
 
-func (m *Store) UseLink(_ context.Context, hash [32]byte, password string) (people.Person, error) {
+func (m *Store) UseLink(_ context.Context, hash [32]byte, name, password string) (people.Person, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	l, err := m.readLink(hash)
@@ -371,8 +371,19 @@ func (m *Store) UseLink(_ context.Context, hash [32]byte, password string) (peop
 	}
 	l.Used = true
 	p := m.People[l.User]
-	p.Password, p.Active = password, true
+	p.Name, p.Password, p.Active = name, password, true
 	return p.Person, nil
+}
+
+func (m *Store) SetName(_ context.Context, id int64, name string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p := m.People[id]
+	if p == nil || p.Disabled {
+		return people.ErrNotFound
+	}
+	p.Name = name
+	return nil
 }
 
 func (m *Store) SaveTOTP(_ context.Context, id int64, sealed []byte) error {

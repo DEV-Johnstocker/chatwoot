@@ -83,7 +83,7 @@ func newEnv(t *testing.T) *env {
 
 // service is another process on the same database and Chatwoot.
 func (e *env) service() *Service {
-	return &Service{Store: &Postgres{Pool: e.people.Pool}, Platform: chatwoot.NewPlatform(e.cw.URL, platformToken),
+	return &Service{Store: &Postgres{Pool: e.people.Pool}, Inboxes: e.cw.inboxes, Platform: chatwoot.NewPlatform(e.cw.URL, platformToken),
 		Logger: slog.New(slog.NewJSONHandler(e.logs, &slog.HandlerOptions{Level: slog.LevelDebug})), Now: func() time.Time { return e.clock }}
 }
 
@@ -132,6 +132,20 @@ func (e *env) agent(t *testing.T, p people.Person, account int64) Agent {
 // leases counts rows somebody still holds.
 func (e *env) leases(t *testing.T) int {
 	return e.count(t, "pronto_chatwoot_users WHERE busy_until IS NOT NULL")
+}
+
+// inside counts memberships not yet ended in Chatwoot.
+func (e *env) inside(t *testing.T) int {
+	return e.count(t, "pronto_chatwoot_members WHERE removed_at IS NULL")
+}
+
+// soon makes everything that was put off due.
+func (e *env) soon(t *testing.T) {
+	t.Helper()
+	if _, err := e.people.Pool.Exec(context.Background(), `UPDATE pronto_chatwoot_members SET remove_after = now() - interval '1 second' WHERE remove_after IS NOT NULL;
+		UPDATE pronto_chatwoot_users SET lower_after = now() - interval '1 second' WHERE lower_after IS NOT NULL`); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestAgent_FirstUse(t *testing.T) {
@@ -458,32 +472,490 @@ func TestAgent_DeletedInChatwootIsMadeAgain(t *testing.T) {
 	}
 }
 
-// After a database was restored or copied, the stored id can be a stranger's.
-func TestAgent_StrangersUserIsNeverUsed(t *testing.T) {
+// restored makes the id Pronto stored for the person somebody else's, as after
+// one of the two databases was restored: their own user has another id now.
+func (e *env) restored(stored int64, foreign bool) (own int64) {
+	e.cw.set(func() {
+		u := *e.cw.users[stored]
+		u.ID, u.Token = 900, "user-token-secret-900"
+		e.cw.users[900] = &u
+		e.cw.roles[[2]int64{shopA, 900}] = "agent"
+		e.cw.users[stored].Email, e.cw.users[stored].Name = "stranger@example.com", "Stranger"
+		e.cw.foreign[stored] = foreign
+	})
+	return 900
+}
+
+func TestAgent_StoredIDIsAStrangers(t *testing.T) {
 	for name, foreign := range map[string]bool{"another person's": false, "not made by Pronto": true} {
 		t.Run(name, func(t *testing.T) {
 			// Arrange
 			e := newEnv(t)
 			p := e.person(t, "Mali", people.RoleStaff, shopA)
-			a := e.agent(t, p, shopA)
+			stranger := e.agent(t, p, shopA).UserID
+			own := e.restored(stranger, foreign)
 			e.s.Drop(p.ID, shopA)
-			e.cw.set(func() {
-				e.cw.users[a.UserID].Email, e.cw.users[a.UserID].Name = "stranger@example.com", "Stranger"
-				e.cw.foreign[a.UserID] = foreign
-			})
 
 			// Act
-			_, err := e.s.Agent(context.Background(), p, shopA)
-			if e := e.people.Disable(context.Background(), p.ID); e != nil {
-				t.Fatal(e)
-			}
-			e.s.removeDue(context.Background())
+			a, err := e.s.Agent(context.Background(), p, shopA)
 
-			// Assert: neither acted as, renamed, nor removed.
-			if !errors.Is(err, ErrRefused) || len(e.cw.made("Stranger")) != 1 || e.cw.role(shopA, a.UserID) != "agent" {
-				t.Fatalf("%v, role %q", err, e.cw.role(shopA, a.UserID))
+			// Assert: their own user again, the stranger untouched.
+			if err != nil || a.UserID != own || len(e.cw.made("Mali")) != 1 {
+				t.Fatalf("user %d, want %d: %v", a.UserID, own, err)
+			}
+			if len(e.cw.made("Stranger")) != 1 || e.cw.role(shopA, stranger) != "agent" {
+				t.Error("the stranger was changed")
 			}
 		})
+	}
+}
+
+func TestRemoved_StoredIDIsNoLongerTheirs(t *testing.T) {
+	for name, change := range map[string]func(e *env, stored int64) (own int64){
+		"another person's":   func(e *env, stored int64) int64 { return e.restored(stored, false) },
+		"not made by Pronto": func(e *env, stored int64) int64 { return e.restored(stored, true) },
+		"nobody's": func(e *env, stored int64) int64 {
+			own := e.restored(stored, false)
+			e.cw.set(func() { delete(e.cw.users, stored) })
+			return own
+		},
+		"never stored": func(e *env, stored int64) int64 {
+			if _, err := e.people.Pool.Exec(context.Background(), "UPDATE pronto_chatwoot_users SET chatwoot_user_id = NULL"); err != nil {
+				panic(err)
+			}
+			return e.restored(stored, true)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			// Arrange
+			e := newEnv(t)
+			p := e.person(t, "Mali", people.RoleStaff, shopA)
+			stored := e.agent(t, p, shopA).UserID
+			own := change(e, stored)
+			if err := e.people.Disable(context.Background(), p.ID); err != nil {
+				t.Fatal(err)
+			}
+
+			// Act
+			e.s.round(context.Background())
+
+			// Assert: they are out, and the stranger is not.
+			if e.cw.role(shopA, own) != "" || e.cw.role(shopA, stored) != "agent" || e.inside(t) != 0 {
+				t.Fatalf("own %q, stranger %q, %d left", e.cw.role(shopA, own), e.cw.role(shopA, stored), e.inside(t))
+			}
+		})
+	}
+}
+
+// Two people's ids changed places: neither may stand in the other's way.
+func TestAgent_ReusedIDOfAnotherRow(t *testing.T) {
+	// Arrange
+	e := newEnv(t)
+	mali, nok := e.person(t, "Mali", people.RoleStaff, shopA), e.person(t, "Nok", people.RoleStaff, shopA)
+	m, n := e.agent(t, mali, shopA).UserID, e.agent(t, nok, shopA).UserID
+	e.cw.set(func() {
+		um, un := e.cw.users[m], e.cw.users[n]
+		um.Email, un.Email, um.Name, un.Name = un.Email, um.Email, un.Name, um.Name
+	})
+	e.s.Drop(mali.ID, shopA)
+	e.s.Drop(nok.ID, shopA)
+
+	// Act
+	m2, n2 := e.agent(t, mali, shopA).UserID, e.agent(t, nok, shopA).UserID
+
+	// Assert
+	if m2 != n || n2 != m || len(e.cw.made("Mali")) != 1 || len(e.cw.made("Nok")) != 1 {
+		t.Fatalf("Mali %d to %d, Nok %d to %d", m, m2, n, n2)
+	}
+}
+
+// The Platform App was replaced, so it reaches none of the users it made.
+func TestAgent_AppMayNotUseItsOwnUser(t *testing.T) {
+	// Arrange
+	e := newEnv(t)
+	ctx := context.Background()
+	p := e.person(t, "Mali", people.RoleStaff, shopA)
+	a := e.agent(t, p, shopA)
+	e.cw.set(func() { e.cw.foreign[a.UserID] = true })
+	e.s.Drop(p.ID, shopA)
+
+	// Act
+	_, err := e.s.Agent(ctx, p, shopA)
+	if err := e.people.Disable(ctx, p.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.s.round(ctx)
+
+	// Assert: said clearly, and nobody counts as removed.
+	if !errors.Is(err, ErrRefused) || e.inside(t) != 1 {
+		t.Fatalf("%v, %d memberships", err, e.inside(t))
+	}
+	logs := e.logs.String()
+	if n := strings.Count(logs, `"level":"ERROR"`); n != 2 || !strings.Contains(logs, fmt.Sprintf(`"user_id":%d`, p.ID)) || strings.Contains(logs, "invalid") {
+		t.Errorf("%d errors in the log: %s", n, logs)
+	}
+}
+
+// While Chatwoot restarts, the proxy in front answers 404 for it.
+func TestProxy404MeansUnavailable(t *testing.T) {
+	// Arrange
+	e := newEnv(t)
+	ctx := context.Background()
+	p := e.person(t, "Mali", people.RoleStaff, shopA)
+	a := e.agent(t, p, shopA)
+	e.s.Drop(p.ID, shopA)
+	for _, step := range []string{"/token", "/account_users"} {
+		e.cw.set(func() { e.cw.proxy = func(call string) bool { return strings.HasSuffix(call, step) } })
+
+		// Act
+		_, err := e.s.Agent(ctx, p, shopA)
+
+		// Assert
+		if !errors.Is(err, ErrUnavailable) {
+			t.Errorf("%s: %v", step, err)
+		}
+		e.s.Drop(p.ID, shopA)
+	}
+	if err := e.people.Disable(ctx, p.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []string{"/token", "/account_users"} {
+		e.cw.set(func() { e.cw.proxy = func(call string) bool { return strings.HasSuffix(call, step) } })
+		e.soon(t)
+
+		// Act
+		e.s.round(ctx)
+
+		// Assert
+		if e.inside(t) != 1 || len(e.cw.made("Mali")) != 1 {
+			t.Fatalf("%s: a 404 of the proxy ended the removal", step)
+		}
+	}
+	e.cw.set(func() { e.cw.proxy = nil })
+	e.soon(t)
+	e.s.round(ctx)
+	if e.cw.role(shopA, a.UserID) != "" || e.inside(t) != 0 {
+		t.Error("not removed once Chatwoot was back")
+	}
+}
+
+func TestRemoved_BusinessDeletedInChatwoot(t *testing.T) {
+	// Arrange
+	e := newEnv(t)
+	ctx := context.Background()
+	p := e.person(t, "Mali", people.RoleStaff, shopA)
+	e.agent(t, p, shopA)
+	e.cw.set(func() { e.cw.deleted[shopA] = true })
+	if err := e.people.Disable(ctx, p.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	// Act
+	e.s.round(ctx)
+	e.soon(t)
+	e.s.round(ctx)
+
+	// Assert
+	if n := e.count(t, "pronto_chatwoot_members"); n != 0 || strings.Contains(e.logs.String(), "will try again") {
+		t.Fatalf("%d left: %s", n, e.logs)
+	}
+}
+
+// A call that added the person was given up, and Chatwoot does it after all.
+func TestRemoved_RepeatedOnceForALateCall(t *testing.T) {
+	// Arrange
+	e := newEnv(t)
+	ctx := context.Background()
+	p := e.person(t, "Mali", people.RoleStaff, shopA)
+	a := e.agent(t, p, shopA)
+	if err := e.people.Disable(ctx, p.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.s.round(ctx)
+	e.cw.set(func() { e.cw.roles[[2]int64{shopA, a.UserID}] = "agent" })
+	calls := e.cw.callCount()
+
+	// Act
+	e.s.round(ctx)
+	e.s.remove(ctx, membership{p.ID, shopA}) // another process listed it a moment ago
+	waited := e.cw.callCount() == calls
+	e.soon(t)
+	e.s.round(ctx)
+
+	// Assert
+	if !waited {
+		t.Error("repeated at once, too soon for the late call")
+	}
+	if e.cw.role(shopA, a.UserID) != "" || e.count(t, "pronto_chatwoot_members") != 0 {
+		t.Error("the late call put them back for good")
+	}
+}
+
+// Invited again between the removal and its repeat.
+func TestRemoved_InvitedAgainStays(t *testing.T) {
+	// Arrange
+	e := newEnv(t)
+	ctx := context.Background()
+	p := e.person(t, "Mali", people.RoleStaff, shopA)
+	a := e.agent(t, p, shopA)
+	if err := e.people.RemoveFromAccount(ctx, p.ID, shopA); err != nil {
+		t.Fatal(err)
+	}
+	e.s.round(ctx)
+	p = e.person(t, "Mali", people.RoleStaff, shopA)
+	e.agent(t, p, shopA)
+
+	// Act
+	e.soon(t)
+	e.s.round(ctx)
+
+	// Assert
+	if e.cw.role(shopA, a.UserID) != "agent" || e.inside(t) != 1 {
+		t.Fatal("removed although invited again")
+	}
+	if err := e.people.RemoveFromAccount(ctx, p.ID, shopA); err != nil {
+		t.Fatal(err)
+	}
+	e.s.round(ctx)
+	if e.cw.role(shopA, a.UserID) != "" || e.count(t, "pronto_chatwoot_members") != 1 {
+		t.Error("the new removal is not a first one")
+	}
+}
+
+// Somebody else holds the lease for the whole try.
+func TestRemoved_BusyUserIsPutOff(t *testing.T) {
+	// Arrange
+	e := newEnv(t)
+	p := e.person(t, "Mali", people.RoleStaff, shopA)
+	e.agent(t, p, shopA)
+	if err := e.people.Disable(context.Background(), p.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.people.Pool.Exec(context.Background(), "UPDATE pronto_chatwoot_users SET busy_until = now() + interval '1 minute'"); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*busyWait)
+	defer cancel()
+
+	// Act
+	e.s.round(ctx)
+
+	// Assert
+	if n := e.count(t, "pronto_chatwoot_members WHERE remove_tries = 1 AND remove_after > now()"); n != 1 {
+		t.Fatal("it is first in line again")
+	}
+}
+
+// serviceRole is the role of the business's service user.
+func (e *env) serviceRole(t *testing.T) string {
+	t.Helper()
+	made := e.cw.made(serviceName)
+	if len(made) != 1 {
+		t.Fatalf("%d service users", len(made))
+	}
+	return e.cw.role(shopA, made[0].ID)
+}
+
+func TestLower_RepeatedUntilItWorks(t *testing.T) {
+	// Arrange
+	e := newEnv(t)
+	ctx := context.Background()
+	e.cw.set(func() { e.cw.stuck = true })
+	e.agent(t, e.person(t, "Mali", people.RoleStaff, shopA), shopA)
+	left := e.serviceRole(t)
+
+	// Act
+	e.s.round(ctx)
+	calls := e.cw.callCount()
+	e.s.round(ctx) // too soon: put off
+	putOff := e.cw.callCount() == calls
+	e.cw.set(func() { e.cw.stuck = false })
+	e.soon(t)
+	e.service().round(ctx) // after a restart
+	lowered := e.serviceRole(t)
+	calls = e.cw.callCount()
+	e.soon(t)
+	e.s.round(ctx)
+
+	// Assert
+	if left != "administrator" || lowered != "agent" {
+		t.Fatalf("%q, then %q", left, lowered)
+	}
+	if !putOff || e.cw.callCount() != calls {
+		t.Error("asked again too soon, or after it had worked")
+	}
+}
+
+// The process dies while the service user is an administrator.
+func TestLower_AfterACrash(t *testing.T) {
+	// Arrange
+	e := newEnv(t)
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	p := e.person(t, "Mali", people.RoleStaff, shopA)
+	died := make(chan struct{})
+	e.cw.hold = func(call string) {
+		if strings.HasSuffix(call, "/inbox_members") {
+			close(died)
+			<-ctx.Done()
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	dead := e.service()
+	ended := make(chan error, 1)
+	go func() {
+		_, err := dead.Agent(ctx, p, shopA)
+		ended <- err
+	}()
+	select {
+	case <-died:
+	case err := <-ended:
+		t.Fatalf("never got as far as adding an inbox: %v", err)
+	}
+	atWork := e.serviceRole(t)
+	e.s.round(context.Background())
+	stillAtWork := e.serviceRole(t)
+	if _, err := e.people.Pool.Exec(ctx, "UPDATE pronto_chatwoot_users SET busy_until = now() - interval '1 second'"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Act: a new process starts.
+	e.s.round(context.Background())
+
+	// Assert
+	if atWork != "administrator" || stillAtWork != "administrator" {
+		t.Errorf("a worker with a lease was disturbed: %q %q", atWork, stillAtWork)
+	}
+	if got := e.serviceRole(t); got != "agent" {
+		t.Fatalf("role %q", got)
+	}
+}
+
+// The call that raised it was given up, and Chatwoot does it after all.
+func TestLower_RepeatedForALateRaise(t *testing.T) {
+	// Arrange
+	e := newEnv(t)
+	ctx := context.Background()
+	p := e.person(t, "Mali", people.RoleStaff, shopA)
+	roles := 0
+	e.cw.after = func(call string) int {
+		if strings.HasSuffix(call, "/account_users") {
+			if roles++; roles == 2 { // the person's, then the raise
+				return 504
+			}
+		}
+		return 0
+	}
+	_, err := e.s.Agent(ctx, p, shopA)
+	service := e.cw.made(serviceName)[0].ID
+	e.cw.set(func() { e.cw.after = nil; e.cw.roles[[2]int64{shopA, service}] = "administrator" })
+
+	// Act
+	e.soon(t)
+	e.s.round(ctx)
+
+	// Assert
+	if !errors.Is(err, ErrUnavailable) || e.serviceRole(t) != "agent" {
+		t.Fatalf("%v, role %q", err, e.serviceRole(t))
+	}
+}
+
+func TestAgent_RaisesNobodyWhenNoInboxIsMissing(t *testing.T) {
+	list := func(ids ...int64) func(context.Context, int64) ([]int64, error) {
+		return func(context.Context, int64) ([]int64, error) { return ids, nil }
+	}
+	for name, tc := range map[string]struct {
+		inboxes func(context.Context, int64) ([]int64, error)
+		raised  bool
+	}{
+		"in all of them":       {list(31, 32), false},
+		"a new one":            {list(31, 32, 33), true},
+		"a business with none": {list(), false},
+		"no list to compare":   {nil, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			// Arrange
+			e := newEnv(t)
+			p := e.person(t, "Mali", people.RoleStaff, shopA)
+			e.agent(t, p, shopA)
+			e.cw.set(func() { e.cw.admins = nil; e.cw.accounts[shopA] = []int64{31, 32, 33} })
+			e.s.Inboxes = tc.inboxes
+			e.s.Drop(p.ID, shopA)
+
+			// Act
+			a := e.agent(t, p, shopA)
+
+			// Assert
+			if raised := len(e.cw.admins) > 0; raised != tc.raised || slices.Contains(e.cw.inboxesOf(a.UserID), 33) != tc.raised {
+				t.Fatalf("raised %v, inboxes %v", raised, e.cw.inboxesOf(a.UserID))
+			}
+		})
+	}
+}
+
+func TestAgent_InboxListUnreadable(t *testing.T) {
+	for want, given := range map[error]error{ErrUnavailable: errors.New("timeout"), ErrNotConnected: fmt.Errorf("%w (reader)", ErrNotConnected)} {
+		// Arrange
+		e := newEnv(t)
+		p := e.person(t, "Mali", people.RoleStaff, shopA)
+		e.s.Inboxes = func(context.Context, int64) ([]int64, error) { return nil, given }
+
+		// Act
+		_, err := e.s.Agent(context.Background(), p, shopA)
+
+		// Assert
+		if !errors.Is(err, want) || len(e.cw.admins) != 0 {
+			t.Errorf("%v, want %v", err, want)
+		}
+	}
+}
+
+func TestExpiredTokensLeaveMemory(t *testing.T) {
+	for name, act := range map[string]func(e *env, p people.Person){
+		"on lookup": func(e *env, p people.Person) { e.s.known(membership{p.ID, shopA}) },
+		"in Run":    func(e *env, _ people.Person) { e.s.round(context.Background()) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			// Arrange
+			e := newEnv(t)
+			p := e.person(t, "Mali", people.RoleStaff, shopA)
+			e.agent(t, p, shopA)
+			act(e, p)
+			fresh := len(e.s.agents)
+			e.clock = e.clock.Add(checkEvery)
+
+			// Act
+			act(e, p)
+
+			// Assert
+			if fresh != 1 || len(e.s.agents) != 0 {
+				t.Fatalf("kept %d while fresh, %d after", fresh, len(e.s.agents))
+			}
+		})
+	}
+}
+
+func TestAgent_NewNameReachesChatwootAtTheNextCheck(t *testing.T) {
+	// Arrange
+	e := newEnv(t)
+	ctx := context.Background()
+	p := e.person(t, "Mali", people.RoleStaff, shopA)
+	e.agent(t, p, shopA)
+
+	// Act
+	err := (&people.Service{Store: e.people}).SetName(ctx, p.ID, " Malee ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, _, err = e.people.ByEmail(ctx, p.Email); err != nil {
+		t.Fatal(err)
+	}
+	e.clock = e.clock.Add(checkEvery)
+	e.agent(t, p, shopA)
+
+	// Assert
+	if len(e.cw.made("Malee")) != 1 || len(e.cw.made("Mali")) != 0 {
+		t.Fatal("Chatwoot still shows the old name")
 	}
 }
 
@@ -500,13 +972,13 @@ func TestRemoved_LeavesChatwoot(t *testing.T) {
 		}
 
 		// Act
-		e.s.removeDue(ctx)
+		e.s.round(ctx)
 
 		// Assert
 		if e.cw.role(shopA, a.UserID) != "" || e.cw.role(shopB, a.UserID) != "agent" || !slices.Equal(e.cw.inboxesOf(a.UserID), []int64{41}) {
 			t.Fatalf("A %q B %q", e.cw.role(shopA, a.UserID), e.cw.role(shopB, a.UserID))
 		}
-		if e.count(t, "pronto_chatwoot_members") != 1 || e.leases(t) != 0 {
+		if e.inside(t) != 1 || e.leases(t) != 0 {
 			t.Error("the membership or a lease stayed")
 		}
 	})
@@ -522,10 +994,10 @@ func TestRemoved_LeavesChatwoot(t *testing.T) {
 		}
 
 		// Act
-		e.s.removeDue(ctx)
+		e.s.round(ctx)
 
 		// Assert
-		if e.cw.role(shopA, a.UserID) != "" || e.cw.role(shopB, a.UserID) != "" || e.count(t, "pronto_chatwoot_members") != 0 {
+		if e.cw.role(shopA, a.UserID) != "" || e.cw.role(shopB, a.UserID) != "" || e.inside(t) != 0 {
 			t.Fatal("still in a business")
 		}
 	})
@@ -539,7 +1011,7 @@ func TestRemoved_NobodyElse(t *testing.T) {
 	calls := e.cw.callCount()
 
 	// Act
-	e.s.removeDue(context.Background())
+	e.s.round(context.Background())
 
 	// Assert
 	if e.cw.role(shopA, a.UserID) != "agent" || e.cw.callCount() != calls {
@@ -566,16 +1038,14 @@ func TestRemoved_RetriedUntilChatwootAnswers(t *testing.T) {
 	}
 
 	// Act
-	e.s.removeDue(ctx)
+	e.s.round(ctx)
 	_, refused := e.s.Agent(ctx, p, shopA)
 	calls := e.cw.callCount()
-	e.s.removeDue(ctx) // too soon: put off
+	e.s.round(ctx) // too soon: put off
 	putOff := e.cw.callCount() == calls
 	e.cw.set(func() { e.cw.fail = nil })
-	if _, err := e.people.Pool.Exec(ctx, "UPDATE pronto_chatwoot_members SET remove_after = now() - interval '1 second'"); err != nil {
-		t.Fatal(err)
-	}
-	e.service().removeDue(ctx) // after a restart
+	e.soon(t)
+	e.service().round(ctx) // after a restart
 
 	// Assert
 	if !errors.Is(refused, ErrNotAllowed) {
@@ -584,7 +1054,7 @@ func TestRemoved_RetriedUntilChatwootAnswers(t *testing.T) {
 	if !putOff {
 		t.Error("tried again at once")
 	}
-	if e.cw.role(shopA, a.UserID) != "" || e.count(t, "pronto_chatwoot_members") != 0 {
+	if e.cw.role(shopA, a.UserID) != "" || e.inside(t) != 0 {
 		t.Error("never removed")
 	}
 	if logs := e.logs.String(); strings.Contains(logs, "secret") || strings.Contains(logs, "mali") || strings.Contains(logs, "Mali") {
@@ -614,14 +1084,14 @@ func TestRemoved_DuringFirstUse(t *testing.T) {
 	if err := e.people.Disable(ctx, p.ID); err != nil {
 		t.Error(err)
 	}
-	wg.Go(func() { e.service().removeDue(ctx) })
+	wg.Go(func() { e.service().round(ctx) })
 	time.Sleep(3 * busyWait)
 	close(goOn)
 	wg.Wait()
 
 	// Assert
 	made := e.cw.made("Mali")
-	if len(made) != 1 || e.cw.role(shopA, made[0].ID) != "" || e.count(t, "pronto_chatwoot_members") != 0 {
+	if len(made) != 1 || e.cw.role(shopA, made[0].ID) != "" || e.inside(t) != 0 {
 		t.Fatalf("still in Chatwoot: %+v", made)
 	}
 }
@@ -641,7 +1111,7 @@ func TestRun_RemovesWhenTold(t *testing.T) {
 	}
 	e.s.Removed(p.ID)
 	deadline := time.Now().Add(5 * time.Second)
-	for e.count(t, "pronto_chatwoot_members") > 0 && time.Now().Before(deadline) {
+	for e.inside(t) > 0 && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	stop()

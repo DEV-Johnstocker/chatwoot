@@ -17,6 +17,7 @@ import (
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/chatwoot"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/config"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/identity"
+	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/inbox"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/mail"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/people"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/profile"
@@ -60,9 +61,29 @@ func newIdentity(cfg config.Config, db *profile.Postgres, logger *slog.Logger) *
 		logger.Warn("chat replies as oneself off: CHATWOOT_PLATFORM_TOKEN needs PRONTO_SECRET_KEY and DATABASE_URL")
 		return nil
 	}
-	return &identity.Service{Store: &identity.Postgres{Pool: db.Pool},
+	s := &identity.Service{Store: &identity.Postgres{Pool: db.Pool},
 		Platform: chatwoot.NewPlatform(cfg.ChatwootBaseURL, cfg.ChatwootPlatformToken),
 		Logger:   logger.With("component", "identity")}
+	if cfg.ChatwootReaderToken != "" {
+		s.Inboxes = readerInboxes(cfg)
+	}
+	return s
+}
+
+// readerInboxes lists a business's inboxes as the Inbox page sees them.
+func readerInboxes(cfg config.Config) func(context.Context, int64) ([]int64, error) {
+	reader := chatwoot.NewInboxReader(cfg.ChatwootBaseURL, cfg.ChatwootReaderToken)
+	return func(ctx context.Context, account int64) ([]int64, error) {
+		all, err := reader.Inboxes(ctx, account)
+		if errors.Is(err, inbox.ErrNotConnected) {
+			return nil, fmt.Errorf("%w (%w)", identity.ErrNotConnected, err)
+		}
+		ids := make([]int64, 0, len(all))
+		for _, i := range all {
+			ids = append(ids, i.ID)
+		}
+		return ids, err
+	}
 }
 
 // httpServer is one of the service's servers; both take the same time limits.

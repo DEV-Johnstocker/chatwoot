@@ -478,8 +478,8 @@ func (p *Postgres) Link(ctx context.Context, hash [32]byte) (Person, string, err
 	return readLink(ctx, p.Pool, hash)
 }
 
-// UseLink spends a link on a new password.
-func (p *Postgres) UseLink(ctx context.Context, hash [32]byte, passwordHash string) (Person, error) {
+// UseLink spends a link on a name and a new password.
+func (p *Postgres) UseLink(ctx context.Context, hash [32]byte, name, passwordHash string) (Person, error) {
 	// An empty hash means "no password set".
 	if passwordHash == "" {
 		return Person{}, ErrInvalid
@@ -506,7 +506,7 @@ func (p *Postgres) UseLink(ctx context.Context, hash [32]byte, passwordHash stri
 			}
 			return ErrNotFound
 		}
-		if _, err := tx.Exec(ctx, "UPDATE pronto_users SET password_hash = $2 WHERE id = $1", id, passwordHash); err != nil {
+		if _, err := tx.Exec(ctx, "UPDATE pronto_users SET password_hash = $2, name = $3 WHERE id = $1", id, passwordHash, name); err != nil {
 			return err
 		}
 		if err := endSessions(ctx, tx, id); err != nil {
@@ -522,6 +522,15 @@ func (p *Postgres) UseLink(ctx context.Context, hash [32]byte, passwordHash stri
 		return Person{}, err
 	}
 	return person, nil
+}
+
+// SetName implements Store.
+func (p *Postgres) SetName(ctx context.Context, id int64, name string) error {
+	ok, err := p.changed(ctx, "UPDATE pronto_users SET name = $2 WHERE id = $1 AND disabled_at IS NULL", id, name)
+	if err == nil && !ok {
+		return ErrNotFound
+	}
+	return err
 }
 
 // SaveTOTP stores a secret while none is confirmed.

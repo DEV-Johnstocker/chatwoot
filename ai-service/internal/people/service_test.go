@@ -218,7 +218,7 @@ func TestPasswordWaits_AreBounded(t *testing.T) {
 
 	// Act
 	_, errSignIn := f.SignIn(context.Background(), "owner@example.com", goodPW, SideClient)
-	errSet := f.SetPassword(context.Background(), "t", goodPW)
+	errSet := f.SetPassword(context.Background(), "t", "Mali", goodPW)
 
 	// Assert
 	if !errors.Is(errSignIn, ErrBusy) || !errors.Is(errSet, ErrBusy) || f.db.Links[HashToken("t")].Used {
@@ -638,8 +638,8 @@ func TestLink_OpeningDoesNotUseIt(t *testing.T) {
 	}
 
 	// Act
-	err = f.SetPassword(ctx, token, goodPW)
-	again := f.SetPassword(ctx, token, goodPW)
+	err = f.SetPassword(ctx, token, "Mali", goodPW)
+	again := f.SetPassword(ctx, token, "Mali", goodPW)
 
 	// Assert
 	if err != nil || !errors.Is(again, ErrLinkUsed) {
@@ -656,10 +656,10 @@ func TestSetPassword_Refused(t *testing.T) {
 	f.db.Links[HashToken("used")] = &peopletest.Link{User: p.ID, Kind: LinkInvite, Used: true}
 
 	// Act
-	unknown := f.SetPassword(ctx, "junk", goodPW)
-	used := f.SetPassword(ctx, "used", goodPW)
+	unknown := f.SetPassword(ctx, "junk", "Mali", goodPW)
+	used := f.SetPassword(ctx, "used", "Mali", goodPW)
 	hashed := f.hashes
-	short := f.SetPassword(ctx, "good", "short")
+	short := f.SetPassword(ctx, "good", "Mali", "short")
 
 	// Assert: a junk token costs no hashing.
 	if !errors.Is(unknown, ErrNotFound) || !errors.Is(used, ErrLinkUsed) || hashed != 0 {
@@ -667,6 +667,84 @@ func TestSetPassword_Refused(t *testing.T) {
 	}
 	if !errors.Is(short, ErrPasswordLength) || p.Password != "" || f.db.Links[HashToken("good")].Used {
 		t.Fatalf("short=%v", short)
+	}
+}
+
+func TestSetPassword_KeepsTheName(t *testing.T) {
+	// Arrange
+	f := newFlows(t)
+	ctx := context.Background()
+	p := f.add("owner@example.com", RoleOwner, "")
+	f.db.Links[HashToken("good")] = &peopletest.Link{User: p.ID, Kind: LinkInvite}
+
+	// Act
+	err := f.SetPassword(ctx, "good", "  มะลิ ใจดี ", goodPW)
+
+	// Assert
+	if err != nil || p.Name != "มะลิ ใจดี" || p.Password == "" {
+		t.Fatalf("name %q: %v", p.Name, err)
+	}
+}
+
+// What customers would see: names that are missing, too long or not plain.
+var badNames = map[string]string{
+	"missing":           "",
+	"only spaces":       " \t ",
+	"only invisible":    "\u200b\u2060",
+	"no letter":         "- 7 -",
+	"101 characters":    strings.Repeat("ก", 101),
+	"a new line":        "Mali\nPronto",
+	"a control sign":    "Mali\x07",
+	"a deleted sign":    "Mali\x7f",
+	"written backwards": "Mali\u202eotnorP",
+	"a line separator":  "Mali\u2028Pronto",
+	"broken text":       "Mali\xff",
+}
+
+func TestSetPassword_BadNameChangesNothing(t *testing.T) {
+	for name, given := range badNames {
+		// Arrange
+		f := newFlows(t)
+		p := f.add("owner@example.com", RoleOwner, "")
+		f.db.Links[HashToken("good")] = &peopletest.Link{User: p.ID, Kind: LinkInvite}
+
+		// Act
+		err := f.SetPassword(context.Background(), "good", given, goodPW)
+
+		// Assert: no password was hashed for it either.
+		if !errors.Is(err, ErrName) || p.Name != "" || p.Password != "" || f.db.Links[HashToken("good")].Used || f.hashes != 0 {
+			t.Errorf("%s: %v, name %q", name, err, p.Name)
+		}
+	}
+}
+
+func TestSetName(t *testing.T) {
+	// Arrange
+	f := newFlows(t)
+	ctx := context.Background()
+	p := f.add("owner@example.com", RoleOwner, "hash")
+	longest := strings.Repeat("ก", 100)
+
+	for _, given := range []string{" Mali ", "O'Brien 2", longest} {
+		// Act
+		err := f.SetName(ctx, p.ID, given)
+
+		// Assert
+		if err != nil || p.Name != strings.TrimSpace(given) {
+			t.Errorf("%q: %q %v", given, p.Name, err)
+		}
+	}
+	for name, given := range badNames {
+		// Act
+		err := f.SetName(ctx, p.ID, given)
+
+		// Assert
+		if !errors.Is(err, ErrName) || p.Name != longest {
+			t.Errorf("%s: %v, name %q", name, err, p.Name)
+		}
+	}
+	if err := f.SetName(ctx, 99, "Mali"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("nobody: %v", err)
 	}
 }
 
@@ -679,7 +757,7 @@ func TestSetPassword_RealHash(t *testing.T) {
 	f.db.Links[HashToken("good")] = &peopletest.Link{User: p.ID, Kind: LinkInvite}
 
 	// Act
-	errSet := f.SetPassword(ctx, "good", goodPW)
+	errSet := f.SetPassword(ctx, "good", "Mali", goodPW)
 	got, errSignIn := f.SignIn(ctx, p.Email, goodPW, SideClient)
 
 	// Assert
@@ -978,7 +1056,7 @@ func TestLogs_NoSecrets(t *testing.T) {
 	const email, password = "quiet.otter@example.com", "a very private password"
 	var secrets []string
 	keep := func(values ...string) { secrets = append(secrets, values...) }
-	keep("quiet.otter", "example.com", password, "wrong horse battery")
+	keep("quiet.otter", "example.com", password, "wrong horse battery", "Private Name")
 
 	// Act: every flow, with its failures.
 	invited, err := f.Invite(ctx, email, RoleTeam, 0, "admin@example.com")
@@ -988,8 +1066,8 @@ func TestLogs_NoSecrets(t *testing.T) {
 	link := f.mailedLink(t)
 	welcome := linkToken(t, link, teamURL)
 	keep(link, welcome)
-	_ = f.SetPassword(ctx, "junk-token-value", password)
-	if err := f.SetPassword(ctx, welcome, password); err != nil {
+	_ = f.SetPassword(ctx, "junk-token-value", "Private Name", password)
+	if err := f.SetPassword(ctx, welcome, "Private Name", password); err != nil {
 		t.Fatal(err)
 	}
 	_, _ = f.SignIn(ctx, email, "wrong horse battery", SideTeam)

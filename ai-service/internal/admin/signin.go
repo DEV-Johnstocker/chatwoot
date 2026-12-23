@@ -139,6 +139,7 @@ type signInView struct {
 	Wait          int  // minutes until the limiter lets this address try again
 	Mail          bool // a reset link can be sent
 	Email         string
+	Name          string // the welcome page: what customers may see
 	Token         string // the welcome link's
 	Backup        bool   // the code page asks for a backup code
 	Invite        *inviteView
@@ -459,7 +460,7 @@ func (s *signInPages) link(w http.ResponseWriter, r *http.Request, token string)
 	case !s.side.Admits(p.Role):
 		s.gone(w, r, token)
 	default:
-		v.Email = p.Email
+		v.Email, v.Name = p.Email, p.Name
 		if kind == people.LinkInvite {
 			v.Invite = s.invitation(r.Context(), p)
 		}
@@ -513,8 +514,12 @@ func (s *signInPages) welcome(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	err := s.h.People.SetPassword(r.Context(), token, r.PostForm.Get("password"))
+	v.Name = r.PostForm.Get("name")
+	err := s.h.People.SetPassword(r.Context(), token, v.Name, r.PostForm.Get("password"))
 	switch {
+	case errors.Is(err, people.ErrName):
+		v.Error = "name"
+		s.render(w, r, http.StatusUnprocessableEntity, v)
 	case errors.Is(err, people.ErrPasswordLength):
 		v.Error = "password"
 		s.render(w, r, http.StatusUnprocessableEntity, v)

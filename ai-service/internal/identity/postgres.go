@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -22,6 +23,10 @@ type Postgres struct {
 // leaseFor is longer than any piece of work takes (workLimit and lowerLimit
 // together), so a lease only runs out when its worker died.
 const leaseFor = time.Minute
+
+// settle is how long a call that was given up may still take effect in
+// Chatwoot. What it could undo is done once more after that.
+const settle = 5 * time.Minute
 
 var (
 	errBusy   = errors.New("another request is working on this Chatwoot user")
@@ -68,7 +73,7 @@ func (p *Postgres) claimPerson(ctx context.Context, person, account int64, addre
 			return err
 		}
 		_, err = tx.Exec(ctx, `INSERT INTO pronto_chatwoot_members (user_id, account_id) VALUES ($1, $2)
-			ON CONFLICT (user_id, account_id) DO UPDATE SET remove_tries = 0, remove_after = NULL`, person, account)
+			ON CONFLICT (user_id, account_id) DO UPDATE SET remove_tries = 0, remove_after = NULL, removed_at = NULL`, person, account)
 		return err
 	})
 	return c, err
@@ -110,20 +115,71 @@ func (p *Postgres) release(ctx context.Context, c claim) error {
 	return err
 }
 
-// setUser stores which Chatwoot user the row is.
+// setUser stores which Chatwoot user the row is. userID has the row's address,
+// so another row with the same id is out of date: it is emptied, and its owner
+// found again by address when needed.
 func (p *Postgres) setUser(ctx context.Context, c claim, userID int64) error {
-	tag, err := p.Pool.Exec(ctx, "UPDATE pronto_chatwoot_users SET chatwoot_user_id = $3 WHERE id = $1 AND busy_until = $2", c.row, c.until, userID)
+	return pgx.BeginFunc(ctx, p.Pool, func(tx pgx.Tx) error {
+		// Both rows in one order, so that two people whose ids changed places
+		// do not wait for each other.
+		if _, err := tx.Exec(ctx, "SELECT 1 FROM pronto_chatwoot_users WHERE id = $1 OR chatwoot_user_id = $2 ORDER BY id FOR UPDATE", c.row, userID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, "UPDATE pronto_chatwoot_users SET chatwoot_user_id = NULL WHERE chatwoot_user_id = $2 AND id <> $1", c.row, userID); err != nil {
+			return err
+		}
+		return held(tx.Exec(ctx, "UPDATE pronto_chatwoot_users SET chatwoot_user_id = $3 WHERE id = $1 AND busy_until = $2", c.row, c.until, userID))
+	})
+}
+
+// held is errLost when a write that needs the lease found it gone.
+func held(tag pgconn.CommandTag, err error) error {
 	if err == nil && tag.RowsAffected() == 0 {
 		return errLost
 	}
 	return err
 }
 
+// toLower notes that the service user may be an administrator from now on, and
+// is to be made an agent after wait if nobody has cleared the note by then.
+func (p *Postgres) toLower(ctx context.Context, c claim, wait time.Duration) error {
+	return held(p.Pool.Exec(ctx, `UPDATE pronto_chatwoot_users SET lower_after = now() + make_interval(secs => $3)
+		WHERE id = $1 AND busy_until = $2`, c.row, c.until, wait.Seconds()))
+}
+
+// lowered clears that note.
+func (p *Postgres) lowered(ctx context.Context, c claim) error {
+	return held(p.Pool.Exec(ctx, "UPDATE pronto_chatwoot_users SET lower_after = NULL WHERE id = $1 AND busy_until = $2", c.row, c.until))
+}
+
+const lowerDue = "lower_after <= now() AND (busy_until IS NULL OR busy_until < clock_timestamp())"
+
+// raised lists the businesses whose service user was left an administrator.
+func (p *Postgres) raised(ctx context.Context) ([]int64, error) {
+	rows, _ := p.Pool.Query(ctx, "SELECT service_account_id FROM pronto_chatwoot_users WHERE "+lowerDue+" ORDER BY lower_after LIMIT 100")
+	return pgx.CollectRows(rows, pgx.RowTo[int64])
+}
+
+// claimRaised takes the lease on such a user, or is errNotDue: a set-up that
+// has the lease lowers it itself.
+func (p *Postgres) claimRaised(ctx context.Context, account int64) (claim, error) {
+	c, err := scanClaim(p.Pool.QueryRow(ctx, `
+		UPDATE pronto_chatwoot_users SET busy_until = clock_timestamp() + make_interval(secs => $2)
+		WHERE service_account_id = $1 AND `+lowerDue+`
+		RETURNING id, busy_until, address, coalesce(chatwoot_user_id, 0)`, account, leaseFor.Seconds()))
+	if errors.Is(err, errBusy) {
+		err = errNotDue
+	}
+	return c, err
+}
+
+const removeDue = "(m.remove_after IS NULL OR m.remove_after <= now()) AND " + lostAccess
+
 // due lists people to take out of a business in Chatwoot.
 func (p *Postgres) due(ctx context.Context) ([]membership, error) {
 	rows, _ := p.Pool.Query(ctx, `
 		SELECT m.user_id, m.account_id FROM pronto_chatwoot_members m JOIN pronto_users u ON u.id = m.user_id
-		WHERE (m.remove_after IS NULL OR m.remove_after <= now()) AND `+lostAccess+`
+		WHERE `+removeDue+`
 		ORDER BY m.remove_after NULLS FIRST, m.user_id, m.account_id LIMIT 100`)
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (m membership, err error) {
 		err = r.Scan(&m.person, &m.account)
@@ -132,13 +188,13 @@ func (p *Postgres) due(ctx context.Context) ([]membership, error) {
 }
 
 // claimRemoval takes the lease for a removal that is still due: the person may
-// have been invited again since it was listed.
+// have been invited again since it was listed, or another process was quicker.
 func (p *Postgres) claimRemoval(ctx context.Context, m membership) (claim, error) {
 	var c claim
 	err := pgx.BeginFunc(ctx, p.Pool, func(tx pgx.Tx) error {
 		var one int
 		err := tx.QueryRow(ctx, `SELECT 1 FROM pronto_chatwoot_members m JOIN pronto_users u ON u.id = m.user_id
-			WHERE m.user_id = $1 AND m.account_id = $2 AND `+lostAccess+` FOR SHARE OF u`, m.person, m.account).Scan(&one)
+			WHERE m.user_id = $1 AND m.account_id = $2 AND `+removeDue+` FOR SHARE OF u`, m.person, m.account).Scan(&one)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errNotDue
 		}
@@ -154,10 +210,18 @@ func (p *Postgres) claimRemoval(ctx context.Context, m membership) (claim, error
 	return c, err
 }
 
-// removed forgets a membership that has ended in Chatwoot.
+// removed notes that a membership has ended in Chatwoot, and forgets it the
+// second time (settle).
 func (p *Postgres) removed(ctx context.Context, m membership) error {
-	_, err := p.Pool.Exec(ctx, "DELETE FROM pronto_chatwoot_members WHERE user_id = $1 AND account_id = $2", m.person, m.account)
-	return err
+	return pgx.BeginFunc(ctx, p.Pool, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, "DELETE FROM pronto_chatwoot_members WHERE user_id = $1 AND account_id = $2 AND removed_at IS NOT NULL", m.person, m.account)
+		if err != nil || tag.RowsAffected() > 0 {
+			return err
+		}
+		_, err = tx.Exec(ctx, `UPDATE pronto_chatwoot_members SET removed_at = now(), remove_tries = 0,
+			remove_after = now() + make_interval(secs => $3) WHERE user_id = $1 AND account_id = $2`, m.person, m.account, settle.Seconds())
+		return err
+	})
 }
 
 // removeLater puts a failed removal off: a minute, then twice as long each

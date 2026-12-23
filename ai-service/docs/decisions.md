@@ -53,8 +53,12 @@ Code: `internal/identity`, `internal/chatwoot/platform.go`, schema v31.
 | Whose name a reply carries | One Chatwoot user per person, made on first use through a Platform App: an agent, with a password nobody keeps | Chatwoot stays unmodified and closed to clients |
 | Its address | Random, `@inbox.invalid`, stored before Chatwoot is asked | An attempt that was cut short finds the same user again, and it can never be the address of somebody already in Chatwoot |
 | Mail to it | Its Chatwoot notifications are turned off each time it is set up | Chatwoot emails every assigned chat, and mail that always bounces harms the sender |
-| Adding people to inboxes | One service user per business, an administrator only for the moment that takes | Chatwoot sends administrators' alerts to all of them in one email; an address that cannot receive mail could stop it for the real ones |
+| Whose Chatwoot user it is | The stored address decides, not the stored id. An id that is somebody else's, or nobody's, is replaced by looking the address up; no one counts as removed until the user was confirmed to be theirs | Restoring or copying one of the two databases changes who an id is |
+| A 404 | Only Chatwoot's own words count as "not there"; any other 404 means it cannot be reached | The proxy in front answers 404 itself while Chatwoot restarts, and that must not end a removal |
+| The name | Asked for where the password is set, and the page says customers may see it | Nobody's email is ever shown instead |
+| Adding people to inboxes | One service user per business, an administrator only while a missing inbox is added. That is noted before it is raised, and every round lowers what a crash left | Chatwoot sends administrators' alerts to all of them in one email; an address that cannot receive mail could stop it for the real ones |
 | Removing people | What must be removed is worked out from who still has access in Pronto, every minute and right after a removal | A removal cannot be forgotten when Chatwoot or ai-service is down |
+| Repeating a removal | Each one is done once more after five minutes | A call that was given up can still add the person after the first removal |
 
 ## Sign-in (2026-12-23)
 

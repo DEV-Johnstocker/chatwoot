@@ -234,6 +234,9 @@ business in Chatwoot, and is retried until Chatwoot answers. Each business must
 be given to the Platform App once, on the Chatwoot server. Without the token
 the Inbox is read-only. Treat it as a password: it can act as every person it
 made.
+The name is asked for on the page where a person sets their password: customers
+may see it. One changed later reaches Chatwoot within ten minutes of their next
+use of the Inbox.
 
 Variables are in [`.env.example`](.env.example), the production steps in
 [`deploy/README.md`](deploy/README.md#sign-in), scope and gates in
