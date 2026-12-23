@@ -28,7 +28,7 @@ CREATE TABLE IF NOT EXISTS pronto_users (
     totp_last_step    BIGINT      NOT NULL DEFAULT 0,
     disabled_at       TIMESTAMPTZ,
     last_seen_at      TIMESTAMPTZ,
-    created_by        TEXT,
+    created_by        TEXT        NOT NULL DEFAULT '',
     created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
     CONSTRAINT pronto_users_email UNIQUE (email)
 );
@@ -58,12 +58,13 @@ CREATE TABLE IF NOT EXISTS pronto_links (
     token_hash BYTEA       PRIMARY KEY CHECK (octet_length(token_hash) = 32),
     user_id    BIGINT      NOT NULL,
     kind       TEXT        NOT NULL CHECK (kind IN ('invite', 'reset')),
-    created_by TEXT,
+    created_by TEXT        NOT NULL DEFAULT '',
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     expires_at TIMESTAMPTZ NOT NULL,
     used_at    TIMESTAMPTZ,
     CONSTRAINT pronto_links_user FOREIGN KEY (user_id) REFERENCES pronto_users (id)
 );
+CREATE INDEX IF NOT EXISTS pronto_links_user_id ON pronto_links (user_id);
 
 CREATE TABLE IF NOT EXISTS pronto_backup_codes (
     user_id   BIGINT NOT NULL,

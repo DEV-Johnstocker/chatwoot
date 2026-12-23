@@ -29,7 +29,7 @@ func openTestDB(t *testing.T) *Postgres {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	if _, err := pool.Exec(ctx, "DROP TABLE IF EXISTS kb_chunks, kb_documents, business_profiles, kb_audit, mcp_tokens, oauth_codes, oauth_grants, oauth_clients, team_members, admin_events, web_sources, chatwoot_inboxes, ai_pending_changes, fb_comments, bot_schedules, bot_images, reply_ratings, sales, bot_images_removed, kb_schema_version"); err != nil {
+	if _, err := pool.Exec(ctx, "DROP TABLE IF EXISTS kb_chunks, kb_documents, business_profiles, kb_audit, mcp_tokens, oauth_codes, oauth_grants, oauth_clients, team_members, admin_events, web_sources, chatwoot_inboxes, ai_pending_changes, fb_comments, bot_schedules, bot_images, reply_ratings, sales, bot_images_removed, pronto_backup_codes, pronto_links, pronto_sessions, pronto_user_accounts, pronto_users, kb_schema_version"); err != nil {
 		t.Fatal(err)
 	}
 	p := &Postgres{Pool: pool}
@@ -1489,7 +1489,13 @@ func TestMigrate_V28AddsPlotTablesClosedToAPIRoles(t *testing.T) {
 		t.Fatal(err)
 	}
 	var version, customers, rlsOn int
-	var open bool
+	var open, linkIndex bool
+	if err := db.Pool.QueryRow(ctx, `SELECT to_regclass('pronto_links_user_id') IS NOT NULL`).Scan(&linkIndex); err != nil {
+		t.Fatal(err)
+	}
+	if !linkIndex {
+		t.Error("no index on pronto_links (user_id)")
+	}
 	if err := db.Pool.QueryRow(ctx, `SELECT (SELECT version FROM kb_schema_version),
 		(SELECT count(*) FROM chat_customers),
 		(SELECT count(*) FROM pg_class WHERE relrowsecurity AND relname IN ('plot_projects', 'plots', 'price_proposals', 'plot_events', 'conversation_plots')),
@@ -1552,7 +1558,13 @@ func TestMigrate_V29AddsInventoryTablesClosedToAPIRoles(t *testing.T) {
 		t.Fatal(err)
 	}
 	var version, plotsKept, rlsOn int
-	var open bool
+	var open, linkIndex bool
+	if err := db.Pool.QueryRow(ctx, `SELECT to_regclass('pronto_links_user_id') IS NOT NULL`).Scan(&linkIndex); err != nil {
+		t.Fatal(err)
+	}
+	if !linkIndex {
+		t.Error("no index on pronto_links (user_id)")
+	}
 	if err := db.Pool.QueryRow(ctx, `SELECT (SELECT version FROM kb_schema_version),
 		(SELECT count(*) FROM plots),
 		(SELECT count(*) FROM pg_class WHERE relrowsecurity AND relname IN ('inventory_collections', 'inventory_items', 'inventory_price_proposals', 'inventory_events', 'conversation_items')),
@@ -1623,6 +1635,8 @@ func TestMigrate_V30PeopleTables(t *testing.T) {
 		{"plain link token", code(`INSERT INTO pronto_links (token_hash, user_id, kind, expires_at) SELECT 'plain', id, 'reset', now() FROM pronto_users`), "23514"},
 		{"plain backup code", code(`INSERT INTO pronto_backup_codes (user_id, code_hash) SELECT id, 'plain' FROM pronto_users`), "23514"},
 		{"unknown link kind", code(`INSERT INTO pronto_links (token_hash, user_id, kind, expires_at) SELECT sha256('k'), id, 'magic', now() FROM pronto_users`), "23514"},
+		{"person with no creator", code(`UPDATE pronto_users SET created_by = NULL`), "23502"},
+		{"link with no creator", code(`UPDATE pronto_links SET created_by = NULL`), "23502"},
 		{"delete a person with history", code(`DELETE FROM pronto_users`), "23503"},
 	}
 
@@ -1639,7 +1653,13 @@ func TestMigrate_V30PeopleTables(t *testing.T) {
 		}
 	}
 	var version, people, rlsOn int
-	var open bool
+	var open, linkIndex bool
+	if err := db.Pool.QueryRow(ctx, `SELECT to_regclass('pronto_links_user_id') IS NOT NULL`).Scan(&linkIndex); err != nil {
+		t.Fatal(err)
+	}
+	if !linkIndex {
+		t.Error("no index on pronto_links (user_id)")
+	}
 	if err := db.Pool.QueryRow(ctx, `SELECT (SELECT version FROM kb_schema_version),
 		(SELECT count(*) FROM pronto_users),
 		(SELECT count(*) FROM pg_class WHERE relrowsecurity AND relname IN ('pronto_users', 'pronto_user_accounts', 'pronto_sessions', 'pronto_links', 'pronto_backup_codes')),
