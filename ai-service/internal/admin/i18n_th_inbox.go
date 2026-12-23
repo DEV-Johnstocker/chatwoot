@@ -183,6 +183,7 @@ func init() {
 		"%s takes files up to %s. Nothing was sent.":                                                      "%s รับไฟล์ขนาดไม่เกิน %s ยังไม่ได้ส่งอะไร",
 		"%s takes files up to %s. Choose a smaller one.":                                                  "%s รับไฟล์ขนาดไม่เกิน %s เลือกไฟล์ที่เล็กกว่า",
 		"%s takes at most %s letters in one message, and yours has %s. It was not sent.":                  "%s รับข้อความละไม่เกิน %s ตัวอักษร ข้อความของคุณมี %s ตัวอักษร จึงยังไม่ได้ส่ง",
+		"You are sending several messages at once. This one was not sent. Wait a moment and try again.":   "คุณกำลังส่งหลายข้อความพร้อมกัน ข้อความนี้ยังไม่ได้ส่ง รอสักครู่แล้วลองใหม่",
 		noTemplates: `ข้อความมี "{{" หรือ "{" ที่ติดกับเครื่องหมายเปอร์เซ็นต์ไม่ได้ เว้นวรรคระหว่างสองเครื่องหมายแล้วส่งใหม่ ยังไม่ได้ส่งอะไร`,
 		"This message is much too long. It was not sent.":                                                           "ข้อความนี้ยาวเกินไปมาก จึงยังไม่ได้ส่ง",
 		"Files can have up to %s. Nothing was sent.":                                                                "ไฟล์มีขนาดได้ไม่เกิน %s ยังไม่ได้ส่งอะไร",

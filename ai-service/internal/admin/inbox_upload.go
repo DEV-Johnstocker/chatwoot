@@ -18,6 +18,7 @@ import (
 	"os"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -33,45 +34,71 @@ const (
 	// refused, so that the page can still show it.
 	maxTextPart = 256 << 10
 	maxWordPart = 64
-	// maxDrain is how much of a file that is refused is still taken in: a
-	// browser shows no answer before it has sent everything.
-	maxDrain = 100 << 20
+	// maxDrain is how much of what is refused is still taken in: a small file
+	// comes to its end and the connection lives on. The rest is not read.
+	maxDrain = 1 << 20
+	// maxSendBody is the largest file and everything around it.
+	maxSendBody = inbox.MaxFile + 1<<20
+	// maxStranger is what is taken in from somebody without a session.
+	maxStranger = 256 << 10
 	// uploadTime is how long a phone may take to send a file.
 	uploadTime = 5 * time.Minute
 	// Files being received or passed on. Each is up to inbox.MaxFile on disk.
-	maxUploads    = 6
-	maxOwnUploads = 2
+	maxUploads         = 6
+	maxBusinessUploads = 4
+	maxOwnUploads      = 2
+	// maxOwnSends is how many messages one person may have on their way.
+	maxOwnSends = 3
 
 	emptyFile = "This file is empty. Nothing was sent."
 )
 
-// uploadSlots bounds the files on disk. The zero value is ready.
-type uploadSlots struct {
-	mu  sync.Mutex
-	all int
-	by  map[string]int
+// slots counts what is going on, by names of our choice. The zero value is
+// ready.
+type slots struct {
+	mu    sync.Mutex
+	taken map[string]int
 }
 
-func (s *uploadSlots) start(who string) (done func(), ok bool) {
+// limit is how much may go on under one name.
+type limit struct {
+	name string
+	most int
+}
+
+// start takes a place under every name, or none when one is full. done gives
+// them back, once.
+func (s *slots) start(limits ...limit) (done func(), ok bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.all >= maxUploads || s.by[who] >= maxOwnUploads {
+	if slices.ContainsFunc(limits, func(l limit) bool { return s.taken[l.name] >= l.most }) {
 		return nil, false
 	}
-	if s.by == nil {
-		s.by = map[string]int{}
+	if s.taken == nil {
+		s.taken = map[string]int{}
 	}
-	s.all++
-	s.by[who]++
-	return func() {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		s.all--
-		if s.by[who]--; s.by[who] == 0 {
-			delete(s.by, who)
-		}
-	}, true
+	for _, l := range limits {
+		s.taken[l.name]++
+	}
+	return sync.OnceFunc(func() { s.leave(limits) }), true
 }
+
+func (s *slots) leave(limits []limit) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, l := range limits {
+		if s.taken[l.name]--; s.taken[l.name] == 0 {
+			delete(s.taken, l.name)
+		}
+	}
+}
+
+// uploadLimits are for the files on disk: one business leaves room for others.
+func uploadLimits(who string, acct int64) []limit {
+	return []limit{{"all", maxUploads}, {"business " + strconv.FormatInt(acct, 10), maxBusinessUploads}, {"person " + who, maxOwnUploads}}
+}
+
+func sendLimit(who string) limit { return limit{who, maxOwnSends} }
 
 // posted is what was sent. problem is why it cannot be, in words for T.
 type posted struct {
@@ -82,6 +109,7 @@ type posted struct {
 	hadFile bool // one was chosen, also when it was not received
 	// aboutFile: problem already says what to do about it.
 	aboutFile bool
+	over      bool // the rest is not read
 	seen      []string
 	closers   []func()
 }
@@ -101,8 +129,12 @@ var formIDRE = regexp.MustCompile(`^[A-Z2-7]{26}$`) // rand.Text
 // readSendForm reads the form. status is what a form that this page never sends
 // is answered with, else 0. Nothing is taken for granted: a field that is
 // missing, unknown or there twice could make a note a reply.
-func (h *Handler) readSendForm(w http.ResponseWriter, r *http.Request) (f *posted, status int) {
+//
+// Without keep the message is refused already: only its text is read, to show it
+// again. Nothing is read after a refusal, so the form's text comes before its file.
+func (h *Handler) readSendForm(w http.ResponseWriter, r *http.Request, acct int64, keep bool) (f *posted, status int) {
 	f = &posted{}
+	r.Body = http.MaxBytesReader(w, r.Body, maxSendBody)
 	parts, err := r.MultipartReader()
 	if err != nil {
 		return f, http.StatusUnsupportedMediaType
@@ -110,12 +142,12 @@ func (h *Handler) readSendForm(w http.ResponseWriter, r *http.Request) (f *poste
 	until := http.NewResponseController(w) // not every writer has deadlines; the server's own hold then
 	_ = until.SetReadDeadline(time.Now().Add(uploadTime))
 	_ = until.SetWriteDeadline(time.Now().Add(uploadTime + 2*fileActTime))
-	for {
+	for f.problem == "" && !f.over {
 		part, err := parts.NextRawPart()
 		if errors.Is(err, io.EOF) {
 			break
 		}
-		if err != nil || !h.readPart(f, part, asker(r)) {
+		if err != nil || !h.readPart(f, part, asker(r), acct, keep) {
 			return f, http.StatusBadRequest
 		}
 	}
@@ -125,7 +157,7 @@ func (h *Handler) readSendForm(w http.ResponseWriter, r *http.Request) (f *poste
 	return f, 0
 }
 
-func (h *Handler) readPart(f *posted, part *multipart.Part, who string) bool {
+func (h *Handler) readPart(f *posted, part *multipart.Part, who string, acct int64, keep bool) bool {
 	name := part.FormName()
 	if slices.Contains(f.seen, name) || slices.Contains(f.seen, "file") { // the file is the last one
 		return false
@@ -143,7 +175,12 @@ func (h *Handler) readPart(f *posted, part *multipart.Part, who string) bool {
 	case "text":
 		return f.readText(part)
 	case "file":
-		h.readFile(f, part, who)
+		if f.hadFile = part.FileName() != ""; keep {
+			h.readFile(f, part, who, acct)
+		} else {
+			f.over = true
+			drain(part)
+		}
 		return true
 	}
 	return false
@@ -180,13 +217,12 @@ func (f *posted) readText(part io.Reader) bool {
 
 // readFile keeps the file for as long as the request lasts. A box without a
 // file chosen sends a part without a name.
-func (h *Handler) readFile(f *posted, part *multipart.Part, who string) {
+func (h *Handler) readFile(f *posted, part *multipart.Part, who string, acct int64) {
 	defer drain(part)
 	if part.FileName() == "" {
 		return
 	}
-	f.hadFile = true
-	done, ok := h.Inbox.uploads.start(who)
+	done, ok := h.Inbox.uploads.start(uploadLimits(who, acct)...)
 	if !ok {
 		f.refuse(http.StatusServiceUnavailable, "Other files are being sent right now. Nothing was sent. Try again in a moment.")
 		return

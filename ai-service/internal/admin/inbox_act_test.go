@@ -2,6 +2,7 @@ package admin
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -949,27 +950,143 @@ func TestSend_AnUploadThatBreaksOffSendsNothing(t *testing.T) {
 	}
 }
 
-func TestUploadSlots(t *testing.T) {
+func TestSlots(t *testing.T) {
 	// Arrange
-	var s uploadSlots
+	var s slots
 	var ends []func()
-	start := func(who string) bool {
-		end, ok := s.start(who)
+	start := func(who string, acct int64) bool {
+		end, ok := s.start(uploadLimits(who, acct)...)
 		if ok {
 			ends = append(ends, end)
 		}
 		return ok
 	}
 
-	// Act
-	own := []bool{start("a"), start("a"), start("a")}
-	all := []bool{start("b"), start("b"), start("c"), start("c"), start("d")}
+	// Act: one person, one business, everybody.
+	own := []bool{start("a", 3), start("a", 3), start("a", 3)}
+	business := []bool{start("b", 3), start("b", 3), start("c", 3)}
+	all := []bool{start("d", 4), start("d", 4), start("e", 5)}
 	for _, end := range ends {
 		end()
 	}
 
 	// Assert
-	if !slices.Equal(own, []bool{true, true, false}) || !slices.Equal(all, []bool{true, true, true, true, false}) || !start("a") || len(s.by) != 1 {
-		t.Fatalf("own %v, all %v, left %v", own, all, s.by)
+	if !slices.Equal(own, []bool{true, true, false}) || !slices.Equal(business, []bool{true, true, false}) ||
+		!slices.Equal(all, []bool{true, true, false}) || !start("a", 3) || len(s.taken) != 3 {
+		t.Fatalf("own %v, business %v, all %v, left %v", own, business, all, s.taken)
+	}
+}
+
+// counted is a body that says how much of it was read.
+type counted struct {
+	io.Reader
+	n int
+}
+
+func (c *counted) Read(p []byte) (int, error) {
+	n, err := c.Reader.Read(p)
+	c.n += n
+	return n, err
+}
+
+// Whoever may not send anyway does not get to fill the disk or the line first.
+func TestSend_ARefusedUploadIsNotReadToItsEnd(t *testing.T) {
+	const most = 2 << 20
+	whoIs := func(p *peopletest.Person) string {
+		return asker(withPerson(httptest.NewRequest(http.MethodGet, "/", nil), p.Person))
+	}
+	hold := func(in *slots, n int, limits ...limit) {
+		for range n {
+			if _, ok := in.start(limits...); !ok {
+				t.Fatal("no place to hold")
+			}
+		}
+	}
+	for name, c := range map[string]struct {
+		prepare func(e *actEnv, p *peopletest.Person)
+		text    string
+		code    int
+		words   string
+	}{
+		"too often": {func(e *actEnv, p *peopletest.Person) {
+			for range maxActs {
+				e.h.Inbox.acts.Allow(whoIs(p), maxActs)
+			}
+		}, "", 429, "You did very much in a short while."},
+		"many at once": {func(e *actEnv, p *peopletest.Person) {
+			hold(&e.h.Inbox.sending, maxOwnSends, sendLimit(whoIs(p)))
+		}, "", 429, "You are sending several messages at once. This one was not sent. Wait a moment and try again."},
+		"no name": {func(_ *actEnv, p *peopletest.Person) { p.Name = "" }, "", 422, "Say who you are first. Nothing was sent."},
+		"no place for a file": {func(e *actEnv, p *peopletest.Person) {
+			hold(&e.h.Inbox.uploads, maxOwnUploads, uploadLimits(whoIs(p), 3)...)
+		}, "", 503, "Other files are being sent right now."},
+		"no writing here":  {func(e *actEnv, _ *peopletest.Person) { e.h.ChatUsers = nil }, "", 403, "Writing in chats is not set up yet."},
+		"a book as a text": {func(*actEnv, *peopletest.Person) {}, strings.Repeat("a", 20<<20), 413, "This message is much too long."},
+	} {
+		// Arrange
+		t.Setenv("TMPDIR", t.TempDir())
+		e := newActEnv(t)
+		e.mine(41)
+		p := e.writer(people.RoleOwner)
+		c.prepare(e, p)
+		typed := cmp.Or(c.text, "my words")
+		r := sendForm(41, &formFile{"a.bin", "", strings.Repeat("x", 20<<20)}, message("reply", typed)...)
+		body := &counted{Reader: r.Body}
+		r.Body = io.NopCloser(body)
+
+		// Act
+		rec := e.open(t, p, r)
+
+		// Assert
+		if rec.Code != c.code || body.n > most || len(e.took()) != 0 {
+			t.Errorf("%s: %d, read %d bytes, sent %d", name, rec.Code, body.n, len(e.took()))
+		}
+		if c.text == "" && !strings.Contains(text(rec), "my words</textarea>") {
+			t.Errorf("%s: the text is gone", name)
+		}
+		wantWords(t, rec, c.words)
+	}
+}
+
+// One file is all a form has: the whole body has an end.
+func TestSend_TheWholeBodyHasAnEnd(t *testing.T) {
+	// Arrange
+	e := newActEnv(t)
+	e.mine(41)
+	r := sendForm(41, &formFile{"a.bin", "", strings.Repeat("x", 60<<20)}, message("reply", "big")...)
+	body := &counted{Reader: r.Body}
+	r.Body = io.NopCloser(body)
+
+	// Act
+	rec := e.open(t, e.writer(people.RoleOwner), r)
+
+	// Assert
+	if rec.Code != http.StatusRequestEntityTooLarge || body.n > inbox.MaxFile+maxTextPart+maxDrain+1<<20 || len(e.took()) != 0 {
+		t.Fatalf("%d, read %d", rec.Code, body.n)
+	}
+}
+
+// Somebody without a session gets no more than a small form's worth.
+func TestSignInAgain_ReadsLittleOfAStranger(t *testing.T) {
+	for name, c := range map[string]struct {
+		cookie   bool
+		from, to int
+	}{"a stranger": {false, 0, 256<<10 + 64<<10}, "somebody whose session ended": {true, 20 << 20, 27 << 20}} {
+		// Arrange
+		e := newActEnv(t)
+		r := sendForm(41, &formFile{"a.bin", "", strings.Repeat("x", 20<<20)}, message("reply", "x")...)
+		body := &counted{Reader: r.Body}
+		r.Body = io.NopCloser(body)
+		if c.cookie {
+			r.AddCookie(&http.Cookie{Name: sessionCookieName, Value: "ended"})
+		}
+
+		// Act
+		rec := serve(e.app, r)
+
+		// Assert
+		if rec.Code != http.StatusSeeOther || body.n < c.from || body.n > c.to || len(e.took()) != 0 {
+			t.Errorf("%s: %d, read %d", name, rec.Code, body.n)
+		}
 	}
 }

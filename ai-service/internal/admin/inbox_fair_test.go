@@ -203,7 +203,7 @@ func TestSend_SaysThatTheFileIsGone(t *testing.T) {
 		"refused without one":    {nil, func(e *actEnv) { e.answer = 422 }, false},
 		"nobody knows":           {pdf, func(e *actEnv) { e.answer = -1 }, true},
 		"a colleague has it":     {pdf, func(e *actEnv) { e.set(41, func(c *inbox.Chat) { c.AssigneeID, c.Assignee = 70, "Nok" }) }, true},
-		"other files on the way": {pdf, func(e *actEnv) { e.h.Inbox.uploads.all = maxUploads }, true},
+		"other files on the way": {pdf, func(e *actEnv) { e.h.Inbox.uploads.taken = map[string]int{"all": maxUploads} }, true},
 		"an empty file":          {&formFile{"plan.pdf", "application/pdf", ""}, func(*actEnv) {}, false},
 		"a kind it does not take": {pdf, func(e *actEnv) {
 			e.answer, e.said = 422, `{"error":"Validation failed: Attachments file type not supported"}`

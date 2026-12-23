@@ -248,26 +248,38 @@ func (h *Handler) nameSelf(w http.ResponseWriter, r *http.Request) {
 
 var messageEvents = map[desk.Kind]string{desk.Reply: "chat reply sent", desk.Note: "chat note added"}
 
+// maySend is what can be said before the message is read, so that nobody sends a
+// large file for nothing. done ends the place that a message on its way takes.
+func (h *Handler) maySend(r *http.Request) (say inboxSay, done func()) {
+	none := func() {}
+	if say, ok := h.allowed(r); !ok {
+		return say, none
+	}
+	if p, _ := personOf(r); p.Name == "" {
+		return inboxSay{Status: http.StatusUnprocessableEntity, Error: tr(langOf(r), "Say who you are first. Nothing was sent.")}, none
+	}
+	done, ok := h.Inbox.sending.start(sendLimit(asker(r)))
+	if !ok {
+		return inboxSay{Status: http.StatusTooManyRequests, Error: tr(langOf(r), "You are sending several messages at once. This one was not sent. Wait a moment and try again.")}, none
+	}
+	return inboxSay{}, done
+}
+
 func (h *Handler) sendMessage(w http.ResponseWriter, r *http.Request) {
 	a, ok := h.asked(w, r)
 	if !ok {
 		return
 	}
-	form, status := h.readSendForm(w, r)
+	say, done := h.maySend(r)
+	defer done()
+	form, status := h.readSendForm(w, r, a.acct, say.Error == "")
 	defer form.close()
 	if status != 0 {
 		http.Error(w, "invalid form", status)
 		return
 	}
-	lang := langOf(r)
-	say, ok := h.allowed(r)
-	p, _ := personOf(r)
-	switch {
-	case !ok:
-	case form.problem != "":
-		say = inboxSay{Status: form.status, Error: tr(lang, form.problem, form.args...)}
-	case p.Name == "":
-		say = inboxSay{Status: http.StatusUnprocessableEntity, Error: tr(lang, "Say who you are first. Nothing was sent.")}
+	if say.Error == "" && form.problem != "" {
+		say = inboxSay{Status: form.status, Error: tr(langOf(r), form.problem, form.args...)}
 	}
 	say.Kind, say.Text = form.Kind, form.Text
 	say.FileGone = form.hadFile && !form.aboutFile
@@ -283,17 +295,17 @@ func (h *Handler) sendMessage(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	err := h.Inbox.Desk.Send(ctx, h.who(r, a), a.chat, form.Message)
 	h.Inbox.Chats.Forget(a.acct, a.chat)
-	done := string(form.Kind)
+	how := string(form.Kind)
 	switch {
 	case errors.Is(err, desk.ErrAlready):
-		done += "-again"
+		how += "-again"
 	case err != nil:
 		h.notDone(w, r, a, messageEvents[form.Kind], err, say)
 		return
 	default:
 		h.record(r, a.acct, messageEvents[form.Kind], chatName(a), nil)
 	}
-	http.Redirect(w, r, a.link(a.chatPath(a.chat), "done", done), http.StatusSeeOther)
+	http.Redirect(w, r, a.link(a.chatPath(a.chat), "done", how), http.StatusSeeOther)
 }
 
 // notDone shows the chat as it is now with what went wrong.
@@ -423,9 +435,19 @@ func signInAgain(w http.ResponseWriter, r *http.Request) {
 	to := signInPath
 	if r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, inboxPath+"/") {
 		to += "?why=unsent"
-		drain(io.LimitReader(r.Body, inbox.MaxFile+1<<20)) // or the browser reports a broken connection instead
+		takeIn(r)
 	}
 	http.Redirect(w, r, to, http.StatusSeeOther)
+}
+
+// takeIn reads what is still coming, or the browser would report a broken
+// connection instead of our answer. Somebody without a session gets less of it.
+func takeIn(r *http.Request) {
+	most := int64(maxStranger)
+	if _, err := r.Cookie(sessionCookieName); err == nil {
+		most = maxSendBody
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(r.Body, most))
 }
 
 // inboxDone are the words for ?done=, after an action.
