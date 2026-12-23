@@ -32,6 +32,9 @@ type Store struct {
 	EmailReads int   // calls to ByEmail
 	Ended      int   // calls to EndSession
 	NoBackup   error // SaveBackupCodes fails with it
+	EmailErr   error // ByEmail fails with it
+	SessionErr error // Session fails with it
+	EndErr     error // EndSession fails with it
 }
 
 type Person struct {
@@ -98,6 +101,9 @@ func (m *Store) ByEmail(_ context.Context, email string) (people.Person, string,
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.EmailReads++
+	if m.EmailErr != nil {
+		return people.Person{}, "", m.EmailErr
+	}
 	p := m.byEmail(email)
 	switch {
 	case p == nil:
@@ -123,6 +129,9 @@ func (m *Store) NewSession(_ context.Context, id int64, password string, hash [3
 func (m *Store) Session(_ context.Context, hash [32]byte, _ time.Time) (people.Session, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.SessionErr != nil {
+		return people.Session{}, m.SessionErr
+	}
 	s := m.Sessions[hash]
 	if s == nil {
 		return people.Session{}, people.ErrNotFound
@@ -146,6 +155,9 @@ func (m *Store) UpgradeSession(_ context.Context, old, fresh [32]byte, _ time.Ti
 func (m *Store) EndSession(_ context.Context, hash [32]byte) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.EndErr != nil {
+		return m.EndErr
+	}
 	m.Ended++
 	delete(m.Sessions, hash)
 	return nil

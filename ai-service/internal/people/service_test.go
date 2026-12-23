@@ -376,7 +376,7 @@ func TestCode_TwentyWrongAnHour(t *testing.T) {
 	_, errOther := f.Code(ctx, f.signedIn(t, "other@example.com", SideTeam).Token, f.appCode(other))
 
 	// Assert
-	if !errors.Is(errApp, ErrTooManyCodes) || !errors.Is(errBackup, ErrTooManyCodes) || errOther != nil {
+	if !errors.Is(errApp, ErrHourlyCodes) || !errors.Is(errBackup, ErrHourlyCodes) || errors.Is(errApp, ErrTooManyCodes) || errOther != nil {
 		t.Fatalf("app=%v backup=%v other person=%v", errApp, errBackup, errOther)
 	}
 	if f.db.TOTPReads != reads+1 || p.Step != step || p.Backup[HashBackupCode(codes[0])] || f.db.Sessions[HashToken(token)].CodeOK {
@@ -559,7 +559,7 @@ func TestCodeSetup_Limits(t *testing.T) {
 	if !errors.Is(last[3], ErrBadCode) || !errors.Is(last[4], ErrTooManyCodes) || f.db.Ended != 4 {
 		t.Fatalf("fourth=%v fifth=%v ended=%d", last[3], last[4], f.db.Ended)
 	}
-	if !errors.Is(errRight, ErrTooManyCodes) || p.HasCode {
+	if !errors.Is(errRight, ErrHourlyCodes) || p.HasCode {
 		t.Fatalf("beyond the limit: %v", errRight)
 	}
 }

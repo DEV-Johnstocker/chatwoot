@@ -14,7 +14,8 @@
   .auth .note { max-width: 400px; margin: 0; text-align: center; }
   .auth .secret { font: 600 1.1rem/1.6 ui-monospace, Menlo, monospace; overflow-wrap: anywhere; margin: 0; }
   .auth .codes { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; text-align: center; }
-  .auth form.lang button { width: auto; margin: 0; }
+  .auth form.lang button { width: auto; margin: 0; min-height: 44px; }
+  .auth .key-label { font-weight: 600; font-size: .9rem; margin: 14px 0 6px; }
 </style>
 <title>{{template "signin-title" .}} · Pronto</title>
 </head>
@@ -25,6 +26,7 @@
     <h1>{{template "signin-title" .}}</h1>
     {{if .Error}}<div class="alert err" role="alert" id="error">{{template "signin-error" .Error}}</div>{{end}}
     {{if eq .Notice "codes"}}<div class="alert err" role="alert">{{T "Too many wrong codes. Sign in again."}}</div>{{end}}
+    {{if eq .Notice "hour"}}<div class="alert err" role="alert">{{T "Too many wrong codes. Try again in an hour."}}</div>{{end}}
     {{if eq .Notice "password"}}<div class="alert ok" role="status">{{T "Password saved. Sign in with it."}}</div>{{end}}
     {{if eq .Notice "sent"}}<div class="alert ok" role="status">{{T "If this email has an account, we sent a link. It works for 1 hour."}}</div>{{end}}
 
@@ -37,7 +39,7 @@
       <button type="submit" class="primary">{{T "Sign in"}}</button>
     </form>
     <p class="alt"><a href="/admin/forgot">{{T "Forgot your password?"}}</a></p>
-    {{if .Team}}<p class="alt"><a href="/admin?basic=1">{{T "Use the shared admin password"}}</a></p>{{end}}
+    {{if .Shared}}<p class="alt"><a href="/admin?basic=1">{{T "Use the shared admin password"}}</a></p>{{end}}
     {{end}}
 
     {{if eq .Step "code"}}
@@ -59,7 +61,7 @@
 
     {{if and (eq .Step "setup") .Secret}}
     <p class="field-hint">{{T "Add Pronto to an authenticator app: open the link on this device, or type the key into the app."}}</p>
-    <label>{{T "Key"}}</label>
+    <p class="key-label">{{T "Key"}}</p>
     <p class="secret">{{.Secret}}</p>
     <a class="btn" href="{{.AppLink}}">{{T "Open in authenticator app"}}</a>
     <form method="post" action="/admin/signin/setup">
@@ -75,6 +77,12 @@
     <p class="field-hint">{{T "If you lose your phone, one of these signs you in instead. Each works once. They are not shown again."}}</p>
     <ul class="codes secret">{{range .Codes}}<li>{{.}}</li>{{end}}</ul>
     <a class="btn primary" href="{{.Home}}">{{T "Continue"}}</a>
+    {{end}}
+
+    {{if eq .Step "signout"}}
+    <form method="post" action="/admin/signout">
+      <button type="submit" class="primary">{{T "Sign out"}}</button>
+    </form>
     {{end}}
 
     {{if eq .Step "welcome"}}
@@ -123,6 +131,6 @@
 </body>
 </html>
 
-{{define "signin-title"}}{{if eq .Step "signin"}}{{T "Sign in"}}{{else if eq .Step "code"}}{{T "Enter your code"}}{{else if eq .Step "setup"}}{{T "Set up your one-time code"}}{{else if eq .Step "codes"}}{{T "Save your backup codes"}}{{else if eq .Step "forgot"}}{{T "Reset your password"}}{{else}}{{T "Set your password"}}{{end}}{{end}}
+{{define "signin-title"}}{{if eq .Step "signin"}}{{T "Sign in"}}{{else if eq .Step "code"}}{{T "Enter your code"}}{{else if eq .Step "setup"}}{{T "Set up your one-time code"}}{{else if eq .Step "codes"}}{{T "Save your backup codes"}}{{else if eq .Step "forgot"}}{{T "Reset your password"}}{{else if eq .Step "signout"}}{{T "Sign out"}}{{else}}{{T "Set your password"}}{{end}}{{end}}
 
 {{define "signin-error"}}{{if eq . "bad"}}{{T "Email or password is wrong."}}{{else if eq . "code"}}{{T "That code is not right."}}{{else if eq . "password"}}{{T "Use 12 to 128 characters."}}{{else if eq . "limit"}}{{T "Too many tries. Wait a few minutes and try again."}}{{else if eq . "busy"}}{{T "Busy right now. Try again in a moment."}}{{else}}{{T "Something went wrong. Try again in a moment."}}{{end}}{{end}}

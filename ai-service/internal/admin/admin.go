@@ -3,8 +3,9 @@
 // profile, all applied without restarting ai-service.
 //
 // Security: people sign in as themselves (signin.go) when People is set; HTTP
-// Basic Auth (RFC 7617) with ADMIN_PASSWORD, constant-time compare; cross-origin form posts are rejected (net/http CrossOriginProtection);
-// API keys are write-only (only the last 4 characters are ever rendered).
+// Basic Auth (RFC 7617) with ADMIN_PASSWORD, constant-time compare; cross-origin
+// form posts are rejected (net/http CrossOriginProtection); API keys are
+// write-only (only the last 4 characters are ever rendered).
 // Serve it over HTTPS outside localhost.
 package admin
 
@@ -612,8 +613,10 @@ func (h *Handler) isOwner(email string) bool {
 //
 // A person verified by Access who is not an owner is refused, or with People
 // set may go on only with their own session: never with the shared password.
-// With People set, a browser opening a page is sent to sign in instead of being
-// asked for the shared password; /admin?basic=1 still asks for it.
+// With People set, a browser opening a page or posting a form without a password
+// is sent to sign in: a password prompt after a post would collect the person's
+// own password. /admin?basic=1 still asks for the shared one. A session that
+// cannot be read admits nobody.
 func (h *Handler) requireAuth(next http.Handler) http.Handler {
 	want := sha256.Sum256([]byte(h.Password))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -639,7 +642,11 @@ func (h *Handler) requireAuth(next http.Handler) http.Handler {
 		}
 		user, pass, ok := r.BasicAuth()
 		if h.People != nil {
-			sess, signedIn := h.sessionFor(r, people.SideTeam)
+			sess, signedIn, err := h.sessionFor(r, people.SideTeam)
+			if err != nil {
+				unreadable(w)
+				return
+			}
 			asksPassword := r.Method == http.MethodGet && r.URL.Path == "/admin" && r.URL.Query().Get("basic") == "1"
 			switch {
 			case signedIn && sess.CodeOK:
@@ -649,7 +656,7 @@ func (h *Handler) requireAuth(next http.Handler) http.Handler {
 				h.Logger.Warn("admin: signed-in person is not an owner", "remote_addr", r.RemoteAddr)
 				http.Redirect(w, r, signInPath, http.StatusSeeOther)
 				return
-			case !asksPassword && opensPage(r):
+			case !asksPassword && (opensPage(r) || postsWithoutPassword(r)):
 				to := signInPath
 				if signedIn {
 					to = codeStepPath(sess.Person)
@@ -661,7 +668,7 @@ func (h *Handler) requireAuth(next http.Handler) http.Handler {
 		// Each attempt is reserved before the password is compared, under the
 		// limiter's lock, so parallel guesses cannot pass the limit. A right
 		// password gives the attempt back.
-		var done func(good bool)
+		var done func(attempt)
 		if ok {
 			var retry int
 			if done, retry = h.reserveLogin(ratelimit.PrefixKey(ratelimit.ClientIP(r))); done == nil {
@@ -672,8 +679,12 @@ func (h *Handler) requireAuth(next http.Handler) http.Handler {
 		}
 		got := sha256.Sum256([]byte(pass))
 		good := ok && user == Username && subtle.ConstantTimeCompare(got[:], want[:]) == 1
-		if done != nil {
-			done(good)
+		switch {
+		case done == nil:
+		case good:
+			done(attemptRight)
+		default:
+			done(attemptWrong)
 		}
 		if !good {
 			if ok {
@@ -692,16 +703,29 @@ func opensPage(r *http.Request) bool {
 	return r.Method == http.MethodGet && r.Header.Get("Authorization") == "" && strings.Contains(r.Header.Get("Accept"), "text/html")
 }
 
+// postsWithoutPassword reports a form sent with no password offered.
+func postsWithoutPassword(r *http.Request) bool {
+	return r.Method == http.MethodPost && r.Header.Get("Authorization") == ""
+}
+
+// attempt is how one reserved sign-in try ended.
+type attempt int
+
+const (
+	attemptWrong     attempt = iota // the password was wrong: it stays counted
+	attemptRight                    // given back, and the address is remembered
+	attemptUnchecked                // no password was checked: given back only
+)
+
 // reserveLogin takes one password attempt for the address key before the
-// password is compared. done reports the outcome: a right password gives
-// the attempts back and remembers the address. done is nil when the attempt
-// is refused; retry is then the Retry-After in seconds.
+// password is compared. done reports the outcome (see attempt). done is nil
+// when the attempt is refused; retry is then the Retry-After in seconds.
 //
 // When the per-address table is full (an attacker filled it with other
 // addresses), the address is not tracked: its password is still checked,
 // so the owner gets in, and a wrong one is bounded by the all-address cap
 // below, which is one key and always tracked.
-func (h *loginLimiter) reserveLogin(key string) (done func(good bool), retry int) {
+func (h *loginLimiter) reserveLogin(key string) (done func(attempt), retry int) {
 	h.setPeriods()
 	undoIP, err := h.loginFails.Reserve(key, loginMaxFails)
 	tracked := err == nil
@@ -721,15 +745,17 @@ func (h *loginLimiter) reserveLogin(key string) (done func(good bool), retry int
 			return nil, int(time.Minute.Seconds())
 		}
 	}
-	return func(good bool) {
-		if !good {
+	return func(outcome attempt) {
+		if outcome == attemptWrong {
 			return
 		}
 		undoIP()
 		if undoAll != nil {
 			undoAll()
 		}
-		h.rememberGood(key)
+		if outcome == attemptRight {
+			h.rememberGood(key)
+		}
 	}, 0
 }
 

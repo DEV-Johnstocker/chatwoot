@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/cfaccess"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/people"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/ratelimit"
 )
@@ -58,20 +59,27 @@ func withPerson(r *http.Request, p people.Person) *http.Request {
 }
 
 // sessionFor is the request's session, when it belongs on this side. It may
-// still be waiting for its code.
-func (h *Handler) sessionFor(r *http.Request, side people.Side) (people.Session, bool) {
+// still be waiting for its code. An error means it could not be read, which is
+// not the same as there being none: the cookie must be kept.
+func (h *Handler) sessionFor(r *http.Request, side people.Side) (people.Session, bool, error) {
 	c, err := r.Cookie(sessionCookieName)
 	if err != nil {
-		return people.Session{}, false
+		return people.Session{}, false, nil
 	}
 	sess, err := h.People.Store.Session(r.Context(), people.HashToken(c.Value), time.Now())
-	if err != nil {
-		if !errors.Is(err, people.ErrNotFound) {
-			h.Logger.Error("admin: session not read", "error", err)
-		}
-		return people.Session{}, false
+	switch {
+	case errors.Is(err, people.ErrNotFound):
+		return people.Session{}, false, nil
+	case err != nil:
+		h.Logger.Error("admin: session not read", "error", err)
+		return people.Session{}, false, err
 	}
-	return sess, side.Admits(sess.Person.Role)
+	return sess, side.Admits(sess.Person.Role), nil
+}
+
+// unreadable answers a request whose session could not be read.
+func unreadable(w http.ResponseWriter) {
+	http.Error(w, "your sign-in could not be checked; try again in a moment", http.StatusInternalServerError)
 }
 
 // requirePerson admits only a finished personal session of this side. It does
@@ -79,8 +87,10 @@ func (h *Handler) sessionFor(r *http.Request, side people.Side) (people.Session,
 // caller does.
 func (h *Handler) requirePerson(side people.Side, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		sess, ok := h.sessionFor(r, side)
+		sess, ok, err := h.sessionFor(r, side)
 		switch {
+		case err != nil:
+			unreadable(w)
 		case !ok:
 			http.Redirect(w, r, signInPath, http.StatusSeeOther)
 		case !sess.CodeOK:
@@ -121,6 +131,8 @@ type signInPages struct {
 type signInView struct {
 	Step string // which page
 	Team bool
+	// Shared offers the shared admin password.
+	Shared bool
 	// Error and Notice name a message; the template words it.
 	Error, Notice string
 	Email         string
@@ -156,7 +168,19 @@ func (h *Handler) signInRoutes(mux *http.ServeMux, side people.Side) {
 
 func (s *signInPages) render(w http.ResponseWriter, r *http.Request, status int, v signInView) {
 	v.Team = s.side == people.SideTeam
+	v.Shared = v.Team && !s.outsider(r)
 	s.h.renderPage(w, r, status, "signin.html", v)
+}
+
+// outsider reports a person verified by Cloudflare Access who is not an owner:
+// the shared password is not for them (requireAuth).
+func (s *signInPages) outsider(r *http.Request) bool {
+	tok := r.Header.Get(cfaccess.Header)
+	if s.h.AdminAccess == nil || tok == "" {
+		return false
+	}
+	id, err := s.h.AdminAccess.Verify(r.Context(), tok)
+	return err == nil && !s.h.isOwner(id.Email)
 }
 
 // home is where a signed-in person of this side starts.
@@ -207,11 +231,16 @@ func (s *signInPages) signInView() signInView {
 }
 
 func (s *signInPages) showSignIn(w http.ResponseWriter, r *http.Request) {
-	if sess, ok := s.h.sessionFor(r, s.side); ok && sess.CodeOK {
+	v := s.signInView()
+	sess, ok, err := s.h.sessionFor(r, s.side)
+	switch {
+	case err != nil:
+		s.failed(w, r, v, err)
+		return
+	case ok && sess.CodeOK:
 		http.Redirect(w, r, s.home(), http.StatusSeeOther)
 		return
 	}
-	v := s.signInView()
 	v.Notice = r.URL.Query().Get("why")
 	s.render(w, r, http.StatusOK, v)
 }
@@ -231,7 +260,15 @@ func (s *signInPages) signIn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	res, err := s.h.People.SignIn(r.Context(), v.Email, r.PostForm.Get("password"), s.side)
-	done(err == nil)
+	// Only a password that was checked and found wrong costs a try.
+	switch {
+	case err == nil:
+		done(attemptRight)
+	case errors.Is(err, people.ErrBadSignIn):
+		done(attemptWrong)
+	default:
+		done(attemptUnchecked)
+	}
 	switch {
 	case errors.Is(err, people.ErrBadSignIn):
 		s.h.Logger.Warn("admin: sign-in refused", "remote_addr", r.RemoteAddr)
@@ -258,8 +295,10 @@ func (s *signInPages) signIn(w http.ResponseWriter, r *http.Request) {
 // waiting is the session on a code page. Anyone else is sent on their way and
 // ok is false.
 func (s *signInPages) waiting(w http.ResponseWriter, r *http.Request, path string) (token string, ok bool) {
-	sess, signedIn := s.h.sessionFor(r, s.side)
+	sess, signedIn, err := s.h.sessionFor(r, s.side)
 	switch {
+	case err != nil:
+		s.failed(w, r, signInView{Step: "code"}, err)
 	case !signedIn:
 		s.toSignIn(w, r, "")
 	case sess.CodeOK:
@@ -280,6 +319,8 @@ func (s *signInPages) codeFailed(w http.ResponseWriter, r *http.Request, v signI
 		s.toSignIn(w, r, "")
 	case errors.Is(err, people.ErrTooManyCodes):
 		s.toSignIn(w, r, "codes")
+	case errors.Is(err, people.ErrHourlyCodes):
+		s.toSignIn(w, r, "hour")
 	case errors.Is(err, people.ErrCodeAlreadySet):
 		http.Redirect(w, r, "/admin/signin/code", http.StatusSeeOther)
 	case errors.Is(err, people.ErrBadCode):
@@ -450,8 +491,11 @@ func (s *signInPages) forgot(w http.ResponseWriter, r *http.Request) {
 
 func (s *signInPages) signOut(w http.ResponseWriter, r *http.Request) {
 	if c, err := r.Cookie(sessionCookieName); err == nil {
-		if err := s.h.People.Store.EndSession(r.Context(), people.HashToken(c.Value)); err != nil {
-			s.h.Logger.Error("admin: session not ended", "error", err)
+		// The cookie stays while the session may live on, to try again with.
+		err := s.h.People.Store.EndSession(r.Context(), people.HashToken(c.Value))
+		if err != nil && !errors.Is(err, people.ErrNotFound) {
+			s.failed(w, r, signInView{Step: "signout"}, err)
+			return
 		}
 	}
 	s.toSignIn(w, r, "")

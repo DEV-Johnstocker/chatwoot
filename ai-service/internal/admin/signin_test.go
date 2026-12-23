@@ -3,6 +3,7 @@ package admin
 import (
 	"context"
 	"encoding/base32"
+	"errors"
 	"html"
 	"net/http"
 	"net/http/httptest"
@@ -285,17 +286,51 @@ func TestSignIn_Busy(t *testing.T) {
 	cancel()
 
 	// Act: a free turn and an ended request are both ready, so either may be
-	// taken; ask until it is the second.
-	var rec *httptest.ResponseRecorder
-	for range 40 {
+	// taken; ask until more were busy than one address may get wrong.
+	busy := 0
+	var rec, last *httptest.ResponseRecorder
+	for i := 0; i < 200 && busy <= loginMaxFails; i++ {
 		rec = e.do(from(submit("/admin/signin", "email", "team@example.com", "password", personPW).WithContext(ctx), "192.0.2.9:1000"))
-		if rec.Code != http.StatusSeeOther {
-			break
+		switch rec.Code {
+		case http.StatusServiceUnavailable:
+			busy, last = busy+1, rec
+		case http.StatusSeeOther:
+		default:
+			t.Fatalf("request %d: %d after %d busy", i+1, rec.Code, busy)
 		}
 	}
 
 	// Assert
-	wantText(t, rec, http.StatusServiceUnavailable, "Busy right now. Try again in a moment.")
+	if busy <= loginMaxFails {
+		t.Fatalf("only %d busy answers", busy)
+	}
+	wantText(t, last, http.StatusServiceUnavailable, "Busy right now. Try again in a moment.")
+}
+
+func TestSignIn_DatabaseErrorDoesNotCost(t *testing.T) {
+	// Arrange
+	e := newSignInEnv(t)
+	e.enrolled("team@example.com")
+	right := func() *http.Request {
+		return from(submit("/admin/signin", "email", "team@example.com", "password", personPW), "192.0.2.9:1000")
+	}
+	e.db.EmailErr = errors.New("database gone")
+	for i := range loginMaxFails + 1 {
+		if rec := e.do(right()); rec.Code != http.StatusInternalServerError {
+			t.Fatalf("try %d: %d", i+1, rec.Code)
+		}
+	}
+	remembered := e.h.knownGood("192.0.2.9")
+	e.db.EmailErr = nil
+
+	// Act
+	rec := e.do(right())
+
+	// Assert: nothing was counted, and no address became a trusted one.
+	wantRedirect(t, rec, "/admin/signin/code")
+	if remembered {
+		t.Fatal("an unchecked password made the address trusted")
+	}
 }
 
 func TestSignIn_CodeStep(t *testing.T) {
@@ -396,9 +431,8 @@ func TestAdmin_SessionWithoutCodeIsRefused(t *testing.T) {
 	token := e.session(t, p, false)
 	newP := e.person("new@example.com", people.RoleTeam)
 	newToken := e.session(t, newP, false)
-	change := signed(post(baseForm()), token)
+	change := signed(post(changedForm()), token)
 	change.Header.Del("Authorization")
-	change.Form = nil
 	before := e.store.Get()
 
 	// Act
@@ -414,8 +448,9 @@ func TestAdmin_SessionWithoutCodeIsRefused(t *testing.T) {
 	// Assert
 	wantRedirect(t, pageRec, "/admin/signin/code")
 	wantRedirect(t, newRec, "/admin/signin/setup")
-	if postRec.Code != http.StatusUnauthorized || e.store.Get() != before {
-		t.Fatalf("post: %d", postRec.Code)
+	wantRedirect(t, postRec, "/admin/signin/code")
+	if e.store.Get() != before {
+		t.Fatal("a session without its code saved settings")
 	}
 	if setupPage.Code != http.StatusOK || codePage.Code != http.StatusOK {
 		t.Fatalf("setup=%d code=%d", setupPage.Code, codePage.Code)
@@ -431,7 +466,7 @@ func TestAdmin_ClientSessionRefused(t *testing.T) {
 	// Arrange
 	e := newSignInEnv(t)
 	token := e.session(t, e.person("owner@example.com", people.RoleOwner), true)
-	change := signed(post(baseForm()), token)
+	change := signed(post(changedForm()), token)
 	change.Header.Del("Authorization")
 	before := e.store.Get()
 
@@ -443,8 +478,9 @@ func TestAdmin_ClientSessionRefused(t *testing.T) {
 	// Assert
 	wantRedirect(t, rec, "/admin/signin")
 	wantRedirect(t, code, "/admin/signin")
-	if changed.Code != http.StatusUnauthorized || e.store.Get() != before {
-		t.Fatalf("post: %d", changed.Code)
+	wantRedirect(t, changed, "/admin/signin")
+	if e.store.Get() != before {
+		t.Fatal("a client session saved settings")
 	}
 }
 
@@ -559,11 +595,9 @@ func TestAdmin_AccessNonOwnerNeedsOwnSession(t *testing.T) {
 		return r
 	}
 	before := e.store.Get()
-	form := baseForm()
-	form.Set("primary_model", "changed/model")
 
 	// Act
-	shared := e.do(as(post(form), "jwt-somchai"))
+	shared := e.do(as(post(changedForm()), "jwt-somchai"))
 	basic := e.do(as(page("/admin?basic=1"), "jwt-somchai"))
 	forged := e.do(as(signed(page("/admin/providers"), token), "jwt-forged"))
 	own := e.do(as(signed(page("/admin/providers"), token), "jwt-somchai"))
@@ -766,8 +800,9 @@ func TestSignIn_Language(t *testing.T) {
 	wantRedirect(t, switched, "/admin/forgot")
 	wantRedirect(t, welcome, "/admin/welcome?t="+token)
 	wantRedirect(t, outside, "/admin")
-	if len(switched.Result().Cookies()) != 1 || stillClosed.Code != http.StatusUnauthorized {
-		t.Fatalf("the menu's switch: %d", stillClosed.Code)
+	wantRedirect(t, stillClosed, "/admin/signin")
+	if len(switched.Result().Cookies()) != 1 || len(stillClosed.Result().Cookies()) != 0 {
+		t.Fatal("the menu's switch worked without a sign-in")
 	}
 }
 
@@ -822,5 +857,171 @@ func TestAdmin_WithoutPeopleNothingChanges(t *testing.T) {
 	// Assert
 	if closed.Code != http.StatusUnauthorized || signIn.Code != http.StatusNotFound {
 		t.Fatalf("page=%d signin=%d", closed.Code, signIn.Code)
+	}
+}
+
+// changedForm would change the model, so a refused save can be told apart.
+func changedForm() url.Values {
+	form := baseForm()
+	form.Set("primary_model", "changed/model")
+	return form
+}
+
+// A browser must not be asked for a password by a form post: it would collect
+// the person's own and send it to Basic Auth.
+func TestAdmin_PostWithoutSessionGoesToSignIn(t *testing.T) {
+	// Arrange
+	e := newSignInEnv(t)
+	anonymous := func(token string) *http.Request {
+		r := post(changedForm())
+		r.Header.Del("Authorization")
+		if token != "" {
+			signed(r, token)
+		}
+		return r
+	}
+	wrong := post(changedForm())
+	wrong.SetBasicAuth(Username, "nope")
+	before := e.store.Get()
+
+	// Act
+	none := e.do(anonymous(""))
+	stale := e.do(anonymous("made-up"))
+	password := e.do(wrong)
+
+	// Assert
+	for _, rec := range []*httptest.ResponseRecorder{none, stale} {
+		wantRedirect(t, rec, "/admin/signin")
+		if rec.Header().Get("WWW-Authenticate") != "" {
+			t.Fatal("asked for a password")
+		}
+	}
+	if password.Code != http.StatusUnauthorized || e.store.Get() != before {
+		t.Fatalf("wrong password: %d", password.Code)
+	}
+}
+
+func TestAdmin_SessionReadFailureLetsNobodyIn(t *testing.T) {
+	// Arrange
+	e := newSignInEnv(t)
+	team, _ := e.enrolled("team@example.com")
+	done := e.session(t, team, true)
+	waiting := e.session(t, team, false)
+	owner := e.session(t, e.person("owner@example.com", people.RoleOwner), true)
+	reached := false
+	client := e.h.requirePerson(people.SideClient, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true }))
+	withPassword := signed(get(true), done)
+	save := signed(post(changedForm()), done)
+	before := e.store.Get()
+	e.db.SessionErr = errors.New("database gone")
+
+	// Act
+	clientRec := httptest.NewRecorder()
+	client.ServeHTTP(clientRec, signed(page("/admin/inventory"), owner))
+	answers := map[string]*httptest.ResponseRecorder{
+		"admin page":        e.do(signed(page("/admin/providers"), done)),
+		"with the password": e.do(withPassword),
+		"save":              e.do(save),
+		"client page":       clientRec,
+		"sign-in page":      e.do(signed(page("/admin/signin"), done)),
+		"code page":         e.do(signed(page("/admin/signin/code"), waiting)),
+		"code":              e.do(signed(submit("/admin/signin/code", "code", "123456"), waiting)),
+		"setup page":        e.do(signed(page("/admin/signin/setup"), waiting)),
+	}
+
+	// Assert: the cookie stays, to work again when the database is back.
+	for name, rec := range answers {
+		if rec.Code != http.StatusInternalServerError || cookieOf(rec) != nil {
+			t.Errorf("%s: %d, cookie %v", name, rec.Code, cookieOf(rec))
+		}
+	}
+	if reached || e.store.Get() != before || len(e.db.Sessions) != 3 {
+		t.Fatalf("reached=%v sessions=%d", reached, len(e.db.Sessions))
+	}
+}
+
+func TestSignOut_NotEnded(t *testing.T) {
+	// Arrange
+	e := newSignInEnv(t)
+	p, _ := e.enrolled("team@example.com")
+	token := e.session(t, p, true)
+	e.db.EndErr = errors.New("database gone")
+
+	// Act
+	failed := e.do(signed(submit("/admin/signout"), token))
+	e.db.EndErr = people.ErrNotFound
+	gone := e.do(signed(submit("/admin/signout"), token))
+
+	// Assert
+	wantText(t, failed, http.StatusInternalServerError, "Something went wrong.", `action="/admin/signout"`)
+	if cookieOf(failed) != nil {
+		t.Fatal("the cookie was cleared while the session lives on")
+	}
+	wantRedirect(t, gone, "/admin/signin")
+	if c := cookieOf(gone); c == nil || c.MaxAge >= 0 {
+		t.Fatalf("cookie not cleared: %+v", c)
+	}
+}
+
+func TestSignIn_HourlyCodeLimit(t *testing.T) {
+	// Arrange: twenty wrong codes, five a session.
+	e := newSignInEnv(t)
+	p, _ := e.enrolled("team@example.com")
+	for range 4 {
+		token := e.session(t, p, false)
+		for range 5 {
+			e.do(signed(submit("/admin/signin/code", "code", "wrong"), token))
+		}
+	}
+
+	// Act
+	rec := e.do(signed(submit("/admin/signin/code", "code", "wrong"), e.session(t, p, false)))
+	thai := page("/admin/signin?why=hour")
+	thai.Header.Set("Accept-Language", "th")
+
+	// Assert
+	wantRedirect(t, rec, "/admin/signin?why=hour")
+	wantText(t, e.do(page("/admin/signin?why=hour")), http.StatusOK, "Too many wrong codes. Try again in an hour.")
+	wantText(t, e.do(thai), http.StatusOK, "ใส่รหัสผิดหลายครั้งเกินไป กรุณาลองใหม่ในอีกหนึ่งชั่วโมง")
+}
+
+func TestSignIn_SharedPasswordLinkHiddenFromOutsider(t *testing.T) {
+	// Arrange
+	e := newSignInEnv(t)
+	e.h.AdminAccess = fakeID{"jwt-john": "john@example.com", "jwt-somchai": "somchai@example.com"}
+	e.h.Owners = []string{"john@example.com"}
+	with := func(jwt string) string {
+		r := page("/admin/signin")
+		if jwt != "" {
+			r.Header.Set(cfaccess.Header, jwt)
+		}
+		return e.do(r).Body.String()
+	}
+
+	// Act
+	outsider, owner, tunnel := with("jwt-somchai"), with("jwt-john"), with("")
+
+	// Assert
+	const link = `href="/admin?basic=1"`
+	if strings.Contains(outsider, link) || !strings.Contains(owner, link) || !strings.Contains(tunnel, link) {
+		t.Fatalf("outsider=%v owner=%v tunnel=%v", strings.Contains(outsider, link), strings.Contains(owner, link), strings.Contains(tunnel, link))
+	}
+}
+
+// Every touch target is at least 44px, and every label has its control.
+func TestSignIn_Accessibility(t *testing.T) {
+	// Arrange
+	e := newSignInEnv(t)
+	token := e.session(t, e.person("new@example.com", people.RoleTeam), false)
+
+	// Act
+	body := e.do(signed(page("/admin/signin/setup"), token)).Body.String()
+
+	// Assert
+	if !strings.Contains(body, ".auth form.lang button { width: auto; margin: 0; min-height: 44px; }") {
+		t.Error("the language buttons are shorter than 44px")
+	}
+	if strings.Contains(body, "<label>") {
+		t.Error("a label without a control")
 	}
 }

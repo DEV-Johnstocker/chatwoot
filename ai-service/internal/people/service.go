@@ -60,7 +60,9 @@ const (
 var (
 	ErrBadSignIn    = errors.New("wrong email or password")
 	ErrBadCode      = errors.New("wrong code")
-	ErrTooManyCodes = errors.New("too many wrong codes, try again later")
+	ErrTooManyCodes = errors.New("too many wrong codes, sign in again")
+	// ErrHourlyCodes is the person's limit: signing in again does not help.
+	ErrHourlyCodes = errors.New("too many wrong codes, try again in an hour")
 )
 
 // Service runs the flows. Use it by pointer: it keeps the hourly counts.
@@ -212,7 +214,7 @@ func (s *Service) tryCode(ctx context.Context, session [32]byte, id int64, check
 	undo, err := s.limits().Reserve("code:"+strconv.FormatInt(id, 10), hourlyWrongCodes)
 	if err != nil {
 		s.log().Warn("sign-in code refused: too many this hour", "user_id", id)
-		return ErrTooManyCodes
+		return ErrHourlyCodes
 	}
 	wrong := false
 	defer func() {
