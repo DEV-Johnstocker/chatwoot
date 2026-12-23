@@ -190,6 +190,8 @@ func (p *Postgres) ByEmail(ctx context.Context, email string) (Person, string, e
 }
 
 // List returns the business's people and the team, without disabled ones.
+// Each person comes with all their Accounts, other businesses included, so the
+// result is for the Pronto team only.
 func (p *Postgres) List(ctx context.Context, account int64) ([]Person, error) {
 	rows, _ := p.Pool.Query(ctx, selectPerson+`
 		FROM pronto_users u
@@ -280,11 +282,16 @@ func (p *Postgres) Session(ctx context.Context, hash [32]byte, now time.Time) (S
 	if now.Sub(seen) >= lastSeenEvery {
 		// The person's row first, as everywhere: the other order can deadlock
 		// with a transaction that is signing them out.
-		if _, err := p.Pool.Exec(ctx, `
+		tag, err := p.Pool.Exec(ctx, `
 			WITH u AS (UPDATE pronto_users SET last_seen_at = $2 WHERE id = $3 RETURNING id)
 			UPDATE pronto_sessions s SET last_seen_at = $2 FROM u WHERE s.token_hash = $1 AND s.user_id = u.id`,
-			hash[:], now, person.ID); err != nil {
+			hash[:], now, person.ID)
+		if err != nil {
 			return Session{}, mapErr(err)
+		}
+		// The session was ended between the read and here.
+		if tag.RowsAffected() == 0 {
+			return Session{}, ErrNotFound
 		}
 	}
 	s.Person = person

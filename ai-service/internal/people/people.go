@@ -81,8 +81,10 @@ type Store interface {
 	Invite(ctx context.Context, email string, role Role, account int64, by string) (Person, error)
 	// ByEmail returns no password hash for a disabled person.
 	ByEmail(ctx context.Context, email string) (p Person, passwordHash string, err error)
-	List(ctx context.Context, account int64) ([]Person, error) // that business's people, plus the team
-	Disable(ctx context.Context, id int64) error               // also ends their sessions and links
+	// List gives that business's people plus the team. Each comes with all
+	// their Accounts, so it is for the Pronto team only.
+	List(ctx context.Context, account int64) ([]Person, error)
+	Disable(ctx context.Context, id int64) error // also ends their sessions and links
 	RemoveFromAccount(ctx context.Context, id, account int64) error
 
 	// NewSession needs the hash the password was checked against, so that a

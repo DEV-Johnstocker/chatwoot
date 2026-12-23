@@ -403,6 +403,28 @@ func TestSession_DisabledPersonIsRefusedAtOnce(t *testing.T) {
 	}
 }
 
+func TestDisable_LeavesNoSessionOrLink(t *testing.T) {
+	db := openDB(t)
+	// Arrange
+	ctx := context.Background()
+	p := invite(t, db, "staff@example.com", RoleStaff, 1)
+	activate(t, db, p.ID)
+	signIn(t, db, p.ID, "one")
+	waiting(t, db, p.ID, "two")
+	link(t, db, p.ID, LinkInvite, "i")
+	link(t, db, p.ID, LinkReset, "r")
+
+	// Act
+	err := db.Disable(ctx, p.ID)
+
+	// Assert
+	var sessions, unused int
+	if scanErr := db.Pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM pronto_sessions WHERE user_id = $1),
+		(SELECT count(*) FROM pronto_links WHERE user_id = $1 AND used_at IS NULL)`, p.ID).Scan(&sessions, &unused); err != nil || scanErr != nil || sessions != 0 || unused != 0 {
+		t.Fatalf("sessions=%d unused links=%d %v %v", sessions, unused, err, scanErr)
+	}
+}
+
 func TestSession_Expiry(t *testing.T) {
 	db := openDB(t)
 	// Arrange
@@ -511,8 +533,9 @@ func TestSession_DoesNotDeadlockWithSigningOut(t *testing.T) {
 	errCommit := tx.Commit(ctx)
 	errRead := <-read
 
-	// Assert
-	if errDelete != nil || errCommit != nil || errRead != nil {
+	// Assert: a deadlock would be another error; the session that was ended
+	// meanwhile is no longer good.
+	if errDelete != nil || errCommit != nil || !errors.Is(errRead, ErrNotFound) {
 		t.Fatalf("delete=%v commit=%v session=%v", errDelete, errCommit, errRead)
 	}
 }
@@ -624,6 +647,24 @@ func TestUpgradeSession_Once(t *testing.T) {
 	}
 	if !created.Equal(now) || !seen.Equal(now) || !expires.Equal(now.Add(ClientMaxAge)) {
 		t.Fatalf("created %v seen %v expires %v, now %v", created, seen, expires, now)
+	}
+}
+
+func TestUpgradeSession_TeamMaxAge(t *testing.T) {
+	db := openDB(t)
+	// Arrange
+	ctx := context.Background()
+	p := invite(t, db, "team@example.com", RoleTeam, 0)
+	old := waiting(t, db, p.ID, "old")
+	now := time.Now().Add(time.Minute).Truncate(time.Second)
+
+	// Act
+	err := db.UpgradeSession(ctx, old, HashToken("new"), now)
+
+	// Assert
+	var expires time.Time
+	if scanErr := db.Pool.QueryRow(ctx, "SELECT expires_at FROM pronto_sessions").Scan(&expires); err != nil || scanErr != nil || !expires.Equal(now.Add(TeamMaxAge)) {
+		t.Fatalf("expires %v, want %v: %v %v", expires, now.Add(TeamMaxAge), err, scanErr)
 	}
 }
 

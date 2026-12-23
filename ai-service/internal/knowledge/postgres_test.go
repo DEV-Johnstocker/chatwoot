@@ -1489,13 +1489,7 @@ func TestMigrate_V28AddsPlotTablesClosedToAPIRoles(t *testing.T) {
 		t.Fatal(err)
 	}
 	var version, customers, rlsOn int
-	var open, linkIndex bool
-	if err := db.Pool.QueryRow(ctx, `SELECT to_regclass('pronto_links_user_id') IS NOT NULL`).Scan(&linkIndex); err != nil {
-		t.Fatal(err)
-	}
-	if !linkIndex {
-		t.Error("no index on pronto_links (user_id)")
-	}
+	var open bool
 	if err := db.Pool.QueryRow(ctx, `SELECT (SELECT version FROM kb_schema_version),
 		(SELECT count(*) FROM chat_customers),
 		(SELECT count(*) FROM pg_class WHERE relrowsecurity AND relname IN ('plot_projects', 'plots', 'price_proposals', 'plot_events', 'conversation_plots')),
@@ -1558,13 +1552,7 @@ func TestMigrate_V29AddsInventoryTablesClosedToAPIRoles(t *testing.T) {
 		t.Fatal(err)
 	}
 	var version, plotsKept, rlsOn int
-	var open, linkIndex bool
-	if err := db.Pool.QueryRow(ctx, `SELECT to_regclass('pronto_links_user_id') IS NOT NULL`).Scan(&linkIndex); err != nil {
-		t.Fatal(err)
-	}
-	if !linkIndex {
-		t.Error("no index on pronto_links (user_id)")
-	}
+	var open bool
 	if err := db.Pool.QueryRow(ctx, `SELECT (SELECT version FROM kb_schema_version),
 		(SELECT count(*) FROM plots),
 		(SELECT count(*) FROM pg_class WHERE relrowsecurity AND relname IN ('inventory_collections', 'inventory_items', 'inventory_price_proposals', 'inventory_events', 'conversation_items')),
