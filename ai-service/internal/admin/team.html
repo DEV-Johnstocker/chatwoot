@@ -44,6 +44,7 @@
   </section>
   {{end}}
 
+  {{if .CanInvite}}
   <section class="card" aria-labelledby="inv-h">
     <h2 class="card-title" id="inv-h">{{T "Invite someone"}}</h2>
     <form method="post" action="/admin/team" class="team-invite">
@@ -61,6 +62,9 @@
       <p class="hint" id="role-hint">{{T "Pronto team can open every business, whichever one is selected."}}</p>
     </form>
   </section>
+  {{else}}
+  <p class="hint">{{T "Sign in as yourself to invite people."}}</p>
+  {{end}}
 
   <section class="card">
     <table class="team">
@@ -68,13 +72,13 @@
       <tbody>
       {{range .Rows}}
         <tr>
-          <td><strong>{{or .Name .Email}}</strong>{{if .Name}}<span class="team-email">{{.Email}}</span>{{end}}{{if .Invited}} <span class="badge scheduled">{{T "Invited"}}</span>{{end}}</td>
+          <td><strong>{{or .Name .Email}}</strong>{{if .Name}}<span class="team-email">{{.Email}}</span>{{end}}{{if .Invited}} <span class="badge scheduled">{{T "Invited"}}</span>{{end}}<span class="team-email">{{T "Person %d" .ID}}</span></td>
           <td data-label="{{T "Role"}}">{{.Role}}</td>
           <td data-label="{{T "Can do"}}">{{.Does}}</td>
           <td data-label="{{T "Last seen"}}">{{.LastSeen}}</td>
           <td>
             <div class="team-acts">
-              {{if .Invited}}
+              {{if and .Invited $.CanInvite}}
               <form method="post" action="/admin/team">
                 <input type="hidden" name="action" value="resend"><input type="hidden" name="account" value="{{$.AccountID}}"><input type="hidden" name="person" value="{{.ID}}">
                 <button type="submit">{{T "Resend"}}<span class="visually-hidden">: {{.Email}}</span></button>

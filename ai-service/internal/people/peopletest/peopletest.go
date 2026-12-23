@@ -37,6 +37,7 @@ type Store struct {
 	SessionErr error // Session fails with it
 	EndErr     error // EndSession fails with it
 	ListErr    error // List fails with it
+	LinkErr    error // NewLink fails with it
 }
 
 type Person struct {
@@ -261,6 +262,9 @@ func (m *Store) CountCodeTry(_ context.Context, hash [32]byte) (int, error) {
 func (m *Store) NewLink(_ context.Context, id int64, kind string, hash [32]byte, _ string, ttl time.Duration) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.LinkErr != nil {
+		return m.LinkErr
+	}
 	for _, l := range m.Links {
 		if l.User == id && l.Kind == kind {
 			l.Used = true
@@ -268,6 +272,26 @@ func (m *Store) NewLink(_ context.Context, id int64, kind string, hash [32]byte,
 	}
 	m.Links[hash] = &Link{User: id, Kind: kind, TTL: ttl}
 	return nil
+}
+
+func (m *Store) NewInviteLink(ctx context.Context, id int64, hash [32]byte, by string, ttl time.Duration) (people.Person, error) {
+	m.mu.Lock()
+	p := m.People[id]
+	var err error
+	switch {
+	case p == nil || p.Disabled:
+		err = people.ErrNotFound
+	case p.Password != "":
+		err = people.ErrHasPassword
+	}
+	m.mu.Unlock()
+	if err != nil {
+		return people.Person{}, err
+	}
+	if err := m.NewLink(ctx, id, people.LinkInvite, hash, by, ttl); err != nil {
+		return people.Person{}, err
+	}
+	return p.Person, nil
 }
 
 func (m *Store) readLink(hash [32]byte) (*Link, error) {

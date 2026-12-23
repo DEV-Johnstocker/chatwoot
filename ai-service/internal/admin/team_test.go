@@ -505,6 +505,8 @@ func TestTeam_OnlyWithPeople(t *testing.T) {
 func TestTeam_NotOnClientAddress(t *testing.T) {
 	// Arrange
 	e := newAppEnv(t)
+	ev := &memEvents{}
+	e.h.Events = ev
 	owner := e.member("owner@example.com", people.RoleOwner, 3)
 
 	for _, r := range []*http.Request{page("/admin/team"), teamForm("invite", "email", "new@example.com", "role", "team")} {
@@ -516,6 +518,183 @@ func TestTeam_NotOnClientAddress(t *testing.T) {
 			t.Fatalf("code %d", rec.Code)
 		}
 	}
+	if len(e.db.People) != 1 || len(e.db.Links) != 0 || len(e.mail.Sent) != 0 || len(ev.events) != 0 {
+		t.Fatalf("a refused request left a trace: %d people, %d links, %d mails, events %+v",
+			len(e.db.People), len(e.db.Links), len(e.mail.Sent), ev.events)
+	}
+}
+
+func TestTeam_PostNeedsASignIn(t *testing.T) {
+	for name, c := range map[string]struct {
+		password string // of the shared sign-in; "" sends none
+		status   int
+	}{
+		"no credentials": {"", http.StatusSeeOther},
+		"wrong password": {"nope", http.StatusUnauthorized},
+	} {
+		t.Run(name, func(t *testing.T) {
+			// Arrange
+			e := newTeamEnv(t)
+			p := e.member("staff@example.com", people.RoleStaff, 3)
+			for _, r := range []*http.Request{
+				teamForm("invite", "email", "new@example.com", "role", "team"),
+				rowForm("disable", p, "confirm", "yes"),
+			} {
+				if c.password != "" {
+					r.SetBasicAuth(Username, c.password)
+				}
+
+				// Act
+				rec := e.do(r)
+
+				// Assert
+				if rec.Code != c.status {
+					t.Fatalf("code %d, want %d", rec.Code, c.status)
+				}
+			}
+			if p.Disabled {
+				t.Fatal("a person was disabled")
+			}
+			e.refused(t, 2)
+		})
+	}
+}
+
+// shared sends r with the shared admin password.
+func (e *teamEnv) shared(r *http.Request) *httptest.ResponseRecorder {
+	r.SetBasicAuth(Username, pw)
+	return e.do(r)
+}
+
+func TestTeam_SharedPasswordInvitesOnlyTheFirstPeople(t *testing.T) {
+	// setUp has one person with no password yet, and a team person who is
+	// either signed up or only invited.
+	setUp := func(t *testing.T, teamActive bool) (*teamEnv, *peopletest.Person) {
+		t.Helper()
+		e := &teamEnv{signInEnv: newSignInEnv(t), ev: &memEvents{}}
+		e.h.Events = e.ev
+		if teamActive {
+			e.me, _ = e.enrolled("admin@example.com")
+		} else {
+			e.me = e.db.Add("admin@example.com", people.RoleTeam, "")
+		}
+		p := e.db.Add("invited@example.com", people.RoleStaff, "")
+		p.Accounts = []int64{3}
+		return e, p
+	}
+	requests := map[string]func(p *peopletest.Person) *http.Request{
+		"invite": func(*peopletest.Person) *http.Request {
+			return teamForm("invite", "email", "new@example.com", "role", "client_owner")
+		},
+		"resend": func(p *peopletest.Person) *http.Request { return rowForm("resend", p) },
+	}
+	for name, request := range requests {
+		t.Run(name+" before a team person is active", func(t *testing.T) {
+			// Arrange
+			e, p := setUp(t, false)
+
+			// Act
+			rec := e.shared(request(p))
+
+			// Assert
+			wantRedirect(t, rec, "/admin/team?account=3&done=sent")
+			if len(e.mail.Sent) != 1 || len(e.db.Links) != 1 || len(e.ev.events) != 1 {
+				t.Fatalf("mails %d, links %d, events %+v", len(e.mail.Sent), len(e.db.Links), e.ev.events)
+			}
+		})
+		t.Run(name+" after", func(t *testing.T) {
+			// Arrange
+			e, p := setUp(t, true)
+			e.h.People.Mail = nil // a link would be on the page
+
+			// Act
+			rec := e.shared(request(p))
+
+			// Assert
+			wantText(t, rec, http.StatusForbidden, "Sign in as yourself to invite people.")
+			if body := rec.Body.String(); strings.Contains(body, "/admin/welcome") || strings.Contains(body, `value="invite"`) || strings.Contains(body, `value="resend"`) {
+				t.Fatalf("the page still offers or shows an invitation:\n%s", body)
+			}
+			e.refused(t, 2)
+		})
+	}
+	t.Run("the page", func(t *testing.T) {
+		// Arrange
+		before, _ := setUp(t, false)
+		after, _ := setUp(t, true)
+
+		// Act
+		first := before.shared(page("/admin/team?account=3")).Body.String()
+		later := after.shared(page("/admin/team?account=3"))
+		named := after.open(t, page("/admin/team?account=3")).Body.String()
+
+		// Assert
+		for _, form := range []string{`value="invite"`, `value="resend"`} {
+			if !strings.Contains(first, form) || !strings.Contains(named, form) || strings.Contains(later.Body.String(), form) {
+				t.Errorf("%s offered wrongly", form)
+			}
+		}
+		wantText(t, later, http.StatusOK, "Sign in as yourself to invite people.", `value="disable"`, `value="remove"`, `value="reset_code"`)
+	})
+}
+
+func TestTeam_InviteWithoutALinkIsStillRecorded(t *testing.T) {
+	// Arrange
+	e := newTeamEnv(t)
+	e.db.LinkErr = errors.New("database is down")
+
+	// Act
+	rec := e.open(t, teamForm("invite", "email", "new@example.com", "role", "client_staff"))
+
+	// Assert: the person was added, so the history says so.
+	wantText(t, rec, http.StatusInternalServerError, "Something went wrong. Try again in a moment.")
+	e.recorded(t, "person invited", 3, e.byEmail("new@example.com"))
+	if len(e.mail.Sent) != 0 {
+		t.Fatal("mail sent without a link")
+	}
+}
+
+// disabledAfterList disables one person right after the page has listed them.
+type disabledAfterList struct {
+	*peopletest.Store
+	id int64
+}
+
+func (s disabledAfterList) List(ctx context.Context, account int64) ([]people.Person, error) {
+	list, err := s.Store.List(ctx, account)
+	if err == nil {
+		err = s.Disable(ctx, s.id)
+	}
+	return list, err
+}
+
+func TestTeam_ResendDoesNotBringBackADisabledPerson(t *testing.T) {
+	// Arrange
+	e := newTeamEnv(t)
+	p := e.db.Add("invited@example.com", people.RoleStaff, "")
+	p.Accounts = []int64{3}
+	e.h.People.Store = disabledAfterList{e.db, p.ID}
+
+	// Act
+	rec := e.open(t, rowForm("resend", p))
+
+	// Assert
+	if rec.Code != http.StatusNotFound || !p.Disabled {
+		t.Fatalf("code %d, disabled %v", rec.Code, p.Disabled)
+	}
+	e.refused(t, 2)
+}
+
+func TestTeam_RowShowsThePersonsID(t *testing.T) {
+	// Arrange
+	e := newTeamEnv(t)
+	p := e.member("staff@example.com", people.RoleStaff, 3)
+
+	// Act
+	rec := e.open(t, page("/admin/team?account=3"))
+
+	// Assert
+	wantText(t, rec, http.StatusOK, "Person "+strconv.FormatInt(p.ID, 10))
 }
 
 func TestTeam_Thai(t *testing.T) {

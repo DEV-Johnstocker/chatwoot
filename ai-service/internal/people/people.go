@@ -71,6 +71,7 @@ var (
 	ErrLinkUsed       = errors.New("this link has already been used or replaced")
 	ErrLastTeam       = errors.New("the last team person cannot be disabled")
 	ErrCodeAlreadySet = errors.New("a one-time code is already set up")
+	ErrHasPassword    = errors.New("this person already has a password")
 )
 
 // Store keeps people, sessions and links.
@@ -99,6 +100,10 @@ type Store interface {
 
 	// NewLink replaces the person's unused links of the same kind.
 	NewLink(ctx context.Context, userID int64, kind string, hash [32]byte, by string, ttl time.Duration) error
+	// NewInviteLink is NewLink for someone still to set a password, checked in
+	// one step with it: a disabled person is ErrNotFound and one with a
+	// password ErrHasPassword. It enables nobody.
+	NewInviteLink(ctx context.Context, userID int64, hash [32]byte, by string, ttl time.Duration) (Person, error)
 	Link(ctx context.Context, hash [32]byte) (p Person, kind string, err error) // reads only
 	// UseLink sets the password, ends every session of the person and voids
 	// their other links.

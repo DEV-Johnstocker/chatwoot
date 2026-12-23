@@ -354,15 +354,51 @@ func (p *Postgres) NewLink(ctx context.Context, userID int64, kind string, hash 
 		if disabled {
 			return ErrNotFound
 		}
-		if _, err := tx.Exec(ctx, "UPDATE pronto_links SET used_at = now() WHERE user_id = $1 AND kind = $2 AND used_at IS NULL", userID, kind); err != nil {
+		return replaceLink(ctx, tx, userID, kind, hash, by, ttl)
+	})
+}
+
+// replaceLink voids the person's unused links of the kind and stores a new one.
+// The caller holds the lock on the person.
+func replaceLink(ctx context.Context, tx pgx.Tx, userID int64, kind string, hash [32]byte, by string, ttl time.Duration) error {
+	if _, err := tx.Exec(ctx, "UPDATE pronto_links SET used_at = now() WHERE user_id = $1 AND kind = $2 AND used_at IS NULL", userID, kind); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `
+		INSERT INTO pronto_links (token_hash, user_id, kind, created_by, expires_at)
+		VALUES ($1, $2, $3, $4, now() + make_interval(secs => $5))`,
+		hash[:], userID, kind, by, ttl.Seconds())
+	return err
+}
+
+// NewInviteLink replaces the invitation of someone without a password.
+func (p *Postgres) NewInviteLink(ctx context.Context, userID int64, hash [32]byte, by string, ttl time.Duration) (Person, error) {
+	var person Person
+	err := p.inTx(ctx, func(tx pgx.Tx) error {
+		disabled, err := lockPerson(ctx, tx, userID)
+		if err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `
-			INSERT INTO pronto_links (token_hash, user_id, kind, created_by, expires_at)
-			VALUES ($1, $2, $3, $4, now() + make_interval(secs => $5))`,
-			hash[:], userID, kind, by, ttl.Seconds())
+		if disabled {
+			return ErrNotFound
+		}
+		var set bool
+		if err := tx.QueryRow(ctx, "SELECT password_hash <> '' FROM pronto_users WHERE id = $1", userID).Scan(&set); err != nil {
+			return err
+		}
+		if set {
+			return ErrHasPassword
+		}
+		if err := replaceLink(ctx, tx, userID, LinkInvite, hash, by, ttl); err != nil {
+			return err
+		}
+		person, err = personByID(ctx, tx, userID)
 		return err
 	})
+	if err != nil {
+		return Person{}, err
+	}
+	return person, nil
 }
 
 // querier is what a pool and a transaction share.

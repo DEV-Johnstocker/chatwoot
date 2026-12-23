@@ -798,6 +798,60 @@ func TestInvite_BadEmail(t *testing.T) {
 	}
 }
 
+func TestInvite_LinkNotStored(t *testing.T) {
+	// Arrange
+	f := newFlows(t)
+	f.db.LinkErr = errors.New("database is down")
+
+	// Act
+	got, err := f.Invite(context.Background(), "new@example.com", RoleStaff, 1, "team@example.com")
+
+	// Assert: the person is there, and the caller learns which.
+	if err == nil || got != (InviteResult{UserID: 1}) || len(f.db.People) != 1 || len(f.mail.Sent) != 0 {
+		t.Fatalf("%+v %v", got, err)
+	}
+}
+
+func TestResend(t *testing.T) {
+	// Arrange
+	f := newFlows(t)
+	p := f.db.Add("invited@example.com", RoleStaff, "")
+
+	// Act
+	got, err := f.Resend(context.Background(), p.ID, "team@example.com")
+
+	// Assert
+	if err != nil || got != (InviteResult{UserID: p.ID, Sent: true}) || len(f.mail.Sent) != 1 || f.mail.Sent[0].To != p.Email {
+		t.Fatalf("%+v %v %+v", got, err, f.mail.Sent)
+	}
+	l := f.db.Links[HashToken(linkToken(t, f.mailedLink(t), appURL))]
+	if l == nil || l.User != p.ID || l.Kind != LinkInvite || l.TTL != 7*24*time.Hour {
+		t.Fatalf("link %+v", l)
+	}
+}
+
+func TestResend_Refused(t *testing.T) {
+	// Arrange
+	f := newFlows(t)
+	f.Mail = nil
+	off := f.db.Add("off@example.com", RoleStaff, "")
+	off.Disabled = true
+	on := f.add("on@example.com", RoleStaff, goodPW)
+
+	for id, want := range map[int64]error{off.ID: ErrNotFound, on.ID: ErrHasPassword, 99: ErrNotFound} {
+		// Act
+		got, err := f.Resend(context.Background(), id, "team@example.com")
+
+		// Assert
+		if !errors.Is(err, want) || got != (InviteResult{}) {
+			t.Errorf("person %d: %+v %v, want %v", id, got, err, want)
+		}
+	}
+	if len(f.db.Links) != 0 || !off.Disabled {
+		t.Fatalf("something changed: %d links, disabled %v", len(f.db.Links), off.Disabled)
+	}
+}
+
 func (f *flows) forgot(email string, side Side) {
 	f.Forgot(context.Background(), email, side)
 	_ = f.Close(context.Background()) // cannot fail: the context never ends

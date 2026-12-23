@@ -536,6 +536,52 @@ func TestList_LastSeen(t *testing.T) {
 	}
 }
 
+func TestNewInviteLink(t *testing.T) {
+	db := openDB(t)
+	// Arrange
+	ctx := context.Background()
+	waiting := invite(t, db, "waiting@example.com", RoleStaff, 1)
+	active := invite(t, db, "active@example.com", RoleStaff, 1)
+	activate(t, db, active.ID)
+	off := invite(t, db, "off@example.com", RoleStaff, 1)
+	if err := db.Disable(ctx, off.ID); err != nil {
+		t.Fatal(err)
+	}
+	old := link(t, db, waiting.ID, LinkInvite, "old")
+	links := func(id int64) (n int) {
+		t.Helper()
+		if err := db.Pool.QueryRow(ctx, "SELECT count(*) FROM pronto_links WHERE user_id = $1 AND used_at IS NULL", id).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+
+	// Act
+	got, err := db.NewInviteLink(ctx, waiting.ID, HashToken("new"), by, time.Hour)
+	_, errActive := db.NewInviteLink(ctx, active.ID, HashToken("a"), by, time.Hour)
+	_, errOff := db.NewInviteLink(ctx, off.ID, HashToken("b"), by, time.Hour)
+	_, errNone := db.NewInviteLink(ctx, 999, HashToken("c"), by, time.Hour)
+
+	// Assert: the new link replaces the old one; the others get none, and the
+	// disabled person stays disabled.
+	if err != nil || got.Email != "waiting@example.com" || got.Role != RoleStaff || links(waiting.ID) != 1 {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if _, _, err := db.Link(ctx, old); !errors.Is(err, ErrLinkUsed) {
+		t.Fatalf("old link: %v", err)
+	}
+	if !errors.Is(errActive, ErrHasPassword) || !errors.Is(errOff, ErrNotFound) || !errors.Is(errNone, ErrNotFound) {
+		t.Fatalf("active %v, disabled %v, unknown %v", errActive, errOff, errNone)
+	}
+	var disabled bool
+	if err := db.Pool.QueryRow(ctx, "SELECT disabled_at IS NOT NULL FROM pronto_users WHERE id = $1", off.ID).Scan(&disabled); err != nil {
+		t.Fatal(err)
+	}
+	if !disabled || links(off.ID) != 0 || links(active.ID) != 0 {
+		t.Fatalf("disabled %v, links %d and %d", disabled, links(off.ID), links(active.ID))
+	}
+}
+
 func TestSession_DoesNotDeadlockWithSigningOut(t *testing.T) {
 	db := openDB(t)
 	// Arrange: a change to the person is under way, holding their row as

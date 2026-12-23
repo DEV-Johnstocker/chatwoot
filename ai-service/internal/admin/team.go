@@ -53,6 +53,8 @@ type teamData struct {
 	// is set up.
 	Link       string
 	MailFailed bool
+	// CanInvite shows the invitation form and the Resend buttons.
+	CanInvite bool
 }
 
 type teamRow struct {
@@ -68,6 +70,19 @@ type teamRow struct {
 func isSelf(r *http.Request, p people.Person) bool {
 	return strings.EqualFold(actor(r), p.Email)
 }
+
+// mayInvite reports whether whoever sent the request may invite, given the
+// business's list (the team is on every one). The shared password names nobody:
+// with it one could invite two people and act as both, past the rule that
+// nobody confirms their own price proposal. So it only invites until a team
+// person can sign in, which is how the first one is made.
+func mayInvite(r *http.Request, list []people.Person) bool {
+	return actor(r) != sharedActor || !slices.ContainsFunc(list, func(p people.Person) bool {
+		return p.Role == people.RoleTeam && p.Active
+	})
+}
+
+const signInToInvite = "Sign in as yourself to invite people."
 
 func (h *Handler) showTeam(w http.ResponseWriter, r *http.Request) {
 	data := teamData{AccountID: currentAccount(r), Done: r.URL.Query().Get("done")}
@@ -85,6 +100,7 @@ func (h *Handler) renderTeam(w http.ResponseWriter, r *http.Request, status int,
 		h.Logger.Error("admin: team not read", "account_id", data.AccountID, "error", err)
 		status, data.Error = http.StatusInternalServerError, tr(lang, "Something went wrong. Try again in a moment.")
 	}
+	data.CanInvite = err == nil && mayInvite(r, list)
 	for _, p := range list {
 		role := roleOf(p.Role)
 		row := teamRow{ID: p.ID, Name: p.Name, Email: p.Email, Role: tr(lang, role.Label), Does: tr(lang, role.Does),
@@ -110,7 +126,19 @@ func (h *Handler) submitTeam(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "account must be a positive number", http.StatusBadRequest)
 		return
 	}
-	switch action := r.PostForm.Get("action"); action {
+	action := r.PostForm.Get("action")
+	if action == "invite" || action == "resend" {
+		list, err := h.People.Store.List(r.Context(), acct)
+		if err != nil {
+			h.teamFailed(w, r, acct, err)
+			return
+		}
+		if !mayInvite(r, list) {
+			h.teamRefused(w, r, http.StatusForbidden, acct, signInToInvite)
+			return
+		}
+	}
+	switch action {
 	case "invite":
 		h.teamInvite(w, r, acct)
 	case "resend", "remove", "disable", "reset_code":
@@ -139,6 +167,8 @@ func (h *Handler) teamFailed(w http.ResponseWriter, r *http.Request, acct int64,
 		h.teamRefused(w, r, http.StatusUnprocessableEntity, acct, "This person already has another role. Each email has one role.")
 	case errors.Is(err, people.ErrLastTeam):
 		h.teamRefused(w, r, http.StatusUnprocessableEntity, acct, "This is the last active Pronto team person, so they cannot be disabled.")
+	case errors.Is(err, people.ErrHasPassword):
+		h.teamRefused(w, r, http.StatusUnprocessableEntity, acct, hasPassword)
 	case errors.Is(err, people.ErrNotFound):
 		http.NotFound(w, r)
 	default:
@@ -148,7 +178,8 @@ func (h *Handler) teamFailed(w http.ResponseWriter, r *http.Request, acct int64,
 }
 
 // teamRecord writes the history row. A team person belongs to no business, so
-// theirs is shared by all of them.
+// their row has no account: it shows on Home's recent list only, not on a
+// business's History page.
 func (h *Handler) teamRecord(r *http.Request, acct int64, action string, id int64, role people.Role) {
 	if role == people.RoleTeam {
 		acct = 0
@@ -166,20 +197,20 @@ func (h *Handler) teamInvite(w http.ResponseWriter, r *http.Request, acct int64)
 		h.teamRefused(w, r, http.StatusUnprocessableEntity, acct, "Choose a role.")
 		return
 	}
-	h.teamSend(w, r, acct, "person invited", r.PostForm.Get("email"), role)
+	res, err := h.People.Invite(r.Context(), r.PostForm.Get("email"), role, acct, actor(r))
+	h.teamInvited(w, r, acct, "person invited", role, res, err)
 }
 
-// teamSend invites, then says how the invitation reaches the person. A link
-// to hand over is rendered here and not redirected to: it must not be in an
-// address.
-func (h *Handler) teamSend(w http.ResponseWriter, r *http.Request, acct int64, action, email string, role people.Role) {
-	res, err := h.People.Invite(r.Context(), email, role, acct, actor(r))
-	if err != nil {
-		h.teamFailed(w, r, acct, err)
-		return
+// teamInvited records an invitation, then says how it reaches the person. One
+// that failed after storing them is recorded too. A link to hand over is
+// rendered here and not redirected to: it must not be in an address.
+func (h *Handler) teamInvited(w http.ResponseWriter, r *http.Request, acct int64, action string, role people.Role, res people.InviteResult, err error) {
+	if res.UserID != 0 {
+		h.teamRecord(r, acct, action, res.UserID, role)
 	}
-	h.teamRecord(r, acct, action, res.UserID, role)
 	switch {
+	case err != nil:
+		h.teamFailed(w, r, acct, err)
 	case res.Link != "":
 		data := teamData{AccountID: acct, Link: res.Link, MailFailed: h.People.Mail != nil}
 		h.renderTeam(w, r, http.StatusOK, data, people.RoleStaff)
@@ -207,11 +238,13 @@ func (h *Handler) teamMember(ctx context.Context, acct int64, raw string) (peopl
 	return people.Person{}, people.ErrNotFound
 }
 
+const hasPassword = "This person already has a password."
+
 // rowRefusal says why the action does not apply to p; "" when it does.
 func rowRefusal(r *http.Request, action string, p people.Person) string {
 	switch {
 	case action == "resend" && p.Active:
-		return "This person already has a password."
+		return hasPassword
 	case action == "remove" && p.Role == people.RoleTeam:
 		return "A Pronto team person can only be disabled."
 	case (action == "disable" || action == "reset_code") && isSelf(r, p):
@@ -237,7 +270,8 @@ func (h *Handler) teamRowAction(w http.ResponseWriter, r *http.Request, acct int
 	var done, event string
 	switch action {
 	case "resend":
-		h.teamSend(w, r, acct, "invitation resent", p.Email, p.Role)
+		res, err := h.People.Resend(r.Context(), p.ID, actor(r))
+		h.teamInvited(w, r, acct, "invitation resent", p.Role, res, err)
 		return
 	case "remove":
 		done, event, err = "removed", "person removed", h.People.Store.RemoveFromAccount(r.Context(), p.ID, acct)

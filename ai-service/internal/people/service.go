@@ -412,7 +412,9 @@ func validEmail(email string) (string, bool) {
 }
 
 // Invite adds a person, or a business to one, and gets them a link to set
-// their password. It is ErrInvalid for anything but one email address.
+// their password. It is ErrInvalid for anything but one email address. When
+// the person was stored but their link was not, the error comes with a result
+// that names them.
 func (s *Service) Invite(ctx context.Context, email string, role Role, account int64, by string) (InviteResult, error) {
 	email, ok := validEmail(email)
 	if !ok {
@@ -427,20 +429,38 @@ func (s *Service) Invite(ctx context.Context, email string, role Role, account i
 	}
 	token, hash := NewToken()
 	if err := s.Store.NewLink(ctx, p.ID, LinkInvite, hash, by, inviteTTL); err != nil {
+		return InviteResult{UserID: p.ID}, err
+	}
+	return s.deliver(ctx, p, token, "account_id", account), nil
+}
+
+// Resend gets a person who has not set a password yet a new invitation link.
+// Unlike Invite it changes nothing else, so it cannot bring back someone who
+// was just disabled.
+func (s *Service) Resend(ctx context.Context, id int64, by string) (InviteResult, error) {
+	token, hash := NewToken()
+	p, err := s.Store.NewInviteLink(ctx, id, hash, by, inviteTTL)
+	if err != nil {
 		return InviteResult{}, err
 	}
+	return s.deliver(ctx, p, token), nil
+}
+
+// deliver emails the invitation, or returns the link to hand over when there is
+// no mailer or it fails. logged adds to the line about a failed email.
+func (s *Service) deliver(ctx context.Context, p Person, token string, logged ...any) InviteResult {
 	link := s.welcomeURL(p.Role, token)
 	if s.Mail == nil {
-		return InviteResult{UserID: p.ID, Link: link}, nil
+		return InviteResult{UserID: p.ID, Link: link}
 	}
 	ctx, cancel := context.WithTimeout(ctx, mailTimeout)
 	defer cancel()
 	subject, body := inviteEmail(link)
 	if err := s.Mail.Send(ctx, p.Email, subject, body); err != nil {
-		s.log().Error("invitation email not sent", "user_id", p.ID, "account_id", account, "err", err)
-		return InviteResult{UserID: p.ID, Link: link}, nil
+		s.log().Error("invitation email not sent", append([]any{"user_id", p.ID, "err", err}, logged...)...)
+		return InviteResult{UserID: p.ID, Link: link}
 	}
-	return InviteResult{UserID: p.ID, Sent: true}, nil
+	return InviteResult{UserID: p.ID, Sent: true}
 }
 
 func (s *Service) welcomeURL(role Role, token string) string {
