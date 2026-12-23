@@ -232,6 +232,10 @@ type Quote struct {
 	PriceBaht int64
 	QuotedBy  string
 	QuotedAt  time.Time
+	// The item as it is now; its price may have changed since.
+	Size       float64
+	Status     Status
+	Collection Collection // its words only: no name or location
 }
 
 func invalid(format string, a ...any) error {

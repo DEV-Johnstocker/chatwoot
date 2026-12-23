@@ -530,6 +530,15 @@ func TestPostgres_QuotesAreKeptPerConversation(t *testing.T) {
 	if len(mine) != 1 || mine[0].PriceBaht != 420000 || mine[0].Code != "116-01" || len(theirs) != 0 {
 		t.Fatalf("mine %+v theirs %+v", mine, theirs)
 	}
+	if q := mine[0]; q.Size != p.Size || q.Status != p.Status || q.Collection.ID != p.CollectionID || q.Collection.Kind != KindLand || q.Collection.SizeUnit == "" {
+		t.Fatalf("the item as it is now: %+v", q)
+	}
+	if _, err := db.Pool.Exec(ctx, "UPDATE inventory_items SET size = NULL WHERE id = $1", p.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := db.Quotes(ctx, acctA, 77); err != nil || len(got) != 1 || got[0].Size != 0 {
+		t.Fatalf("an item without a size: %+v %v", got, err)
+	}
 }
 
 func TestPostgres_ImportAddsNewItemsAndKeepsExistingOnes(t *testing.T) {

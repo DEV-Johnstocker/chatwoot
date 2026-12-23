@@ -1,0 +1,419 @@
+// Reading chats for the Inbox page (internal/inbox). It uses the reader's
+// token, which belongs to several businesses: every call names the business,
+// and whatever comes back for another one is dropped.
+// Issue: DEV-Johnstocker/chatwoot#1
+package chatwoot
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"path"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+
+	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/inbox"
+)
+
+// InboxReader implements inbox.Source.
+type InboxReader struct{ r *Reader }
+
+// NewInboxReader returns an InboxReader. baseURL has no trailing slash.
+func NewInboxReader(baseURL, token string) *InboxReader {
+	return &InboxReader{NewReader(baseURL, token, noRedirects())}
+}
+
+var channelNames = map[string]inbox.Channel{
+	"Channel::FacebookPage": inbox.Messenger, "Channel::Instagram": inbox.Instagram, "Channel::Line": inbox.LINE,
+	"Channel::Tiktok": inbox.TikTok, "Channel::Whatsapp": inbox.WhatsApp, "Channel::WebWidget": inbox.Website, "Channel::Email": inbox.Email,
+}
+
+func channelOf(kind string) inbox.Channel {
+	if c, ok := channelNames[kind]; ok {
+		return c
+	}
+	return inbox.Other
+}
+
+type inboxChat struct {
+	ID           int64  `json:"id"`
+	AccountID    int64  `json:"account_id"`
+	InboxID      int64  `json:"inbox_id"`
+	Status       string `json:"status"`
+	WaitingSince int64  `json:"waiting_since"`
+	LastActivity int64  `json:"last_activity_at"`
+	CreatedAt    int64  `json:"created_at"`
+	Meta         struct {
+		Channel string `json:"channel"`
+		Sender  struct {
+			Name  string `json:"name"`
+			Phone string `json:"phone_number"`
+		} `json:"sender"`
+		Assignee *struct {
+			ID   int64  `json:"id"`
+			Name string `json:"name"`
+		} `json:"assignee"`
+		AssigneeType string `json:"assignee_type"`
+	} `json:"meta"`
+	Last *inboxMessage `json:"last_non_activity_message"`
+}
+
+type inboxMessage struct {
+	ID             int64  `json:"id"`
+	ConversationID int64  `json:"conversation_id"`
+	MessageType    int    `json:"message_type"` // 0 incoming, 1 outgoing, 2 activity, 3 template
+	Private        bool   `json:"private"`
+	Content        string `json:"content"`
+	Status         string `json:"status"`
+	CreatedAt      int64  `json:"created_at"`
+	Sender         *struct {
+		Type          string `json:"type"`
+		Name          string `json:"name"`
+		AvailableName string `json:"available_name"`
+	} `json:"sender"`
+	Attachments []inboxFile `json:"attachments"`
+	Attributes  struct {
+		Deleted  bool `json:"deleted"`
+		Activity struct {
+			Type   string `json:"type"`
+			Status string `json:"status"`
+		} `json:"activity"`
+	} `json:"content_attributes"`
+}
+
+type inboxFile struct {
+	ID       int64  `json:"id"`
+	FileType string `json:"file_type"`
+	DataURL  string `json:"data_url"`
+	ThumbURL string `json:"thumb_url"`
+	FileSize int64  `json:"file_size"`
+}
+
+func unixTime(s int64) time.Time {
+	if s <= 0 {
+		return time.Time{}
+	}
+	return time.Unix(s, 0)
+}
+
+func (c inboxChat) chat() inbox.Chat {
+	out := inbox.Chat{AccountID: c.AccountID, ID: c.ID, InboxID: c.InboxID, Status: c.Status, Channel: channelOf(c.Meta.Channel),
+		Name: c.Meta.Sender.Name, Phone: c.Meta.Sender.Phone, WaitingSince: unixTime(c.WaitingSince),
+		LastActivity: unixTime(c.LastActivity), Created: unixTime(c.CreatedAt)}
+	// While the bot has the chat it is the assignee, and a bot's id can equal a person's.
+	if a := c.Meta.Assignee; a != nil && c.Meta.AssigneeType == "User" {
+		out.AssigneeID, out.Assignee = a.ID, a.Name
+	}
+	if c.Last == nil {
+		return out
+	}
+	m := c.Last.message()
+	out.LastSender = m.From
+	if c.Last.Private { // a note to staff is no preview, but the bot's says what the customer wants
+		out.LastSender = inbox.Event
+		if m.Event == inbox.Handoff {
+			out.LastText = noteLine(c.Last.Content, "ลูกค้าต้องการ")
+		}
+		return out
+	}
+	out.LastText, out.LastIncoming = m.Text, c.Last.MessageType == 0
+	if len(m.Files) > 0 {
+		out.LastFile = m.Files[0].Kind
+	}
+	return out
+}
+
+// handoffCode is the last line of the bot's note when it passes a chat on
+// (internal/bot, note.go).
+var handoffCode = regexp.MustCompile(`(?m)^ai-handoff:([a-z-]{1,40})\s*$`)
+
+// noteLine is one labelled line of that note.
+func noteLine(note, label string) string {
+	_, rest, ok := strings.Cut(note, "**"+label+":**")
+	if !ok {
+		return ""
+	}
+	line, _, _ := strings.Cut(rest, "\n")
+	return strings.TrimSpace(line)
+}
+
+// message is m as the page tells it. From an Event without a kind there is
+// nothing to show: a note to staff, or Chatwoot's own housekeeping.
+func (m inboxMessage) message() inbox.Message {
+	out := inbox.Message{ID: m.ID, At: unixTime(m.CreatedAt)}
+	kind := ""
+	if m.Sender != nil {
+		kind = m.Sender.Type
+	}
+	switch {
+	case m.Private:
+		out.From = inbox.Event
+		if code := handoffCode.FindStringSubmatch(m.Content); code != nil && kind == "agent_bot" {
+			out.Event, out.Reason, out.Because = inbox.Handoff, code[1], noteLine(m.Content, "เหตุผล")
+		}
+		return out
+	case m.MessageType == 2:
+		out.From = inbox.Event
+		if m.Attributes.Activity.Type == "conversation_status_changed" {
+			switch k := inbox.EventKind(m.Attributes.Activity.Status); k {
+			case inbox.Opened, inbox.ToBot, inbox.Closed, inbox.Paused:
+				out.Event = k
+			}
+		}
+		return out
+	case m.MessageType == 0:
+		out.From = inbox.Customer
+	case m.MessageType == 3:
+		out.From = inbox.Automatic
+	case kind == "agent_bot":
+		out.From = inbox.BotSender
+	default: // staff in Chatwoot, or on the page itself (no sender)
+		out.From = inbox.Staff
+	}
+	if m.Sender != nil && (out.From == inbox.Customer || out.From == inbox.Staff) {
+		if out.Who = m.Sender.AvailableName; out.Who == "" {
+			out.Who = m.Sender.Name
+		}
+	}
+	if out.Deleted = m.Attributes.Deleted; out.Deleted {
+		return out
+	}
+	out.Text, out.Failed = m.Content, m.Status == "failed"
+	for _, f := range m.Attachments[:min(len(m.Attachments), inbox.MaxFiles)] {
+		out.Files = append(out.Files, inbox.File{ID: f.ID, Kind: f.FileType, Name: fileName(f.DataURL), Size: f.FileSize, URL: f.DataURL, Small: f.ThumbURL})
+	}
+	return out
+}
+
+// fileName is the name at the end of a file's address, in letters that are
+// safe to show and to save under.
+func fileName(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Path == "" {
+		return ""
+	}
+	name := strings.Map(func(r rune) rune {
+		if !unicode.IsPrint(r) || strings.ContainsRune(`/\:*?"<>|`, r) {
+			return -1
+		}
+		return r
+	}, path.Base(u.Path))
+	if name = strings.Trim(name, ". "); len([]rune(name)) > 80 { // keep the ending
+		r := []rune(name)
+		name = string(r[:40]) + "…" + string(r[len(r)-39:])
+	}
+	return name
+}
+
+// refused turns Chatwoot's answer into what it means here. Its text is left
+// out: it may repeat what a customer wrote.
+func refused(err error, missing error) error {
+	var api *APIError
+	if !errors.As(err, &api) {
+		return err
+	}
+	switch api.Status {
+	case http.StatusNotFound, http.StatusUnauthorized, http.StatusForbidden:
+		return missing
+	}
+	return fmt.Errorf("chatwoot %s: status %d", api.Path, api.Status)
+}
+
+func condition(key string, values any) map[string]any {
+	return map[string]any{"attribute_key": key, "filter_operator": "equal_to", "values": values, "query_operator": "and"}
+}
+
+// List implements inbox.Source.
+func (r *InboxReader) List(ctx context.Context, acct int64, q inbox.Query) (inbox.Page, error) {
+	filters := []map[string]any{}
+	if len(q.Statuses) > 0 {
+		filters = append(filters, condition("status", q.Statuses))
+	}
+	if len(q.Inboxes) > 0 {
+		filters = append(filters, condition("inbox_id", q.Inboxes))
+	}
+	if q.Assignee != 0 {
+		filters = append(filters, condition("assignee_id", []int64{q.Assignee}))
+	}
+	if len(q.IDs) > 0 {
+		filters = append(filters, condition("display_id", q.IDs))
+	}
+	if len(filters) > 0 { // the last one joins nothing
+		filters[len(filters)-1]["query_operator"] = nil
+	}
+	sort := "last_activity_at_desc"
+	if q.Longest {
+		sort = "waiting_since_asc"
+	}
+	var res struct {
+		Meta struct {
+			AllCount int `json:"all_count"`
+		} `json:"meta"`
+		Payload []inboxChat `json:"payload"`
+	}
+	path := fmt.Sprintf("/api/v1/accounts/%d/conversations/filter?page=%d&sort_by=%s", acct, max(q.Page, 1), sort)
+	if err := r.r.getJSON(ctx, path, map[string]any{"payload": filters}, &res); err != nil {
+		return inbox.Page{}, refused(err, inbox.ErrNotConnected)
+	}
+	out := inbox.Page{Total: res.Meta.AllCount}
+	for _, c := range res.Payload {
+		if c.AccountID == acct {
+			out.Chats = append(out.Chats, c.chat())
+		}
+	}
+	return out, nil
+}
+
+// Count implements inbox.Source.
+func (r *InboxReader) Count(ctx context.Context, acct int64, status string, inboxes []int64) (int, error) {
+	q := url.Values{"status": {status}, "assignee_type": {"all"}}
+	for _, id := range inboxes {
+		q.Add("inbox_id[]", strconv.FormatInt(id, 10))
+	}
+	var res struct {
+		Meta struct {
+			AllCount int `json:"all_count"`
+		} `json:"meta"`
+	}
+	err := r.r.getJSON(ctx, fmt.Sprintf("/api/v1/accounts/%d/conversations/meta?%s", acct, q.Encode()), nil, &res)
+	return res.Meta.AllCount, refused(err, inbox.ErrNotConnected)
+}
+
+// Chat implements inbox.Source. Chatwoot refuses a chat of an inbox the reader
+// is not in; here that chat does not exist.
+func (r *InboxReader) Chat(ctx context.Context, acct, id int64) (inbox.Chat, error) {
+	var c inboxChat
+	if err := r.r.getJSON(ctx, fmt.Sprintf("/api/v1/accounts/%d/conversations/%d", acct, id), nil, &c); err != nil {
+		return inbox.Chat{}, refused(err, inbox.ErrNotFound)
+	}
+	if c.AccountID != acct || c.ID != id {
+		return inbox.Chat{}, inbox.ErrNotFound
+	}
+	return c.chat(), nil
+}
+
+func (r *InboxReader) messages(ctx context.Context, acct, chat int64, query string) ([]inboxMessage, error) {
+	var res struct {
+		Payload []inboxMessage `json:"payload"`
+	}
+	err := r.r.getJSON(ctx, fmt.Sprintf("/api/v1/accounts/%d/conversations/%d/messages%s", acct, chat, query), nil, &res)
+	return res.Payload, refused(err, inbox.ErrNotFound)
+}
+
+// openedBy is how long after the bot's note Chatwoot may tell the same thing
+// again as "marked open".
+const openedBy = 2 * time.Minute
+
+// Messages implements inbox.Source.
+func (r *InboxReader) Messages(ctx context.Context, acct, chat, before int64) (inbox.Thread, error) {
+	query := ""
+	if before > 0 {
+		query = "?before=" + strconv.FormatInt(before, 10)
+	}
+	list, err := r.messages(ctx, acct, chat, query)
+	if err != nil {
+		return inbox.Thread{}, err
+	}
+	var out inbox.Thread
+	if len(list) >= messagesPerPage {
+		out.Earlier = list[0].ID
+	}
+	var handed time.Time
+	for _, raw := range list {
+		m := raw.message()
+		if raw.ConversationID != chat || m.From == inbox.Event && m.Event == "" {
+			continue
+		}
+		if m.Event == inbox.Handoff {
+			handed = m.At
+		}
+		if m.Event == inbox.Opened && !handed.IsZero() && m.At.Sub(handed) < openedBy {
+			continue
+		}
+		out.Messages = append(out.Messages, m)
+	}
+	return out, nil
+}
+
+// Message implements inbox.Source: one message a customer or staff sent in
+// that chat. Notes are not among them.
+func (r *InboxReader) Message(ctx context.Context, acct, chat, id int64) (inbox.Message, error) {
+	list, err := r.messages(ctx, acct, chat, fmt.Sprintf("?after=%d&before=%d", id, id+1))
+	if err != nil {
+		return inbox.Message{}, err
+	}
+	for _, raw := range list {
+		if m := raw.message(); raw.ID == id && raw.ConversationID == chat && m.From != inbox.Event && !m.Deleted {
+			return m, nil
+		}
+	}
+	return inbox.Message{}, inbox.ErrNotFound
+}
+
+type foundChat struct {
+	ID        int64 `json:"id"`
+	AccountID int64 `json:"account_id"`
+}
+
+// Find implements inbox.Source: chats by the customer's name, phone or the
+// chat's number, then by words in their messages. The second is the slower
+// search; without it the first still helps.
+func (r *InboxReader) Find(ctx context.Context, acct int64, text string) ([]int64, error) {
+	var names struct {
+		Payload struct {
+			Conversations []foundChat `json:"conversations"`
+		} `json:"payload"`
+	}
+	var words struct {
+		Payload []foundChat `json:"payload"`
+	}
+	var errNames, errWords error
+	q := "?q=" + url.QueryEscape(text)
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		errNames = r.r.getJSON(ctx, fmt.Sprintf("/api/v1/accounts/%d/search/conversations%s", acct, q), nil, &names)
+	})
+	wg.Go(func() {
+		errWords = r.r.getJSON(ctx, fmt.Sprintf("/api/v1/accounts/%d/conversations/search%s", acct, q), nil, &words)
+	})
+	wg.Wait()
+	if errNames != nil {
+		return nil, refused(errNames, inbox.ErrNotConnected)
+	}
+	found := names.Payload.Conversations
+	if errWords == nil {
+		found = append(found, words.Payload...)
+	}
+	var ids []int64
+	for _, c := range found {
+		if c.AccountID == acct && !slices.Contains(ids, c.ID) {
+			ids = append(ids, c.ID)
+		}
+	}
+	return ids, nil
+}
+
+// Inboxes implements inbox.Source.
+func (r *InboxReader) Inboxes(ctx context.Context, acct int64) ([]inbox.Inbox, error) {
+	var res struct {
+		Payload []struct {
+			ID   int64  `json:"id"`
+			Kind string `json:"channel_type"`
+		} `json:"payload"`
+	}
+	if err := r.r.getJSON(ctx, fmt.Sprintf("/api/v1/accounts/%d/inboxes", acct), nil, &res); err != nil {
+		return nil, refused(err, inbox.ErrNotConnected)
+	}
+	out := make([]inbox.Inbox, 0, len(res.Payload))
+	for _, i := range res.Payload {
+		out = append(out, inbox.Inbox{ID: i.ID, Channel: channelOf(i.Kind)})
+	}
+	return out, nil
+}
