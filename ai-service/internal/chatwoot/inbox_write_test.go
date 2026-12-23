@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/inbox"
 )
 
 // What a person does in the Inbox, as Chatwoot's controllers read it
@@ -82,6 +84,34 @@ func TestActing_AsksWhatChatwootReads(t *testing.T) {
 				t.Fatalf("%v\n got %q\nwant %q", err, *got, c.want)
 			}
 		})
+	}
+}
+
+func TestInboxChat_AsThePerson(t *testing.T) {
+	for answer, want := range map[string]error{
+		`200|{"id":42,"account_id":3,"status":"open","meta":{"channel":"Channel::Line","assignee":{"id":70,"name":"Nok"},"assignee_type":"User"}}`: nil,
+		`200|{"id":42,"account_id":4,"status":"open"}`:         inbox.ErrNotFound,
+		`200|{"id":43,"account_id":3,"status":"open"}`:         inbox.ErrNotFound,
+		`404|{"error":"Resource could not be found"}`:          inbox.ErrNotFound,
+		`401|{"error":"You are not authorized to do this"}`:    &APIError{},
+		`404|<h1>the whole of Chatwoot is somewhere else</h1>`: &APIError{},
+	} {
+		// Arrange
+		code, body, _ := strings.Cut(answer, "|")
+		client, got := writeServer(t, map[string]int{"200": 200, "401": 401, "404": 404}[code], body)
+
+		// Act
+		c, err := client.InboxChat(context.Background(), 3, 42)
+
+		// Assert
+		var refused *APIError
+		good := errors.Is(err, want)
+		if want != nil && !errors.Is(want, inbox.ErrNotFound) {
+			good = errors.As(err, &refused)
+		}
+		if !good || (*got)[0] != "GET /api/v1/accounts/3/conversations/42 " || want == nil && (c.Channel != inbox.LINE || c.AssigneeID != 70) {
+			t.Errorf("%s: %+v %v %q", answer, c, err, *got)
+		}
 	}
 }
 

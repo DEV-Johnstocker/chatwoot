@@ -344,6 +344,11 @@ func (r *InboxReader) Chat(ctx context.Context, acct, id int64) (inbox.Chat, err
 	if err := r.read(ctx, fmt.Sprintf("/api/v1/accounts/%d/conversations/%d", acct, id), nil, want); err != nil {
 		return inbox.Chat{}, refused(err, inbox.ErrNotFound)
 	}
+	return c.of(acct, id)
+}
+
+// of is the chat when it is the one that was asked for.
+func (c inboxChat) of(acct, id int64) (inbox.Chat, error) {
 	if c.AccountID != acct || c.ID != id {
 		return inbox.Chat{}, inbox.ErrNotFound
 	}

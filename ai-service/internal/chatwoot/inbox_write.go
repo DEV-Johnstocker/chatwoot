@@ -17,7 +17,22 @@ import (
 	"net/http"
 	"net/textproto"
 	"strconv"
+
+	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/inbox"
 )
+
+// InboxChat is a chat as the person sees it now, or inbox.ErrNotFound.
+func (c *Client) InboxChat(ctx context.Context, accountID, chatID int64) (inbox.Chat, error) {
+	var out inboxChat
+	err := c.call(ctx, http.MethodGet, c.convPath(accountID, chatID, ""), nil, &out)
+	if NotFound(err) {
+		return inbox.Chat{}, inbox.ErrNotFound
+	}
+	if err != nil {
+		return inbox.Chat{}, err
+	}
+	return out.of(accountID, chatID)
+}
 
 // OpenChat opens a chat that the bot has, or that is closed or on hold. For a
 // person Chatwoot also makes them its assignee and takes it from the bot.
