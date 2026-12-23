@@ -106,25 +106,38 @@ type turn struct {
 	uses int
 }
 
-// use counts one more user; done may be called twice.
-func (t *turn) use() (done func()) {
+// join uses the turn ctx has, if it is not over yet. done may be called twice.
+func join(ctx context.Context) (done func(), ok bool) {
+	t, _ := ctx.Value(turnKey{}).(*turn)
+	if t == nil {
+		return nil, false
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if t.uses == 0 {
+		return nil, false
+	}
 	t.uses++
-	return sync.OnceFunc(func() {
-		t.mu.Lock()
-		defer t.mu.Unlock()
-		if t.uses--; t.uses == 0 {
-			t.give()
-		}
-	})
+	return sync.OnceFunc(t.end), true
+}
+
+func (t *turn) end() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.uses--; t.uses == 0 {
+		t.give()
+	}
 }
 
 // Enter waits for a turn, at most for wait. Requests made with the returned
-// context one after the other use this turn. leave may be called twice.
+// context one after the other use this turn, and so does Enter with it: a turn
+// that waited for another one could wait for itself. leave may be called twice.
 func (p *Pool) Enter(ctx context.Context, c Class, wait time.Duration) (in context.Context, leave func(), err error) {
 	if p == nil {
 		return ctx, func() {}, nil
+	}
+	if done, ok := join(ctx); ok {
+		return ctx, done, nil
 	}
 	w := &waiter{asker: askerOf(ctx), class: c, since: time.Now(), turn: make(chan struct{})}
 	p.mu.Lock()
@@ -144,8 +157,8 @@ func (p *Pool) Enter(ctx context.Context, c Class, wait time.Duration) (in conte
 		p.gone(w)
 		return ctx, func() {}, err
 	}
-	t := &turn{give: func() { p.give(w) }}
-	return context.WithValue(ctx, turnKey{}, t), t.use(), nil
+	t := &turn{give: func() { p.give(w) }, uses: 1}
+	return context.WithValue(ctx, turnKey{}, t), sync.OnceFunc(t.end), nil
 }
 
 // gone is somebody who waits no longer, also when their turn came just then.
@@ -239,7 +252,7 @@ type through struct {
 }
 
 func (h *through) RoundTrip(req *http.Request) (*http.Response, error) {
-	done, err := h.turn(req.Context())
+	_, done, err := h.pool.Enter(req.Context(), Read, time.Minute) // the caller's own limit is shorter
 	if err != nil {
 		if req.Body != nil {
 			_ = req.Body.Close()
@@ -250,14 +263,6 @@ func (h *through) RoundTrip(req *http.Request) (*http.Response, error) {
 		return h.read(req, done)
 	}
 	return h.change(req, done)
-}
-
-func (h *through) turn(ctx context.Context) (done func(), err error) {
-	if t, ok := ctx.Value(turnKey{}).(*turn); ok {
-		return t.use(), nil
-	}
-	_, done, err = h.pool.Enter(ctx, Read, time.Minute) // the caller's own limit is shorter
-	return done, err
 }
 
 // change sends what may change something. It is never sent on behind the back

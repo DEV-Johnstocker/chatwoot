@@ -258,6 +258,37 @@ func TestThrough_OneTurnForAWholeAction(t *testing.T) {
 	}
 }
 
+// Sending a file asks the reader for the person's inboxes on its way: that is
+// part of the same turn, or it would wait for the place it holds itself.
+func TestPool_ATurnInsideATurnIsTheSame(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		// Arrange
+		p := New(3)
+		ctx, leave, err := p.Enter(who(3, 1), Upload, time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		// Act
+		_, leaveInner, errInner := p.Enter(ctx, Read, time.Second)
+		leaveInner()
+		held := refused(p, Read)
+		leave()
+		ended := refused(p, Read)
+		_, leaveLate, errLate := p.Enter(ctx, Read, time.Second) // something that outlived the turn
+		taken := refused(p, Read)
+		leaveLate()
+
+		// Assert
+		if errInner != nil || !held || ended {
+			t.Errorf("inside %v; held after it %v, after the whole %v", errInner, held, ended)
+		}
+		if errLate != nil || !taken || refused(p, Read) {
+			t.Errorf("after its end: %v, took a place of its own %v", errLate, taken)
+		}
+	})
+}
+
 func TestPool_NoneIsNoLimit(t *testing.T) {
 	var p *Pool
 	for range 9 {
