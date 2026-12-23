@@ -841,7 +841,7 @@ func eventText(lang string, m inbox.Message) (text, because string) {
 		}
 		return tr(lang, "The bot passed this chat to your team:"), because
 	case inbox.Opened:
-		return tr(lang, "The chat was passed to your team"), ""
+		return tr(lang, "From here your team has the chat"), ""
 	case inbox.ToBot:
 		return tr(lang, "The chat was given to the bot"), ""
 	case inbox.Closed:

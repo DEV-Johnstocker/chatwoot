@@ -93,6 +93,23 @@ Scope and gates: `../pronto-signin.contract.md`.
 | Notes | Staff's private notes are shown as "Only your team sees this"; the bot's technical ones are not | They are written for the team; the bot's are for its own use |
 | Left out | A field without data (Budget), and customer pictures that stay with the channel | The page must not guess |
 
+## Inbox: answering chats (2026-12-24)
+
+Code: `internal/desk`, `internal/inbox/acting.go` and `sends.go`, schema v32.
+
+| Topic | Decision | Why |
+|---|---|---|
+| Who may write to the customer | One at a time: the person who has the chat. The bot's chat and a colleague's must be taken over first; the second of two people is told who has it | A customer who gets two answers, from the bot or from two people, trusts neither. Taking over is one click and shows the colleague who has the chat now |
+| Private notes | Anybody who may see the chat, also while the bot has it | They are for the team, and disturb no answer |
+| Before each change | The person's session, role and business are read again, and the chat as Chatwoot has it at that moment, with the person's own token | The page may be old, and a cache must not decide who writes to a customer |
+| Without a person | The shared password, and an environment without `CHATWOOT_PLATFORM_TOKEN`, only read; the page says why | A message must carry somebody's name |
+| One form, one message | Each form has a random id. Its hash with the person, chat, kind and content is stored before Chatwoot is asked (`pronto_inbox_sends`: no text) | A double click, Back, and a reload repeat the same request |
+| No answer from Chatwoot | The page says that the message may have been sent and shows the chat. Nothing is repeated by itself | Only a person can see whether it is there |
+| Text not sent | Stays in the box. The browser tab keeps drafts by person, business, chat and kind; signing out removes them | A session can end in the middle of an answer; our database need not hold unsent text |
+| After giving back or closing | Client staff land on the list, others on the chat | Staff may no longer open that chat |
+| Files | Received whole, in a temporary file without a name, before Chatwoot is called; at most 25 MB | A slow phone must not hold one of Chatwoot's few threads |
+| What is kept of it | An event with person, business and chat number, looked up in the database; not on Home or History | Those pages are about changes to the bot, and answers would fill them |
+
 ## Where things are
 
 - Plan, phases and next steps: issue #1 (checklist).

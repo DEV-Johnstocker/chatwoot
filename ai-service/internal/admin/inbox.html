@@ -95,6 +95,7 @@
   .inbox-news { margin: 0 0 8px; text-align: center; }
   .inbox-news button { border-radius: 999px; background: var(--info-bg); color: var(--info-text); }
   .inbox-kept { width: 100%; max-width: 560px; text-align: start; margin: 0 0 8px; }
+  .inbox-kept textarea { min-height: 0; height: 76px; }
   .inbox-kept label { display: block; font-size: .8rem; color: var(--muted); margin-bottom: 4px; }
   .inbox-box, .inbox-name, .inbox-write > .inbox-why { border: 1px solid var(--border); border-radius: 12px; background: var(--card); }
   .inbox-box:focus-within { border-color: var(--accent); }
@@ -116,7 +117,8 @@
   .inbox-send { display: flex; align-items: center; gap: 8px; }
   .inbox-send button[type="submit"] { margin-left: auto; min-height: 40px; padding: 0 16px; font-size: .875rem; font-weight: 600; }
   .inbox-send button[type="submit"] svg { display: none; }
-  .inbox-send .clip { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; min-width: 0; margin: 0; font-size: .8rem; font-weight: 500; cursor: pointer; border-radius: 8px; padding: 0 4px; }
+  .inbox-send .clip > span { white-space: nowrap; }
+  .inbox-send .clip { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; flex: none; margin: 0; font-size: .8rem; font-weight: 500; cursor: pointer; border-radius: 8px; padding: 0 4px; }
   .inbox-send .clip:focus-within { outline: 2px solid var(--accent); }
   .inbox-send .clip > input { width: 150px; min-width: 0; padding: 0; border: 0; min-height: 0; background: transparent; color: var(--muted); font-size: .8rem; }
   .inbox-send .clip > input::file-selector-button { display: none; }
@@ -383,7 +385,7 @@
 {{end}}
 
 {{define "inbox-form"}}
-          <form method="post" enctype="multipart/form-data" action="{{.URL}}" data-sends="{{.Busy}}" data-kind="{{.Kind}}" data-draft="{{.Draft}}" data-no-warn>
+          <form method="post" enctype="multipart/form-data" autocomplete="off" action="{{.URL}}" data-sends="{{.Busy}}" data-kind="{{.Kind}}" data-draft="{{.Draft}}" data-no-warn>
             <input type="hidden" name="kind" value="{{.Kind}}"><input type="hidden" name="id" value="{{.ID}}" data-held>
             <textarea name="text" rows="1" aria-label="{{.Label}}" placeholder="{{.Hint}}" dir="auto" data-held>{{.Text}}</textarea>
             <div class="inbox-send">

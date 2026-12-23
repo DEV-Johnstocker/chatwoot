@@ -156,6 +156,7 @@ Customer ─► Chatwoot ── Agent Bot webhook (HMAC signed) ──► POST /
 | GET/POST | `/admin/comments` | Comment leads: send one private reply or dismiss |
 | GET/POST | `/admin/signin`, `/admin/welcome`, `/admin/forgot`, `/admin/team` | Each person's own sign-in and the Team page (only with sign-in on) |
 | GET | `/admin/inbox`, `/admin/inbox/{chat}`, `/admin/inbox/{chat}/customer` | A business's chats, read from Chatwoot; needs `CHATWOOT_READER_TOKEN`. Scope and limits: [`pronto-inbox.contract.md`](pronto-inbox.contract.md) |
+| POST | `/admin/inbox/{chat}/take`, `give`, `close`, `name`, `send` | Take a chat over, give it back to the bot, close it, say one's name, send a reply or note with a file. Needs a person's own sign-in and `CHATWOOT_PLATFORM_TOKEN` |
 | GET/POST | the sign-in pages, `/admin/inventory` and the Inbox on `APP_LISTEN_ADDR` | The client address; pages outside this list are 404 |
 
 ## Configuration

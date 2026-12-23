@@ -10,12 +10,14 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/chatwoot"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/desk"
@@ -799,6 +801,23 @@ func TestInbox_ReplyBox(t *testing.T) {
 	}
 }
 
+// On Back a browser puts what was typed into a page it asks for anew, which has
+// a new form id: the text would be sent a second time.
+func TestInbox_TheBrowserDoesNotFillTheBoxAgain(t *testing.T) {
+	// Arrange
+	e := newActEnv(t)
+	e.mine(41)
+
+	// Act
+	rec := e.open(t, e.writer(people.RoleOwner), page("/admin/inbox/41?account=3"))
+
+	// Assert
+	forms := regexp.MustCompile(`<form[^>]*data-kind="[^>]*>`).FindAllString(text(rec), -1)
+	if len(forms) != 2 || !strings.Contains(forms[0], `autocomplete="off"`) || !strings.Contains(forms[1], `autocomplete="off"`) {
+		t.Fatalf("%q", forms)
+	}
+}
+
 func TestInbox_TheSharedPasswordOnlyReads(t *testing.T) {
 	// Arrange
 	e := newActEnv(t)
@@ -838,4 +857,84 @@ func TestSignIn_SaysThatTheMessageWasNotSent(t *testing.T) {
 
 	// Assert
 	wantWords(t, rec, "Nothing was sent, because your sign-in had ended. Sign in and open the chat again.")
+}
+
+func TestSend_ASlowUploadOutlivesTheServersLimits(t *testing.T) {
+	// Arrange: the server gives a page 200 ms; the phone needs about half a second.
+	t.Setenv("TMPDIR", t.TempDir())
+	e := newActEnv(t)
+	e.mine(41)
+	srv := httptest.NewUnstartedServer(e.app)
+	srv.Config.ReadTimeout, srv.Config.WriteTimeout = 200*time.Millisecond, 200*time.Millisecond
+	srv.Start()
+	defer srv.Close()
+	form := sendForm(41, &formFile{"a.bin", "", strings.Repeat("x", 1<<20)}, message("reply", "slow")...)
+	all, _ := io.ReadAll(form.Body)
+	out, in := io.Pipe()
+	go func() {
+		for part := range slices.Chunk(all, len(all)/10+1) {
+			time.Sleep(50 * time.Millisecond)
+			_, _ = in.Write(part)
+		}
+		_ = in.Close()
+	}()
+	req, _ := http.NewRequest(http.MethodPost, srv.URL+form.URL.String(), out)
+	req.Header = form.Header
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
+	// Act
+	res, err := client.Do(signed(req, e.session(t, e.writer(people.RoleOwner), true)))
+
+	// Assert: and no file is left behind.
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	left, _ := os.ReadDir(os.TempDir())
+	if res.StatusCode != http.StatusSeeOther || len(e.files) != 1 || len(left) != 0 {
+		t.Fatalf("%d, %d files sent, %d left", res.StatusCode, len(e.files), len(left))
+	}
+}
+
+func TestSend_AnUploadThatBreaksOffSendsNothing(t *testing.T) {
+	// Arrange
+	t.Setenv("TMPDIR", t.TempDir())
+	e := newActEnv(t)
+	e.mine(41)
+	whole := sendForm(41, &formFile{"a.bin", "", strings.Repeat("x", 1<<20)}, message("reply", "half")...)
+	whole.Body = io.NopCloser(io.LimitReader(whole.Body, 1<<19))
+
+	// Act
+	rec := e.open(t, e.writer(people.RoleOwner), whole)
+
+	// Assert
+	left, _ := os.ReadDir(os.TempDir())
+	if rec.Code != http.StatusBadGateway || !strings.Contains(text(rec), "half</textarea>") || len(e.took()) != 0 || len(left) != 0 {
+		t.Fatalf("%d, sent %q, %d files left", rec.Code, e.took(), len(left))
+	}
+}
+
+func TestUploadSlots(t *testing.T) {
+	// Arrange
+	var s uploadSlots
+	var ends []func()
+	start := func(who string) bool {
+		end, ok := s.start(who)
+		if ok {
+			ends = append(ends, end)
+		}
+		return ok
+	}
+
+	// Act
+	own := []bool{start("a"), start("a"), start("a")}
+	all := []bool{start("b"), start("b"), start("c"), start("c"), start("d")}
+	for _, end := range ends {
+		end()
+	}
+
+	// Assert
+	if !slices.Equal(own, []bool{true, true, false}) || !slices.Equal(all, []bool{true, true, true, true, false}) || !start("a") || len(s.by) != 1 {
+		t.Fatalf("own %v, all %v, left %v", own, all, s.by)
+	}
 }

@@ -97,7 +97,7 @@ func init() {
 		"the customer sent very many messages":            "ลูกค้าส่งข้อความจำนวนมาก",
 		"The bot passed this chat to your team":           "บอตส่งแชทนี้ให้ทีมของคุณ",
 		"The bot passed this chat to your team:":          "บอตส่งแชทนี้ให้ทีมของคุณ:",
-		"The chat was passed to your team":                "แชทถูกส่งให้ทีมของคุณ",
+		"From here your team has the chat":                "จากตรงนี้ทีมของคุณดูแลแชท",
 		"The chat was given to the bot":                   "แชทถูกส่งให้บอต",
 		"The chat was closed":                             "แชทถูกปิด",
 		"The chat was put on hold":                        "แชทถูกพักไว้",
