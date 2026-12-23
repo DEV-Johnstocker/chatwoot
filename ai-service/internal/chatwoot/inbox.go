@@ -56,6 +56,7 @@ type inboxChat struct {
 	WaitingSince int64  `json:"waiting_since"`
 	LastActivity int64  `json:"last_activity_at"`
 	CreatedAt    int64  `json:"created_at"`
+	CanReply     *bool  `json:"can_reply"` // Chatwoot's rule for the channel's time limit
 	Meta         struct {
 		Channel string `json:"channel"`
 		Sender  struct {
@@ -86,7 +87,8 @@ type inboxMessage struct {
 	} `json:"sender"`
 	Attachments []inboxFile `json:"attachments"`
 	Attributes  struct {
-		Deleted  bool `json:"deleted"`
+		Deleted  bool   `json:"deleted"`
+		Error    string `json:"external_error"`
 		Activity struct {
 			Type   string `json:"type"`
 			Status string `json:"status"`
@@ -112,7 +114,7 @@ func unixTime(s int64) time.Time {
 func (c inboxChat) chat() inbox.Chat {
 	out := inbox.Chat{AccountID: c.AccountID, ID: c.ID, InboxID: c.InboxID, Status: c.Status, Channel: channelOf(c.Meta.Channel),
 		Name: c.Meta.Sender.Name, Phone: c.Meta.Sender.Phone, WaitingSince: unixTime(c.WaitingSince),
-		LastActivity: unixTime(c.LastActivity), Created: unixTime(c.CreatedAt)}
+		LastActivity: unixTime(c.LastActivity), Created: unixTime(c.CreatedAt), TooLate: c.CanReply != nil && !*c.CanReply}
 	// While the bot has the chat it is the assignee, and a bot's id can equal a person's.
 	if a := c.Meta.Assignee; a != nil && c.Meta.AssigneeType == "User" {
 		out.AssigneeID, out.Assignee = a.ID, a.Name
@@ -199,7 +201,9 @@ func (m inboxMessage) message() inbox.Message {
 		return out
 	}
 	out.Text, out.Cut = begin(m.Content, maxText)
-	out.Failed = m.Status == "failed"
+	if out.Failed = m.Status == "failed"; out.Failed {
+		out.Undelivered = undelivered(m.Attributes.Error)
+	}
 	if out.From == inbox.Note {
 		out.Text = mention.ReplaceAllString(out.Text, "$1")
 	}
@@ -209,6 +213,25 @@ func (m inboxMessage) message() inbox.Message {
 	return out
 }
 
+// channelCode is the number Meta gives an error: "(#10) …" or "10 - …".
+var channelCode = regexp.MustCompile(`^(?:\(#(\d+)\)|(\d+) - )`)
+
+// undelivered is what is known about why a channel refused a message. Its own
+// words are left out: they can hold ids.
+func undelivered(said string) string {
+	code := channelCode.FindStringSubmatch(said)
+	switch {
+	case strings.Contains(said, "outside") && strings.Contains(said, "window"):
+		return inbox.TooLate
+	case code == nil:
+	case code[1]+code[2] == "551":
+		return inbox.Away
+	case code[1]+code[2] == "190":
+		return inbox.Disconnected
+	}
+	return ""
+}
+
 // fileName is the name at the end of a file's address, in letters that are
 // safe to show and to save under.
 func fileName(raw string) string {
@@ -216,12 +239,19 @@ func fileName(raw string) string {
 	if err != nil || u.Path == "" {
 		return ""
 	}
-	name := strings.Map(func(r rune) rune {
+	return CleanFileName(u.Path)
+}
+
+// CleanFileName is the last part of a file's name or path without signs that
+// are not letters to people or that some system reads as something else. It is
+// "" when nothing is left.
+func CleanFileName(name string) string {
+	name = strings.Map(func(r rune) rune {
 		if !unicode.IsPrint(r) || strings.ContainsRune(`/\:*?"<>|`, r) {
 			return -1
 		}
 		return r
-	}, path.Base(u.Path))
+	}, path.Base(strings.ReplaceAll(name, `\`, "/")))
 	if name = strings.Trim(name, ". "); len([]rune(name)) > 80 { // keep the ending
 		r := []rune(name)
 		name = string(r[:40]) + "…" + string(r[len(r)-39:])
@@ -310,7 +340,7 @@ func (r *InboxReader) Chat(ctx context.Context, acct, id int64) (inbox.Chat, err
 	var c inboxChat
 	want := fields{"id": value(&c.ID), "account_id": value(&c.AccountID), "inbox_id": value(&c.InboxID), "status": value(&c.Status),
 		"waiting_since": value(&c.WaitingSince), "last_activity_at": value(&c.LastActivity), "created_at": value(&c.CreatedAt),
-		"meta": value(&c.Meta), "last_non_activity_message": value(&c.Last)}
+		"can_reply": value(&c.CanReply), "meta": value(&c.Meta), "last_non_activity_message": value(&c.Last)}
 	if err := r.read(ctx, fmt.Sprintf("/api/v1/accounts/%d/conversations/%d", acct, id), nil, want); err != nil {
 		return inbox.Chat{}, refused(err, inbox.ErrNotFound)
 	}

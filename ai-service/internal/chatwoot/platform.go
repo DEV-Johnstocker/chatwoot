@@ -12,9 +12,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -28,10 +30,10 @@ const (
 // token was not given.
 const notPermissible = "Non permissible resource"
 
-// kept are the only refusals whose words are kept. The last two are Chatwoot's
-// for a record that is not there: Rails' own, which the Platform API uses, and
-// the one of its other controllers.
-var kept = []string{notPermissible, "Not Found", "Resource could not be found"}
+// kept are the only refusals whose words are kept. The second and third are
+// Chatwoot's for a record that is not there: Rails' own, which the Platform API
+// uses, and the one of its other controllers. The rest are for messages.
+var kept = []string{notPermissible, "Not Found", "Resource could not be found", tooManyMessages, wrongFileType, fileTooBig}
 
 const notShown = "answer not shown"
 
@@ -171,31 +173,52 @@ func NotFound(err error) bool {
 	return errors.As(err, &refused) && refused.Status == http.StatusNotFound && refused.Body != notShown
 }
 
-// call sends one request. These answers can hold tokens, emails and passwords,
-// so an error has the path and the status and never the body.
+// call sends one request with a JSON body, or with none.
 func call(ctx context.Context, hc *http.Client, baseURL, token, method, path string, body, out any) error {
+	if body == nil {
+		return ask(ctx, hc, baseURL, token, method, path, nil, out)
+	}
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return err
+	}
+	return ask(ctx, hc, baseURL, token, method, path, &payload{kind: "application/json", size: int64(len(buf)), body: bytes.NewReader(buf)}, out)
+}
+
+type payload struct {
+	kind string
+	size int64
+	body io.Reader
+}
+
+// ask sends one request. These answers can hold tokens, emails and passwords,
+// so an error has the path and the status and never the body.
+func ask(ctx context.Context, hc *http.Client, baseURL, token, method, path string, body *payload, out any) error {
+	// Until the head of the request is written, Chatwoot knows nothing of it.
+	var begun atomic.Bool
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{WroteHeaders: func() { begun.Store(true) }})
 	var reader io.Reader
 	if body != nil {
-		buf, err := json.Marshal(body)
-		if err != nil {
-			return err
-		}
-		reader = bytes.NewReader(buf)
+		reader = body.body
 	}
 	req, err := http.NewRequestWithContext(ctx, method, baseURL+path, reader)
 	if err != nil {
-		return fmt.Errorf("chatwoot %s: the request could not be made", path)
+		return fmt.Errorf("chatwoot %s: %w: the request could not be made", path, errNotSent)
 	}
 	req.Header.Set("api_access_token", token)
 	req.Header.Set("Accept", "application/json")
 	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Content-Type", body.kind)
+		req.ContentLength = body.size
 	}
 	resp, err := hc.Do(req)
 	if err != nil {
 		var uerr *url.Error
 		if errors.As(err, &uerr) {
 			err = uerr.Err
+		}
+		if !begun.Load() {
+			return fmt.Errorf("chatwoot %s: %w (%w)", path, errNotSent, err)
 		}
 		return fmt.Errorf("chatwoot %s: %w", path, err)
 	}

@@ -76,6 +76,7 @@ type Chat struct {
 	LastIncoming           bool   // the customer wrote it
 	LastFile               string // the kind of its first file, when it has one
 	LastSender             Sender
+	TooLate                bool // the channel takes no reply any more until the customer writes
 }
 
 // NeedsPerson reports a customer waiting for staff. The waiting time decides:
@@ -131,11 +132,20 @@ type Message struct {
 	At      time.Time
 	Deleted bool
 	Failed  bool // it did not reach the customer
-	Files   []File
-	Event   EventKind
-	Reason  string // why the bot passed the chat on: its code, "customer-request"
-	Because string // the same in the bot's own words
+	// Undelivered is why, when that is known: TooLate, Away or Disconnected.
+	Undelivered string
+	Files       []File
+	Event       EventKind
+	Reason      string // why the bot passed the chat on: its code, "customer-request"
+	Because     string // the same in the bot's own words
 }
+
+// Why a channel did not deliver a message.
+const (
+	TooLate      = "late"       // the customer's last message is too long ago
+	Away         = "away"       // the customer cannot be reached, or has blocked the page
+	Disconnected = "connection" // the channel does not know the business any more
+)
 
 // File is something attached to a message. URL and Small are Chatwoot's
 // addresses and are never shown: the browser asks Pronto (chatwoot.FileStore).

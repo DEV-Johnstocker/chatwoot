@@ -9,23 +9,29 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// Whose chats are "mine": the Chatwoot user Pronto made for a person.
-// Issue: DEV-Johnstocker/chatwoot#1
-func TestPostgres_ChatUserIsOnlyRead(t *testing.T) {
-	// Arrange
+func testDB(t *testing.T) *Postgres {
+	t.Helper()
 	dsn := os.Getenv("TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("TEST_DATABASE_URL not set")
 	}
-	ctx := context.Background()
-	pool, err := pgxpool.New(ctx, dsn)
+	pool, err := pgxpool.New(context.Background(), dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	if err := (&knowledge.Postgres{Pool: pool}).Migrate(ctx); err != nil {
+	if err := (&knowledge.Postgres{Pool: pool}).Migrate(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	return &Postgres{Pool: pool}
+}
+
+// Whose chats are "mine": the Chatwoot user Pronto made for a person.
+// Issue: DEV-Johnstocker/chatwoot#1
+func TestPostgres_ChatUserIsOnlyRead(t *testing.T) {
+	// Arrange
+	ctx, db := context.Background(), testDB(t)
+	pool := db.Pool
 	clean := func() {
 		_, _ = pool.Exec(ctx, "DELETE FROM pronto_chatwoot_users WHERE address LIKE 'inboxtest-%'")
 		_, _ = pool.Exec(ctx, "DELETE FROM pronto_users WHERE email LIKE 'inboxtest-%'")
@@ -44,7 +50,6 @@ func TestPostgres_ChatUserIsOnlyRead(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	db := &Postgres{Pool: pool}
 
 	for id, want := range map[int64]int64{ready: 987654, halfway: 0, none: 0} {
 		// Act

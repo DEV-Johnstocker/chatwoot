@@ -2,6 +2,7 @@ package inbox
 
 import (
 	"context"
+	"maps"
 	"sync"
 	"time"
 )
@@ -98,4 +99,12 @@ func (c *cache[K, V]) drop(k K, e *entry[V]) {
 	if c.m[k] == e {
 		delete(c.m, k)
 	}
+}
+
+// forget drops the answers for the keys that match, also those still being
+// loaded: they may have been asked before the change.
+func (c *cache[K, V]) forget(match func(K) bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	maps.DeleteFunc(c.m, func(k K, _ *entry[V]) bool { return match(k) })
 }

@@ -8,8 +8,9 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// Postgres reads who a person is in Chatwoot. The row is made by
-// internal/identity when they first act; looking at the Inbox never makes one.
+// Postgres reads who a person is in Chatwoot, whose row internal/identity makes
+// when they first act; looking at the Inbox never makes one. It also remembers
+// which messages were sent (sends.go).
 type Postgres struct{ Pool *pgxpool.Pool }
 
 // ChatUser is the person's Chatwoot user, or 0 when they have none yet.

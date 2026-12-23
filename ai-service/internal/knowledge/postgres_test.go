@@ -29,7 +29,7 @@ func openTestDB(t *testing.T) *Postgres {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	if _, err := pool.Exec(ctx, "DROP TABLE IF EXISTS kb_chunks, kb_documents, business_profiles, kb_audit, mcp_tokens, oauth_codes, oauth_grants, oauth_clients, team_members, admin_events, web_sources, chatwoot_inboxes, ai_pending_changes, fb_comments, bot_schedules, bot_images, reply_ratings, sales, bot_images_removed, pronto_chatwoot_members, pronto_chatwoot_users, pronto_backup_codes, pronto_links, pronto_sessions, pronto_user_accounts, pronto_users, kb_schema_version"); err != nil {
+	if _, err := pool.Exec(ctx, "DROP TABLE IF EXISTS kb_chunks, kb_documents, business_profiles, kb_audit, mcp_tokens, oauth_codes, oauth_grants, oauth_clients, team_members, admin_events, web_sources, chatwoot_inboxes, ai_pending_changes, fb_comments, bot_schedules, bot_images, reply_ratings, sales, bot_images_removed, pronto_inbox_sends, pronto_chatwoot_members, pronto_chatwoot_users, pronto_backup_codes, pronto_links, pronto_sessions, pronto_user_accounts, pronto_users, kb_schema_version"); err != nil {
 		t.Fatal(err)
 	}
 	p := &Postgres{Pool: pool}
@@ -1732,5 +1732,45 @@ func TestMigrate_V31AddsChatwootUsersClosedToAPIRoles(t *testing.T) {
 	}
 	if version != SchemaVersion || people != 2 || rlsOn != 2 || open {
 		t.Fatalf("version=%d people=%d tables with rls=%d open to api roles=%v", version, people, rlsOn, open)
+	}
+}
+
+func TestMigrate_V32AddsSendsClosedToAPIRoles(t *testing.T) {
+	// Arrange: a v31 database whose API roles get every new table.
+	db := openTestDB(t)
+	ctx := context.Background()
+	if _, err := db.Pool.Exec(ctx, `DO $$ BEGIN
+			IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN CREATE ROLE anon NOLOGIN; END IF;
+			IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN CREATE ROLE authenticated NOLOGIN; END IF;
+		END $$;
+		ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated;
+		DROP TABLE pronto_inbox_sends;
+		INSERT INTO pronto_users (email, role) VALUES ('one@example.com', 'team');
+		UPDATE kb_schema_version SET version = 31;`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = db.Pool.Exec(context.Background(), `ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM anon, authenticated`)
+	})
+
+	// Act
+	err, again := db.Migrate(ctx), db.Migrate(ctx)
+	_, short := db.Pool.Exec(ctx, `INSERT INTO pronto_inbox_sends (key, state) VALUES ('abc', 'sent')`)
+	_, state := db.Pool.Exec(ctx, `INSERT INTO pronto_inbox_sends (key, state) VALUES (sha256('a'), 'other')`)
+
+	// Assert
+	if err != nil || again != nil || short == nil || state == nil {
+		t.Fatalf("migrate=%v again=%v; a short key: %v; an unknown state: %v", err, again, short, state)
+	}
+	var version, people int
+	var rls, open bool
+	if err := db.Pool.QueryRow(ctx, `SELECT (SELECT version FROM kb_schema_version), (SELECT count(*) FROM pronto_users),
+		(SELECT relrowsecurity FROM pg_class WHERE relname = 'pronto_inbox_sends'),
+		EXISTS (SELECT 1 FROM pg_roles r WHERE r.rolname IN ('anon', 'authenticated') AND has_table_privilege(r.rolname, 'pronto_inbox_sends', 'SELECT,INSERT,UPDATE,DELETE'))`).
+		Scan(&version, &people, &rls, &open); err != nil {
+		t.Fatal(err)
+	}
+	if version != SchemaVersion || people != 1 || !rls || open {
+		t.Fatalf("version=%d people=%d rls=%v open to api roles=%v", version, people, rls, open)
 	}
 }

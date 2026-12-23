@@ -69,6 +69,7 @@ var RequiredTables = []string{
 	"pronto_backup_codes",
 	"pronto_chatwoot_users",
 	"pronto_chatwoot_members",
+	"pronto_inbox_sends",
 }
 
 // Report is the outcome of one restore check. It holds counts, never content.

@@ -55,6 +55,7 @@ var appliedSchemaSHA256 = map[string]string{
 	"schema_v29.sql": "06c46efd8885a6bace3dcca68b6005cc8d5274da285c64d71aed55a8650ed4ac",
 	"schema_v30.sql": "d9fe7286037d8772eecba70711d67bbdc558d625cfa76df0add225fd101be7aa",
 	"schema_v31.sql": "af38d6374d2f192cf8bb5bd66e5f48c434a02ed030966d1236881bdc0cf38311",
+	"schema_v32.sql": "647a740648eedd14c6c6ed8b9a93c1c744ab59631528be851eb6a8eaf9661f14",
 }
 
 // destructiveAck marks a reviewed destructive statement. It must give a reason.
