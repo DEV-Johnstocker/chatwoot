@@ -67,6 +67,10 @@ var pages = template.Must(template.New("pages").Funcs(template.FuncMap{
 	// (approutes.go). canSwitch offers the business picker. Replaced per request.
 	"client":    func() bool { return false },
 	"canSwitch": func() bool { return true },
+	// staff is a page for client staff, who start with the chats; hasInbox
+	// offers the Inbox in the menu. Replaced per request.
+	"staff":    func() bool { return false },
+	"hasInbox": func() bool { return false },
 	// pageAccount is the ?account= of the page, carried by the theme and
 	// language switches; replaced per request.
 	"pageAccount": func() string { return "" },
@@ -128,6 +132,10 @@ type Handler struct {
 	Inventory InventoryBook
 	onceMu    sync.Mutex
 	once      map[string]time.Time
+
+	// Inbox shows a business's chats (inbox.go); nil turns that page off (no
+	// reader token).
+	Inbox *InboxPage
 
 	// Places lists known accounts and inboxes for the dropdowns; nil shows
 	// only the current value.
@@ -318,6 +326,7 @@ func (h *Handler) Routes(mux *http.ServeMux) {
 	mux.Handle("GET /admin/promotions", wrap(h.keepAccount(h.showPromos)))
 	mux.Handle("GET /admin/inventory", wrap(h.keepAccount(h.showInventory)))
 	mux.Handle("POST /admin/inventory", wrap(h.submitInventory))
+	h.inboxRoutes(func(pattern string, f http.HandlerFunc) { mux.Handle(pattern, wrap(h.keepAccount(f))) })
 	if h.People != nil {
 		mux.Handle("GET /admin/team", wrap(h.keepAccount(h.showTeam)))
 		mux.Handle("POST /admin/team", wrap(h.submitTeam))
@@ -584,14 +593,19 @@ func (h *Handler) renderPage(w http.ResponseWriter, r *http.Request, status int,
 				}
 				return h.menuCounts(r.Context(), acct)
 			}),
-			"hasTeam": func() bool { return h.People != nil },
-			"client":  func() bool { return isClient }, "canSwitch": func() bool { return !isClient || len(client.Accounts) > 1 },
+			"hasTeam": func() bool { return h.People != nil }, "hasInbox": func() bool { return h.Inbox != nil },
+			"staff":  func() bool { return isClient && client.Role == people.RoleStaff },
+			"client": func() bool { return isClient }, "canSwitch": func() bool { return !isClient || len(client.Accounts) > 1 },
 			"navAccount": func() int64 { return acct }, "navHref": navHrefFunc(acct),
 			"navOpen": navOpenFunc(foldedGroups(r))})
 		var buf bytes.Buffer
 		if err = t.ExecuteTemplate(&buf, name, data); err == nil {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			if name != signInTemplate {
+			switch name {
+			case signInTemplate:
+			case inboxTemplate:
+				w.Header().Set("Content-Security-Policy", inboxCSP)
+			default:
 				w.Header().Set("Content-Security-Policy", partsCSP)
 			}
 			w.WriteHeader(status)

@@ -1,7 +1,7 @@
 // fallow-ignore-file unused-file -- loaded by layout.html, embedded with go:embed
 // Small enhancements for the ai-service admin pages. Every page works
 // without this file; it only adds Copy and Show password buttons, "are you sure?" checks, text previews,
-// Enter-to-send, a "bot is replying" state in the test chat and folding menu groups.
+// Enter-to-send, a "bot is replying" state in the test chat, folding menu groups and new messages in the Inbox.
 // Rules: never build HTML from strings, no eval, no inline handlers (the CSP allows
 // only our own files and enforces Trusted Types).
 'use strict';
@@ -434,4 +434,125 @@
     window.addEventListener('load', floatIfOutOfSight);
   };
   showSavedOnce();
+
+  // <main data-changed="ADDRESS"> (the Inbox) keeps itself fresh. It asks that
+  // address whether anything is new, and only then fetches the page again and
+  // changes what differs, so the place in the list, the keyboard's place and a
+  // half-typed search stay. It asks nothing while the tab is hidden, less often
+  // while the server fails, and stops when nobody has touched the page for two
+  // hours: asking counts as use and would keep a forgotten sign-in alive.
+  const keyOf = (node) => (node && node.dataset ? node.dataset.key : undefined);
+  const matchAttributes = (now, next) => {
+    for (const { name } of [...now.attributes]) if (!next.hasAttribute(name)) now.removeAttribute(name);
+    for (const { name, value } of next.attributes) if (now.getAttribute(name) !== value) now.setAttribute(name, value);
+  };
+  const match = (now, next) => {
+    if (now.isEqualNode(next)) return;
+    if (now.nodeName !== next.nodeName) {
+      now.replaceWith(document.importNode(next, true));
+    } else if (now instanceof Element) {
+      matchAttributes(now, next);
+      matchChildren(now, next);
+    } else {
+      now.nodeValue = next.nodeValue;
+    }
+  };
+  // Children with a data-key are the same row or message wherever they are now.
+  const matchChildren = (now, next) => {
+    const wanted = new Set([...next.children].map(keyOf));
+    const rows = new Map();
+    for (const child of [...now.children]) {
+      const key = keyOf(child);
+      if (key === undefined) continue;
+      if (wanted.has(key)) rows.set(key, child); else child.remove();
+    }
+    let at = now.firstChild;
+    for (const child of [...next.childNodes]) {
+      const key = keyOf(child);
+      const same = key === undefined ? (keyOf(at) === undefined ? at : null) : rows.get(key);
+      if (!same) {
+        now.insertBefore(document.importNode(child, true), at);
+        continue;
+      }
+      if (same === at) at = at.nextSibling; else now.insertBefore(same, at);
+      match(same, child);
+    }
+    while (at) {
+      const rest = at.nextSibling;
+      at.remove();
+      at = rest;
+    }
+  };
+  const fetchPage = () => new Promise((resolve, reject) => {
+    const ask = new XMLHttpRequest(); // gives a document without making HTML from text here
+    ask.responseType = 'document';
+    ask.timeout = 20000;
+    ask.onload = () => (ask.status < 500 && ask.response ? resolve(ask.response) : reject(new Error('no page')));
+    ask.onerror = ask.ontimeout = reject;
+    ask.open('GET', location.href);
+    ask.send();
+  });
+  const keepFresh = (main) => {
+    const every = 5000, slowest = 60000, forgotten = 2 * 60 * 60 * 1000;
+    let wait = every, failed = 0, timer = 0, busy = false, touched = Date.now(), drawnAt = Date.now();
+    const sayOff = (off) => { for (const note of main.querySelectorAll('[data-live-off]')) note.hidden = !off; };
+    const draw = async () => {
+      const page = await fetchPage();
+      const next = page.querySelector('main[data-changed]');
+      if (!next) { // signed out, or no longer allowed: let the browser show what is there
+        location.reload();
+        return;
+      }
+      match(main, next);
+      document.title = page.title;
+      const links = (doc) => [...doc.querySelectorAll('a[href^="/admin/inbox?"]')].filter((a) => a.querySelector('.nav-label'));
+      const nextLinks = links(page);
+      links(document).forEach((link, i) => { if (nextLinks[i]) match(link, nextLinks[i]); });
+      drawnAt = Date.now();
+    };
+    const check = async () => {
+      const answer = await fetch(main.dataset.changed, { redirect: 'manual', cache: 'no-store', signal: AbortSignal.timeout(20000) });
+      if (answer.type === 'opaqueredirect') {
+        location.reload();
+        return;
+      }
+      if (!answer.ok) throw new Error('not now');
+      // Once a minute anyway, for "2 min" to become "3 min".
+      if ((await answer.json()).changed || Date.now() - drawnAt > 60000) await draw();
+    };
+    const resting = () => document.hidden || Date.now() - touched > forgotten;
+    const plan = (ms) => {
+      clearTimeout(timer);
+      timer = setTimeout(turn, ms);
+    };
+    const turn = async () => {
+      if (busy || resting()) return;
+      busy = true;
+      try {
+        await check();
+        failed = 0;
+        wait = every;
+      } catch {
+        failed += 1;
+        wait = Math.min(wait * 2, slowest);
+      }
+      busy = false;
+      sayOff(failed > 1);
+      plan(wait);
+    };
+    const touch = () => {
+      const slept = Date.now() - touched > forgotten;
+      touched = Date.now();
+      if (slept) plan(0);
+    };
+    for (const kind of ['pointerdown', 'keydown', 'wheel']) document.addEventListener(kind, touch, { passive: true });
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) return;
+      touched = Date.now();
+      plan(0);
+    });
+    window.addEventListener('pageshow', (event) => { if (event.persisted) plan(0); });
+    plan(every);
+  };
+  document.querySelectorAll('main[data-changed]').forEach(keepFresh);
 })();

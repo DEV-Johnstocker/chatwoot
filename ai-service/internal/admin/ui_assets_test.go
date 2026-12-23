@@ -20,12 +20,15 @@ import (
 // served, and the security header that lets them work.
 // Issue: DEV-Johnstocker/chatwoot#1
 
-// The two headers, word for word: a change to either must be made here too.
+// The headers, word for word: a change to one must be made here too.
 const (
 	strictHeader = "default-src 'none'; img-src data:; script-src 'self'; style-src 'unsafe-inline'; form-action 'self'; " +
 		"frame-ancestors 'none'; base-uri 'none'; require-trusted-types-for 'script'; trusted-types 'none'"
 	partsHeader = "default-src 'none'; img-src 'self' data:; script-src 'self'; style-src 'self' 'unsafe-inline'; form-action 'self'; " +
 		"frame-ancestors 'none'; base-uri 'none'; require-trusted-types-for 'script'; trusted-types lit-html"
+	// The Inbox alone may ask its own server for news.
+	inboxHeader = "default-src 'none'; img-src 'self' data:; script-src 'self'; style-src 'self' 'unsafe-inline'; form-action 'self'; " +
+		"frame-ancestors 'none'; base-uri 'none'; require-trusted-types-for 'script'; trusted-types lit-html; connect-src 'self'"
 )
 
 func readFile(t *testing.T, name string) string {
@@ -173,7 +176,7 @@ var uiFiles = map[string]string{"pronto-ui.js": "text/javascript; charset=utf-8"
 
 func TestUI_HeaderOfEachKindOfPage(t *testing.T) {
 	// Arrange
-	e := newAppEnv(t)
+	e := newInboxEnv(t)
 	team, _ := e.enrolled("team@example.com")
 	owner := e.member("owner@example.com", people.RoleOwner, 3)
 	nobody := e.member("nobody@example.com", people.RoleOwner)
@@ -187,6 +190,9 @@ func TestUI_HeaderOfEachKindOfPage(t *testing.T) {
 		"team home":            {asTeam(page("/admin")), http.StatusOK, partsHeader},
 		"team page":            {asTeam(page("/admin/team?account=3")), http.StatusOK, partsHeader},
 		"client inventory":     {e.open(t, owner, page("/admin/inventory")), http.StatusOK, partsHeader},
+		"client inbox":         {e.open(t, owner, page("/admin/inbox")), http.StatusOK, inboxHeader},
+		"team inbox":           {asTeam(page("/admin/inbox?account=3")), http.StatusOK, inboxHeader},
+		"a chat not found":     {e.open(t, owner, page("/admin/inbox/9")), http.StatusNotFound, inboxHeader},
 		"sign-in, team":        {e.do(page("/admin/signin")), http.StatusOK, strictHeader},
 		"sign-in, client":      {serve(e.app, page("/admin/signin")), http.StatusOK, strictHeader},
 		"forgot":               {serve(e.app, page("/admin/forgot")), http.StatusOK, strictHeader},
@@ -208,7 +214,7 @@ func TestUI_HeaderOfEachKindOfPage(t *testing.T) {
 			if h.Get("Cache-Control") != "no-store" || h.Get("X-Content-Type-Options") != "nosniff" || h.Get("Referrer-Policy") != "no-referrer" {
 				t.Errorf("headers %v", h)
 			}
-			if packed := strings.Contains(c.rec.Body.String(), "pronto-ui"); packed != (c.want == partsHeader) {
+			if packed := strings.Contains(c.rec.Body.String(), "pronto-ui"); packed != (c.want != strictHeader) {
 				t.Errorf("loads the packed files: %v", packed)
 			}
 		})

@@ -537,7 +537,7 @@
 
 {{define "acct-switch"}}
 <form class="acct-switch" method="get" action="{{navSwitchAction .page}}">
-  <label for="acct-sel-{{.id}}">{{if or client (eq .page "team" "inventory")}}{{T "Business"}}{{else}}{{T "Account"}}{{end}}</label>
+  <label for="acct-sel-{{.id}}">{{if or client (eq .page "team" "inventory" "inbox")}}{{T "Business"}}{{else}}{{T "Account"}}{{end}}</label>
   <select id="acct-sel-{{.id}}" name="account" data-autosubmit>
     {{range accounts navAccount}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}{{with thaiAttr .Label}} {{.}}{{end}}>{{.Label}}</option>{{end}}
   </select>
@@ -558,9 +558,12 @@
 {{define "nav-sum"}}{{with .}}<span class="nav-count nav-sum">{{.}}<span class="visually-hidden"> {{T "waiting"}}</span></span>{{end}}{{end}}
 
 {{define "nav-links"}}{{$p := .}}{{$c := navCounts}}{{if client}}
+    {{if and hasInbox staff}}{{template "nav-link" dict "page" $p "key" "inbox" "label" (T "Inbox")}}{{end}}
     {{template "nav-link" dict "page" $p "key" "inventory" "label" (T "Inventory & prices")}}
+    {{if and hasInbox (not staff)}}{{template "nav-link" dict "page" $p "key" "inbox" "label" (T "Inbox")}}{{end}}
 {{else}}
     {{template "nav-link" dict "page" $p "key" "home" "label" (T "Home")}}
+    {{if hasInbox}}{{template "nav-link" dict "page" $p "key" "inbox" "label" (T "Inbox") "count" $c.Inbox "more" $c.InboxMore "countLabel" (T "customers waiting for a person")}}{{end}}
     <details class="nav-group" data-group="bot"{{if navOpen "bot" $p}} open{{end}}>
       <summary class="nav-head">{{T "Bot"}}</summary>
       <div class="nav-items" role="group" aria-label="{{T "Bot"}}">
@@ -608,7 +611,7 @@
     </details>
 {{end}}{{end}}
 
-{{define "page-name"}}{{if eq . "home"}}{{T "Home"}}{{else if eq . "test"}}{{T "Test bot"}}{{else if eq . "business"}}{{T "Business profile"}}{{else if eq . "knowledge"}}{{T "Knowledge base"}}{{else if eq . "images"}}{{T "Bot images"}}{{else if eq . "approvals"}}{{T "AI approvals"}}{{else if eq . "history"}}{{T "History"}}{{else if eq . "comments"}}{{T "Comment leads"}}{{else if eq . "connections"}}{{T "Connect AI tools"}}{{else if eq . "spend"}}{{T "AI spend"}}{{else if eq . "providers"}}{{T "AI providers"}}{{else if eq . "nudge"}}{{T "Follow-up"}}{{else if eq . "inventory"}}{{T "Inventory & prices"}}{{else if eq . "team"}}{{T "Team"}}{{end}}{{end}}
+{{define "page-name"}}{{if eq . "home"}}{{T "Home"}}{{else if eq . "inbox"}}{{T "Inbox"}}{{else if eq . "test"}}{{T "Test bot"}}{{else if eq . "business"}}{{T "Business profile"}}{{else if eq . "knowledge"}}{{T "Knowledge base"}}{{else if eq . "images"}}{{T "Bot images"}}{{else if eq . "approvals"}}{{T "AI approvals"}}{{else if eq . "history"}}{{T "History"}}{{else if eq . "comments"}}{{T "Comment leads"}}{{else if eq . "connections"}}{{T "Connect AI tools"}}{{else if eq . "spend"}}{{T "AI spend"}}{{else if eq . "providers"}}{{T "AI providers"}}{{else if eq . "nudge"}}{{T "Follow-up"}}{{else if eq . "inventory"}}{{T "Inventory & prices"}}{{else if eq . "team"}}{{T "Team"}}{{end}}{{end}}
 
 {{define "spend-banner"}}
 {{range spendWarnings}}

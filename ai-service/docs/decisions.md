@@ -73,7 +73,19 @@ Scope and gates: `../pronto-signin.contract.md`.
 | Change history of people | Stores the person's number; the team's pages show the email | The stored history holds no personal data |
 | Code limits | 5 wrong codes per session end it; 20 per person per hour, across sessions | Six digits must not be guessable by signing in again |
 | Secrets at rest | One-time code secrets are sealed with `PRONTO_SECRET_KEY`; losing or changing it means everybody sets up their code again | A copy of the database alone does not give the codes |
-| Not included | Google sign-in, self sign-up, the Inbox for clients | Invitations only, for now |
+| Not included | Google sign-in, self sign-up | Invitations only, for now |
+
+## Inbox: reading chats (2026-12-24)
+
+| Topic | Decision | Why |
+|---|---|---|
+| Source | Chatwoot's API with `CHATWOOT_READER_TOKEN`; nothing is copied to our database | One truth, and no second store of what customers wrote |
+| Business | Every read names the business that the person's sign-in allows; anything Chatwoot returns for another one is dropped. Another business's chat and one that does not exist are the same 404 page | The token belongs to several businesses |
+| Client staff | See open chats and their own; a chat the bot has or a closed one is not found. Owners and the team see all | Staff answer what is with people |
+| Limits | The 200 longest-waiting open chats are sorted into views; more are shown as "200+" and found by search | A page view must stay cheap for Chatwoot |
+| New messages | The page asks its own server every 5 seconds, not while hidden, less often after failures, and not after two hours untouched. What was read is shared for 4 seconds | No open connections to keep; a forgotten tab does not keep a sign-in alive |
+| Files | Passed on by ai-service through their message, from Chatwoot's file store only, up to 40 MB. JPEG, PNG, GIF and WebP, known by their first bytes, are shown; the rest are downloads | Files from strangers must not run on our address |
+| Left out | A field without data (Budget), and customer pictures that stay with the channel | The page must not guess |
 
 ## Where things are
 

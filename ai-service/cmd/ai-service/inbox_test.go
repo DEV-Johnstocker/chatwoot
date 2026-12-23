@@ -1,0 +1,29 @@
+package main
+
+import (
+	"testing"
+
+	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/config"
+	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/profile"
+)
+
+func TestAdminInbox(t *testing.T) {
+	// Arrange
+	cfg := config.Config{ChatwootBaseURL: "https://chat.example.com", ChatwootReaderToken: "t"}
+
+	// Act
+	off := adminInbox(config.Config{ChatwootBaseURL: "https://chat.example.com"}, &profile.Postgres{}, nil)
+	bare := adminInbox(cfg, nil, nil)
+	full := adminInbox(cfg, &profile.Postgres{}, leadsStore(&profile.Postgres{}))
+
+	// Assert: what is missing is a nil interface, not a nil pointer in one.
+	if off != nil {
+		t.Error("without the reader's token there is no Inbox")
+	}
+	if bare == nil || bare.Chats == nil || bare.Files == nil || bare.Users != nil || bare.Stages != nil || bare.Quotes != nil {
+		t.Errorf("without a database: %+v", bare)
+	}
+	if full.Users == nil || full.Stages == nil || full.Quotes == nil {
+		t.Errorf("with a database: %+v", full)
+	}
+}

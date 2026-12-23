@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="{{lang}}"{{with theme}} data-theme="{{.}}"{{end}}>
+<head>
+{{template "head"}}
+<title>{{with .Chat}}{{.Name}} · {{end}}{{T "Inbox · Pronto"}}</title>
+<style>
+  /* Four columns that scroll on their own; narrower windows drop the customer and then the views, which are pages or a row instead. */
+  main.inbox { max-width: none; padding: 0; height: 100vh; height: 100dvh; display: grid; grid-template-columns: 184px 240px minmax(0, 1fr) 224px; font-size: .9rem; }
+  .inbox > section { min-width: 0; min-height: 0; overflow-y: auto; border-right: 1px solid var(--border); }
+  .inbox > section:last-child { border-right: 0; }
+  .inbox h1 { font-size: 1.25rem; margin: 0 12px 12px; }
+  .inbox-views { padding: 20px 10px; }
+  .inbox-views h2 { margin: 16px 12px 4px; font-size: .75rem; color: var(--muted); }
+  main.inbox .inbox-views a, main.inbox .inbox-chips a, main.inbox .inbox-rows a { color: var(--text); text-decoration: none; }
+  main.inbox a[aria-current="true"], main.inbox a[aria-current="page"] { background: var(--info-bg); color: var(--info-text); }
+  .inbox-views a { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 36px; padding: 4px 12px; border-radius: 8px; font-weight: 500; }
+  .inbox-views a:not([aria-current]):hover { background: var(--card); }
+  .inbox-views a[aria-current="true"] { font-weight: 600; }
+  .inbox .n { font-size: .75rem; font-variant-numeric: tabular-nums; }
+  .inbox-list { background: var(--card); }
+  .inbox-list h1, .inbox-chips { display: none; }
+  .inbox-find { padding: 14px; display: flex; gap: 8px; }
+  .inbox-find input { min-width: 0; }
+  .inbox-find button { padding: 10px 12px; }
+  .inbox-rows { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--border); }
+  .inbox-rows a { display: flex; gap: 10px; padding: 12px 14px; border-bottom: 1px solid var(--border); }
+  .inbox-rows a:not([aria-current]):hover { background: var(--bg); }
+  .inbox a:focus-visible { outline-offset: -3px; }
+  .inbox-rows .body { flex: 1; min-width: 0; }
+  .inbox-rows .top { display: flex; gap: 6px; align-items: baseline; }
+  .inbox-rows .name { flex: 1; min-width: 0; font-weight: 600; }
+  .inbox-rows .name, .inbox-rows .last { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .inbox-rows .when, .inbox-rows .last { color: var(--muted); font-size: .8rem; line-height: 1.5; }
+  .inbox-rows a[aria-current] :is(.when, .last) { color: inherit; }
+  .inbox-rows .tags { display: flex; gap: 6px; align-items: center; margin-top: 4px; min-width: 0; }
+  .face { flex: none; width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; background: var(--info-bg); color: var(--info-text); font-weight: 600; }
+  .face.big { width: 44px; height: 44px; font-size: 1.1rem; }
+  .inbox-rows a[aria-current] .face { background: var(--card); }
+  .ch { flex: none; width: 18px; height: 18px; border-radius: 5px; display: grid; place-items: center; font-size: 11px; font-weight: 700; color: #fff; background: #5b6573; }
+  .ch.messenger { background: #0a5bd3; } .ch.line { background: #0a7a35; } .ch.instagram { background: #b0246f; } .ch.tiktok { background: #1d232b; } .ch.whatsapp { background: #0b6b5c; }
+  .pill { display: inline-block; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; font-size: .75rem; font-weight: 600; line-height: 1.5; padding: 1px 8px; border-radius: 999px; white-space: nowrap; border: 1px solid var(--border); color: var(--muted); background: var(--card); }
+  .pill.needs, .pill.reserved { background: var(--warn-bg); color: var(--warn-text); border-color: transparent; }
+  .pill.bot { background: var(--info-bg); color: var(--info-text); border-color: transparent; }
+  .pill.available { background: var(--ok-bg); color: var(--ok-text); border-color: transparent; }
+  .inbox-rows a[aria-current] .pill.bot { background: var(--card); }
+  .inbox-pages { display: flex; justify-content: space-between; gap: 8px; padding: 12px 14px; }
+  .inbox-pages a, .inbox-more a { display: inline-flex; align-items: center; min-height: 44px; font-weight: 600; }
+  .inbox-note { margin: 0; padding: 14px; color: var(--muted); overflow-wrap: anywhere; }
+  .inbox-quiet { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 32px; text-align: center; }
+  .inbox-quiet h2 { margin: 0; font-size: 1.125rem; }
+  .inbox-quiet p { margin: 0; max-width: 44ch; color: var(--muted); }
+  .inbox-quiet svg { color: var(--accent); }
+  .inbox > .wide { grid-column: 2 / -1; border-right: 0; }
+  @media (min-width: 1240px) { .inbox.none .inbox-list { display: none; } }
+  .inbox > .rest { grid-column: 3 / -1; border-right: 0; }
+  .inbox > .all { grid-column: 1 / -1; border-right: 0; }
+  .inbox > section.inbox-chat { display: flex; flex-direction: column; overflow: hidden; }
+  .inbox-head { display: flex; align-items: center; gap: 10px; padding: 12px 16px; background: var(--card); border-bottom: 1px solid var(--border); }
+  .inbox-head > div { flex: 1; min-width: 0; }
+  .inbox-head h2 { margin: 0; font-size: .95rem; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .inbox-head p { margin: 0; color: var(--muted); font-size: .8rem; }
+  .inbox-head .icon { display: none; align-items: center; justify-content: center; width: 44px; height: 44px; border-radius: 8px; }
+  /* Turned round, so that the browser opens it at the newest message and keeps it there. */
+  .inbox-scroll { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column-reverse; }
+  .inbox-lines { list-style: none; margin: 0; padding: 20px 16px; display: flex; flex-direction: column; gap: 16px; }
+  .inbox-lines li { max-width: min(82%, 640px); display: flex; flex-direction: column; gap: 3px; align-self: flex-end; align-items: flex-end; }
+  .inbox-lines li.customer { align-self: flex-start; align-items: flex-start; }
+  .inbox-lines li.day, .inbox-lines li.event { align-self: center; align-items: center; text-align: center; color: var(--muted); font-size: .8rem; display: block; overflow-wrap: anywhere; }
+  .inbox-lines li.day { font-weight: 600; }
+  .say { max-width: 100%; padding: 10px 14px; border-radius: 14px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55; background: var(--text); color: var(--card); }
+  .customer .say { background: var(--card); color: var(--text); border: 1px solid var(--border); }
+  .bot .say { background: var(--info-bg); color: var(--text); }
+  .say.quiet { font-style: italic; }
+  .by { color: var(--muted); font-size: .75rem; overflow-wrap: anywhere; }
+  .bot .by { color: var(--info-text); }
+  .by .bad { color: var(--err-text); font-weight: 600; }
+  .shot { display: block; border-radius: 12px; overflow: hidden; border: 1px solid var(--border); background: var(--card); min-width: 96px; min-height: 72px; }
+  .shot img { display: block; color: var(--muted); font-size: .8rem; max-width: min(100%, 260px); max-height: 320px; }
+  main.inbox a.paper { display: inline-flex; flex-wrap: wrap; gap: 2px 8px; align-items: center; min-height: 44px; max-width: 100%; padding: 8px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); font-weight: 600; overflow-wrap: anywhere; }
+  .paper span { color: var(--muted); font-weight: 400; font-size: .8rem; }
+  .inbox-more { text-align: center; padding: 8px 16px 0; }
+  .inbox-off { margin: 0; padding: 8px 16px; background: var(--warn-bg); color: var(--warn-text); font-size: .85rem; }
+  .inbox-customer { background: var(--card); }
+  .inbox-customer .inbox-head { display: none; }
+  .inbox-about { padding: 20px 16px; display: grid; gap: 20px; }
+  .inbox-about .who-is { display: flex; gap: 10px; align-items: center; }
+  .inbox-about .who-is > div { min-width: 0; overflow-wrap: anywhere; }
+  .inbox-about .who-is strong { font-weight: 600; }
+  .inbox-about .who-is > div > span { display: block; color: var(--muted); font-size: .8rem; }
+  .inbox-about dl { margin: 0; display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 8px 12px; font-size: .85rem; }
+  .inbox-about dt { color: var(--muted); }
+  .inbox-about dd { margin: 0; overflow-wrap: anywhere; }
+  .inbox-about dd .pill { white-space: normal; border-radius: 12px; }
+  .inbox-about h3 { margin: 0 0 8px; font-size: .9rem; font-weight: 600; }
+  .inbox-about ul { list-style: none; margin: 0 0 12px; padding: 0; }
+  .inbox-about li { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 10px 0; border-top: 1px solid var(--border); }
+  .inbox-about li > div { min-width: 0; overflow-wrap: anywhere; }
+  .inbox-about li > div > span { display: block; color: var(--muted); font-size: .8rem; }
+  .inbox-about li .pill { flex: none; }
+  @media (max-width: 1239px) {
+    main.inbox { grid-template-columns: 260px minmax(0, 1fr); }
+    .inbox-views, .inbox-customer { display: none; }
+    .inbox-list h1 { display: block; margin: 16px 14px 0; }
+    .inbox-chips { display: flex; gap: 8px; overflow-x: auto; padding: 0 14px 12px; }
+    .inbox-chips a { flex: none; display: inline-flex; gap: 6px; align-items: center; min-height: 44px; padding: 0 14px; border: 1px solid var(--border); border-radius: 999px; font-weight: 600; }
+    .inbox-chips a[aria-current="true"] { border-color: var(--accent); }
+    .inbox-head .icon.about { display: flex; }
+    .inbox[data-page="customer"] .inbox-chat { display: none; }
+    .inbox[data-page="customer"] .inbox-customer { display: block; border-right: 0; }
+    .inbox-customer .inbox-head { display: flex; }
+    .inbox-customer .icon { display: flex; }
+    .inbox > .wide, .inbox > .rest { grid-column: 2 / -1; }
+  }
+  /* The bar with the Menu button is 56 px and a line. */
+  @media (max-width: 860px) {
+    main.inbox { grid-template-columns: minmax(0, 1fr); height: calc(100vh - 57px); height: calc(100dvh - 57px); font-size: .95rem; }
+    .inbox > section, .inbox > .wide, .inbox > .rest { grid-column: 1; border-right: 0; }
+    .inbox:not([data-page="list"]) .inbox-list, .inbox[data-page="list"] .rest { display: none; }
+    .inbox-head { padding: 8px 12px; }
+    .inbox-head .icon { display: flex; }
+    .inbox-list h1 { font-size: 1.5rem; margin-left: 16px; }
+      main.inbox.none .inbox-list h1 { margin-bottom: 12px; }
+    main.inbox.none { grid-template-rows: auto minmax(0, 1fr); }
+    .inbox-find input { font-size: 1rem; }
+  }
+  @media (forced-colors: active) {
+    .inbox a[aria-current="true"], .inbox a[aria-current="page"] { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+    .inbox a[aria-current] * { color: inherit !important; }
+    .say, .ch, .pill, .face { border: 1px solid; }
+  }
+</style>
+</head>
+<body{{if client}} class="client"{{end}}>
+<div class="shell">
+{{template "nav" "inbox"}}
+<main id="main" class="inbox{{if .AllQuiet}} none{{end}}" data-page="{{.Page}}"{{with .ChangedURL}} data-changed="{{.}}"{{end}}>
+{{if .Problem}}
+  <section class="all" aria-label="{{T "Inbox"}}" data-part="problem">
+    <div class="inbox-quiet"><h1>{{T "Inbox"}}</h1><p role="alert">{{.Problem}}</p>{{with .RetryURL}}<a class="btn" href="{{.}}">{{T "Try again"}}</a>{{end}}</div>
+  </section>
+{{else}}
+  <section class="inbox-views" aria-label="{{T "Views"}}">
+    <h1>{{T "Inbox"}}</h1>
+    <div data-part="views">
+      {{range .Views}}{{template "inbox-view" .}}{{end}}
+      {{with .Channels}}<h2>{{T "Channels"}}</h2>{{range .}}{{template "inbox-view" .}}{{end}}{{end}}
+    </div>
+  </section>
+  <section class="inbox-list" aria-label="{{T "Conversations"}}">
+    <h1>{{T "Inbox"}}</h1>
+    {{if not .AllQuiet}}
+    <form class="inbox-find" role="search" method="get" action="/admin/inbox">
+      {{range .Keep}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">{{end}}
+      <input type="search" name="q" value="{{.Search}}" maxlength="100" aria-label="{{T "Search chats"}}" placeholder="{{T "Search chats"}}">
+      <button type="submit">{{T "Search"}}</button>
+    </form>
+    <p class="inbox-off" role="status" data-live-off hidden>{{T "New messages cannot be fetched right now. Trying again."}}</p>
+    {{end}}
+    <div class="inbox-chips" data-part="chips">{{range .Chips}}{{template "inbox-view" .}}{{end}}</div>
+    {{if not .AllQuiet}}
+    <div data-part="rows">
+      {{if .Search}}<p class="inbox-note"><a href="{{.ClearURL}}">{{T "Clear the search"}}</a></p>{{end}}
+      {{if .Rows}}<ul class="inbox-rows">
+        {{range .Rows}}<li data-key="{{.Key}}"><a href="{{.URL}}"{{if .Current}} aria-current="page"{{end}}>
+          <span class="face" aria-hidden="true">{{th .Initial}}</span>
+          <span class="body">
+            <span class="top"><bdi class="name">{{th .Name}}</bdi><span class="when"{{with .WhenFull}} title="{{.}}"{{end}}>{{.When}}</span></span>
+            <bdi class="last">{{th .Text}}</bdi>
+            <span class="tags"><span class="ch {{.Channel}}" aria-hidden="true">{{.Letter}}</span><span class="visually-hidden">{{.ChannelName}}</span> <bdi class="pill {{.TagKind}}">{{th .Tag}}</bdi></span>
+          </span></a></li>
+        {{end}}</ul>{{end}}
+      {{with .ListEmpty}}<p class="inbox-note">{{th .}}</p>{{end}}
+      {{with .Limit}}<p class="inbox-note">{{.}}</p>{{end}}
+      {{if or .PrevURL .NextURL}}<nav class="inbox-pages" aria-label="{{T "Pages of the list"}}">{{with .PrevURL}}<a href="{{.}}">{{T "Previous chats"}}</a>{{else}}<span></span>{{end}}{{with .NextURL}}<a href="{{.}}">{{T "More chats"}}</a>{{end}}</nav>{{end}}
+    </div>
+    {{end}}
+  </section>
+  {{if .AllQuiet}}
+  <section class="wide" aria-label="{{T "Chat"}}" data-part="chat">
+    <div class="inbox-quiet">
+      <svg aria-hidden="true" width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8 12.5l3 3 5-6"/></svg>
+      <h2>{{T "No customer is waiting"}}</h2><p>{{.AllQuiet.Text}}</p><a class="btn" href="{{.AllQuiet.MineURL}}">{{T "See my chats"}}</a>
+    </div>
+  </section>
+  {{else if .Missing}}
+  <section class="rest" aria-label="{{T "Chat"}}" data-part="chat">
+    <div class="inbox-quiet"><h2>{{T "This chat is not here"}}</h2><p>{{T "It may have been closed or given back to the bot, or the address is wrong."}}</p><a class="btn" href="{{.ListURL}}">{{T "Back to the chats"}}</a></div>
+  </section>
+  {{else if .Chat}}
+  {{template "inbox-chat" .Chat}}
+  {{template "inbox-customer" .Customer}}
+  {{else}}
+  <section class="rest" aria-label="{{T "Chat"}}" data-part="chat">
+    <div class="inbox-quiet"><h2>{{T "Choose a chat"}}</h2><p>{{T "Its messages appear here."}}</p></div>
+  </section>
+  {{end}}
+{{end}}
+</main>
+</div>
+</body>
+</html>
+
+{{define "inbox-view"}}<a href="{{.URL}}"{{if .Current}} aria-current="true"{{end}}><span>{{.Label}}</span> <span class="n">{{.Count}}</span></a>
+{{end}}
+
+{{define "inbox-back"}}<a class="icon" href="{{.}}" aria-label="{{T "Back"}}"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></a>{{end}}
+
+{{define "inbox-chat"}}
+  <section class="inbox-chat" aria-label="{{T "Chat with %s" .Name}}">
+    <header class="inbox-head" data-part="head">
+      {{template "inbox-back" .BackURL}}
+      <span class="face" aria-hidden="true">{{th .Initial}}</span>
+      <div><h2><bdi>{{th .Name}}</bdi></h2><p>{{th .Holder}}</p></div>
+      <a class="icon about" href="{{.CustomerURL}}" aria-label="{{T "Customer details"}}"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.5-6.5 8-6.5s8 2.5 8 6.5"/></svg></a>
+    </header>
+    <p class="inbox-off" role="status" data-live-off hidden>{{T "New messages cannot be fetched right now. Trying again."}}</p>
+    <div class="inbox-scroll" tabindex="0" role="group" aria-label="{{T "Messages"}}"><div>
+      <div data-part="thread">
+        {{with .EarlierURL}}<p class="inbox-more"><a href="{{.}}">{{T "Show earlier messages"}}</a></p>{{end}}
+        <ol class="inbox-lines" role="log" aria-label="{{T "Messages"}}">
+          {{range .Lines}}<li data-key="{{.Key}}" class="{{.Kind}}">
+            {{- if eq .Kind "day"}}{{.Text}}
+            {{- else if eq .Kind "event"}}{{.Text}}{{with .Because}} <bdi>{{th .}}</bdi>{{end}} · {{.When}}
+            {{- else}}
+              {{- range .Files}}
+                {{- if .SmallURL}}<a class="shot" href="{{.URL}}" target="_blank" rel="noopener"><img src="{{.SmallURL}}" alt="{{.Alt}}" loading="lazy"></a>
+                {{- else if .URL}}<a class="paper" href="{{.URL}}"><bdi>{{th .Name}}</bdi><span>{{with .Size}}{{.}} · {{end}}{{T "Download"}}</span></a>
+                {{- else}}<div class="say quiet">{{.Note}}</div>{{end}}
+              {{- end}}
+              {{- with .Text}}<div class="say" dir="auto">{{th .}}</div>{{end}}
+              {{- with .Quiet}}<div class="say quiet">{{.}}</div>{{end -}}
+              <span class="by"><bdi>{{th .Who}}</bdi> · {{.When}}{{if .Failed}} · <span class="bad">{{T "Not delivered"}}</span>{{end}}</span>
+            {{- end}}</li>
+          {{end}}
+        </ol>
+        {{if not .Lines}}<p class="inbox-note">{{T "There is nothing to show in this part of the chat."}}</p>{{end}}
+        {{with .NewestURL}}<p class="inbox-more"><a href="{{.}}">{{T "Back to the newest messages"}}</a></p>{{end}}
+      </div>
+    </div></div>
+  </section>
+{{end}}
+
+{{define "inbox-customer"}}
+  <section class="inbox-customer" aria-label="{{T "Customer"}}">
+    <header class="inbox-head">{{template "inbox-back" .BackURL}}<div><h2>{{T "Customer"}}</h2><p><bdi>{{th .Name}}</bdi></p></div></header>
+    <div class="inbox-about" data-part="customer">
+      <div class="who-is"><span class="face big" aria-hidden="true">{{th .Initial}}</span><div><strong><bdi>{{th .Name}}</bdi></strong><span>{{.Since}}</span></div></div>
+      <dl>
+        <dt>{{T "Phone"}}</dt><dd>{{with .Phone}}<bdi>{{.}}</bdi>{{else}}{{T "Not given yet"}}{{end}}</dd>
+        {{with .From}}<dt>{{T "From"}}</dt><dd>{{th .}}</dd>{{end}}
+        {{with .Stage}}<dt>{{T "Stage"}}</dt><dd><span class="pill">{{.}}</span></dd>{{end}}
+      </dl>
+      {{if .Quotes}}<div>
+        <h3>{{th .QuotedTitle}}</h3>
+        <ul>{{range .Quotes}}<li><div><strong>{{th .Code}}</strong><span>{{th .Facts}}</span></div><span class="pill {{.Status}}">{{th .StatusLabel}}</span></li>{{end}}</ul>
+        {{with .ReserveURL}}<a class="btn" href="{{.}}">{{th $.Reserve}}</a>{{end}}
+      </div>{{end}}
+    </div>
+  </section>
+{{end}}

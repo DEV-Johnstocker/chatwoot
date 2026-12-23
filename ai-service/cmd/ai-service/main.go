@@ -30,6 +30,7 @@ import (
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/gaps"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/handoff"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/images"
+	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/inbox"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/inventory"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/knowledge"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/leads"
@@ -306,6 +307,7 @@ func run() error {
 			Ads:       adminAds(adStore),
 			Nudge:     nudgeSettings, NudgeReady: reader != nil,
 			People: signIn,
+			Inbox:  adminInbox(cfg, profiles, leadStore),
 		}
 		if chatUsers != nil { // a nil pointer in the interface would not be nil
 			adminPage.ChatUsers = chatUsers
@@ -860,6 +862,30 @@ func adminInventory(profiles *profile.Postgres) admin.InventoryBook {
 		return nil
 	}
 	return &inventory.Postgres{Pool: profiles.Pool}
+}
+
+// maxInboxFile is the largest file the Inbox passes on. Chatwoot takes files
+// of up to 40 MB, more than the bot reads (attachmentFetcher).
+const maxInboxFile = 40 << 20
+
+// adminInbox shows the chats; nil without the reader's token, which is what
+// sees them. Without a database the customer column has fewer facts and nobody
+// has chats of their own.
+func adminInbox(cfg config.Config, profiles *profile.Postgres, stages *leads.Postgres) *admin.InboxPage {
+	if cfg.ChatwootReaderToken == "" {
+		return nil
+	}
+	files := attachmentFetcher(cfg)
+	files.MaxBytes = maxInboxFile
+	page := &admin.InboxPage{Chats: inbox.NewService(chatwoot.NewInboxReader(cfg.ChatwootBaseURL, cfg.ChatwootReaderToken)), Files: files}
+	if stages != nil {
+		page.Stages = stages
+	}
+	if profiles != nil {
+		page.Users = &inbox.Postgres{Pool: profiles.Pool}
+		page.Quotes = &inventory.Postgres{Pool: profiles.Pool}
+	}
+	return page
 }
 
 func adminLeads(s *leads.Postgres) admin.LeadList {

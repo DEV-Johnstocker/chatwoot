@@ -425,7 +425,7 @@ func TestSkipLink_OnEveryPageWithAMenu(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if strings.Contains(string(b), `{{template "nav" "`) && !strings.Contains(string(b), `<main id="main">`) {
+		if strings.Contains(string(b), `{{template "nav" "`) && !strings.Contains(string(b), `<main id="main"`) {
 			t.Errorf("%s: the link leads nowhere", f.Name())
 		}
 	}

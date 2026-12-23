@@ -38,6 +38,7 @@ func (h *Handler) AppRoutes(mux *http.ServeMux) {
 	mux.Handle("POST /admin/lang", person(h.scopeAccount(h.setLang)))
 	mux.Handle("GET /admin/inventory", person(h.scopeAccount(h.showInventory)))
 	mux.Handle("POST /admin/inventory", person(h.scopeAccount(h.submitInventory)))
+	h.inboxRoutes(func(pattern string, f http.HandlerFunc) { mux.Handle(pattern, person(h.scopeAccount(f))) })
 	h.signInRoutes(mux, people.SideClient)
 }
 

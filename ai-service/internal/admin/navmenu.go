@@ -2,12 +2,14 @@ package admin
 
 import (
 	"context"
+	"errors"
 	"html/template"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/inbox"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/leads"
 )
 
@@ -16,6 +18,8 @@ import (
 
 // navCounts is the work waiting on one account, shown as menu badges.
 type navCounts struct {
+	Inbox     int  // customers waiting for a person
+	InboxMore bool // more open chats than were read: show Inbox as "N+"
 	Gaps      int  // chats the bot could not answer (Unanswered questions)
 	GapsMore  bool // the gap list was full: show Gaps as "N+"
 	Approvals int  // AI changes waiting for the owner's yes or no
@@ -27,7 +31,7 @@ func (c navCounts) Improve() int { return c.Gaps + c.Approvals }
 func (c navCounts) Sales() int   { return c.Slips }
 
 // Total is the number on the phone's Menu button.
-func (c navCounts) Total() int { return c.Improve() + c.Sales() }
+func (c navCounts) Total() int { return c.Inbox + c.Improve() + c.Sales() }
 
 const (
 	// navCountsTTL keeps the badges cheap: one Chatwoot read and two small
@@ -73,6 +77,15 @@ func (h *Handler) menuCounts(ctx context.Context, acct int64) navCounts {
 
 func (h *Handler) loadMenuCounts(ctx context.Context, acct int64) navCounts {
 	var c navCounts
+	if h.Inbox != nil {
+		cctx, cancel := context.WithTimeout(ctx, navCountsTimeout)
+		n, more, err := h.Inbox.Chats.Waiting(cctx, acct)
+		cancel()
+		if err != nil && !errors.Is(err, inbox.ErrNotConnected) {
+			h.Logger.Warn("menu badge: count waiting customers", "account_id", acct, "error", err)
+		}
+		c.Inbox, c.InboxMore = n, more
+	}
 	if h.Gaps != nil {
 		cctx, cancel := context.WithTimeout(ctx, navCountsTimeout)
 		list, err := h.Gaps.List(cctx, acct, gapPageLimit)
@@ -146,6 +159,7 @@ func navOpenFunc(folded map[string]bool) func(group, page string) bool {
 // navIconPaths are 24×24 stroke icons, one per menu page.
 var navIconPaths = map[string]string{
 	"home":        "M3 10.5 12 3l9 7.5V21H3z M9 21v-6h6v6",
+	"inbox":       "M3 13h5l1.5 3h5L16 13h5 M5 5h14l2 8v6H3v-6z",
 	"hours":       "M12 3v9 M6.3 6.3a8 8 0 1 0 11.4 0",
 	"test":        "M4 5h16v11H8l-4 4z",
 	"nudge":       "M12 7v5l3 2 M21 12a9 9 0 1 1-9-9 M17 3h4v4",

@@ -155,7 +155,8 @@ Customer ─► Chatwoot ── Agent Bot webhook (HMAC signed) ──► POST /
 | GET/POST | `/webhooks/meta` | Facebook Page feed webhook (requires valid `X-Hub-Signature-256`; only when the `META_*` settings are set) |
 | GET/POST | `/admin/comments` | Comment leads: send one private reply or dismiss |
 | GET/POST | `/admin/signin`, `/admin/welcome`, `/admin/forgot`, `/admin/team` | Each person's own sign-in and the Team page (only with sign-in on) |
-| GET/POST | the sign-in pages and `/admin/inventory` on `APP_LISTEN_ADDR` | The client address; pages outside this list are 404 |
+| GET | `/admin/inbox`, `/admin/inbox/{chat}`, `/admin/inbox/{chat}/customer` | A business's chats, read from Chatwoot; needs `CHATWOOT_READER_TOKEN` |
+| GET/POST | the sign-in pages, `/admin/inventory` and the Inbox on `APP_LISTEN_ADDR` | The client address; pages outside this list are 404 |
 
 ## Configuration
 
@@ -219,7 +220,8 @@ proposals).
   **Team**, and invite them. After that, invite others while signed in as that
   person.
 - Clients use their own address (`APP_LISTEN_ADDR`, `APP_PUBLIC_URL`), which
-  serves only the sign-in pages and Inventory & prices for their businesses.
+  serves only the sign-in pages, Inventory & prices and the Inbox for their
+  businesses.
   Without `APP_PUBLIC_URL` only the team can be invited.
 - Without `SMTP_ADDRESS` the inviter is shown the invitation link. A link that
   ran out shows on **Team** as "Invitation expired"; **Resend** makes a new one.
