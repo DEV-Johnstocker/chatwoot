@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime"
@@ -1120,5 +1121,65 @@ func TestPages_SayWhoseDraftsMayStay(t *testing.T) {
 		if got := strings.Join(found, ""); (c.want == "") != (found == nil) || found != nil && found[1] != c.want {
 			t.Errorf("%s: %d, %q, want %q", name, c.rec.Code, got, c.want)
 		}
+	}
+}
+
+// A refused action draws the chat again, which asks Chatwoot as much as opening
+// it does. So it counts as a page too, and past the limit nothing is read.
+func TestAct_RefusedOnesCountAsPages(t *testing.T) {
+	// Arrange
+	e := newActEnv(t)
+	e.mine(41)
+	p := e.writer(people.RoleOwner)
+	in := e.session(t, p, true)
+	post := func(r *http.Request) *httptest.ResponseRecorder { return serve(e.app, signed(r, in)) }
+	for i := range maxActs + maxViews {
+		post(act(1000+i, "take", "from", "bot"))
+	}
+	asked := len(e.src.accts)
+
+	// Act
+	unread := post(act(9999, "take", "from", "bot"))
+	button := post(act(41, "take", "from", "bot"))
+	text := post(sendForm(41, nil, message("reply", "my long answer")...))
+	after := len(e.src.accts)
+	other := e.open(t, e.staff(), page("/admin/inbox/41"))
+
+	// Assert
+	for name, rec := range map[string]*httptest.ResponseRecorder{"another chat": unread, "button": button, "text": text} {
+		if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") == "" || strings.Contains(rec.Body.String(), "คุณธีร์") {
+			t.Errorf("%s: %d", name, rec.Code)
+		}
+		wantWords(t, rec, "Nothing was sent. Wait a minute and try again.")
+	}
+	if after != asked || !strings.Contains(text.Body.String(), "my long answer</textarea>") || other.Code != 200 {
+		t.Errorf("chatwoot was asked %d times more, a colleague got %d, page: %s", after-asked, other.Code, words(text.Body.String()))
+	}
+}
+
+// Without the chat on the page, what happened to the message is still said.
+func TestSend_SaysHowItWentWithoutTheChat(t *testing.T) {
+	for name, tooMany := range map[string]bool{"chatwoot is down": false, "too many pages": true} {
+		// Arrange
+		e := newActEnv(t)
+		e.mine(41)
+		e.answer = -1 // Chatwoot takes the message and does not answer
+		p := e.writer(people.RoleOwner)
+		in := e.session(t, p, true)
+		if tooMany {
+			for e.h.Inbox.views.Allow(strconv.FormatInt(p.ID, 10), maxViews) {
+			}
+		} else {
+			e.src.err = errors.New("connection refused")
+		}
+
+		// Act
+		rec := serve(e.app, signed(sendForm(41, nil, message("reply", "my long answer")...), in))
+
+		// Assert
+		if rec.Code < 400 || !strings.Contains(text(rec), "my long answer</textarea>") {
+			t.Errorf("%s: %d", name, rec.Code)
+		}
+		wantWords(t, rec, "It is not certain that your message was sent.")
 	}
 }

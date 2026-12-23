@@ -438,7 +438,7 @@ func (h *Handler) showInbox(w http.ResponseWriter, r *http.Request) {
 }
 
 // showInboxSaying is the page after an action that was not done, also at that
-// action's own address.
+// action's own address. It asks Chatwoot as much as any page, so it counts as one.
 func (h *Handler) showInboxSaying(w http.ResponseWriter, r *http.Request, say inboxSay) {
 	lang := langOf(r)
 	a, ok := h.readAsk(r)
@@ -462,6 +462,13 @@ func (h *Handler) showInboxSaying(w http.ResponseWriter, r *http.Request, say in
 		h.renderPage(w, r, http.StatusOK, inboxTemplate, data)
 		return
 	}
+	if say.Status != 0 && !h.Inbox.views.Allow(asker(r), maxViews) { // others were counted before they came here
+		w.Header().Set("Retry-After", "60")
+		data.RetryURL = data.Self
+		data.Problem = cmp.Or(say.Error, say.NameError, tr(lang, "You opened very many pages in a short while. Wait a minute and try again."))
+		h.renderPage(w, r, http.StatusTooManyRequests, inboxTemplate, data)
+		return
+	}
 	tooMany := false
 	if a.filter.Search != "" && !a.held {
 		if tooMany = !h.Inbox.searches.Allow(asker(r), maxSearches); tooMany {
@@ -480,7 +487,7 @@ func (h *Handler) showInboxSaying(w http.ResponseWriter, r *http.Request, say in
 		data.Problem, data.RetryURL = tr(lang, "This business is not connected to the Inbox yet. Ask the Pronto team."), ""
 	case read.nothing(a) != nil:
 		status = http.StatusServiceUnavailable
-		data.Problem = tr(lang, "The chats cannot be reached right now. Try again in a moment.")
+		data.Problem = strings.TrimSpace(say.Error + " " + tr(lang, "The chats cannot be reached right now. Try again in a moment."))
 	default:
 		h.fillInbox(ctx, r, lang, a, read, &data)
 		if read.Missing {
