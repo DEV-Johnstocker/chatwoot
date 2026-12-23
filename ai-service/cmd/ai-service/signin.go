@@ -6,6 +6,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -66,17 +67,21 @@ func appServer(cfg config.Config, h *admin.Handler) *http.Server {
 	return httpServer(cfg, cfg.AppListenAddr, mux)
 }
 
+// listenVars names the setting behind each server, in the order run lists
+// them: the main one, then the client address.
+var listenVars = []string{"LISTEN_ADDR", "APP_LISTEN_ADDR"}
+
 // listen opens every server's port before any of them serves, so a port that
 // cannot be had stops the start.
 func listen(servers []*http.Server) ([]net.Listener, error) {
 	var listeners []net.Listener
-	for _, s := range servers {
+	for i, s := range servers {
 		l, err := net.Listen("tcp", s.Addr)
 		if err != nil {
 			for _, open := range listeners {
 				_ = open.Close()
 			}
-			return nil, err
+			return nil, fmt.Errorf("%s: %w", listenVars[i], err)
 		}
 		listeners = append(listeners, l)
 	}

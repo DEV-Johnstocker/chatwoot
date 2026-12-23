@@ -129,12 +129,13 @@ services:
       APP_PUBLIC_URL: ${APP_PUBLIC_URL:-}
       ADMIN_PUBLIC_URL: ${ADMIN_PUBLIC_URL:-}
       # Invitations and password resets; read only with sign-in on. The SMTP_*
-      # values are the ones Chatwoot above uses.
+      # values are the ones Chatwoot above uses, and so is the sender unless
+      # MAIL_FROM is set.
       SMTP_ADDRESS: ${SMTP_ADDRESS:-}
       SMTP_PORT: ${SMTP_PORT:-}
       SMTP_USERNAME: ${SMTP_USERNAME:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
-      MAIL_FROM: ${MAIL_FROM:-}
+      MAIL_FROM: ${MAIL_FROM:-${MAILER_SENDER_EMAIL:-}}
       DATABASE_URL: ${AI_DATABASE_URL:-}
       # MCP for AI apps (#60): their edits wait on /admin/approvals. /mcp has no
       # public route (only /admin and the webhook are routed), so this exposes
@@ -211,7 +212,7 @@ services:
       REPLY_LIMIT_WINDOW: ${REPLY_LIMIT_WINDOW:-1h}
 
   # /admin from a browser: Cloudflare Tunnel → https://ai-admin.johnstockeraistudio.com,
-  # behind a Cloudflare Access app (owner emails only). The tunnel's ingress rules
+  # behind a Cloudflare Access app (owners, and invited Pronto team people). The tunnel's ingress rules
   # live in Cloudflare and forward only ^/admin to ai-service:8080; every other path
   # gets 404. The connection is outbound, so no port opens on the VPS, and ai-service's
   # Basic Auth (ADMIN_PASSWORD) still applies behind Access.

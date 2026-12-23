@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	netmail "net/mail"
 	"net/url"
 	"strconv"
 	"strings"
@@ -42,6 +43,9 @@ func loadSignIn(cfg *Config, get func(key, def string) string, errs []error) []e
 		}
 	}
 	if cfg.AppListenAddr != "" {
+		if !listenAddr(cfg.AppListenAddr) {
+			errs = append(errs, errors.New("APP_LISTEN_ADDR must be host:port or :port, with a port from 1 to 65535"))
+		}
 		if key == "" {
 			errs = append(errs, errors.New("APP_LISTEN_ADDR needs PRONTO_SECRET_KEY"))
 		}
@@ -65,6 +69,18 @@ func loadSignIn(cfg *Config, get func(key, def string) string, errs []error) []e
 		errs = append(errs, errors.New("PRONTO_SECRET_KEY needs ADMIN_PUBLIC_URL: invitation links use it"))
 	}
 	return loadMail(cfg, get, errs)
+}
+
+// listenAddr reports whether raw is an address a server can listen on: a port
+// number, with or without a host.
+func listenAddr(raw string) bool {
+	_, port, err := net.SplitHostPort(raw)
+	return err == nil && portNumber(port)
+}
+
+func portNumber(raw string) bool {
+	n, err := strconv.Atoi(raw)
+	return err == nil && n >= 1 && n <= 65535
 }
 
 // publicURL accepts the scheme and host of an address people reach, without a
@@ -99,16 +115,22 @@ func loadMail(cfg *Config, get func(key, def string) string, errs []error) []err
 	if cfg.SMTPPassword != "" && cfg.SMTPUsername == "" {
 		errs = append(errs, errors.New("SMTP_PASSWORD needs SMTP_USERNAME"))
 	}
+	// A sender alone is fine: the compose files pass Chatwoot's on.
 	if cfg.SMTPAddress == "" {
+		if cfg.SMTPUsername != "" || cfg.SMTPPassword != "" {
+			errs = append(errs, errors.New("SMTP_USERNAME and SMTP_PASSWORD need SMTP_ADDRESS"))
+		}
 		return errs
 	}
 	if cfg.MailFrom == "" {
 		errs = append(errs, errors.New("SMTP_ADDRESS needs MAIL_FROM"))
+	} else if _, err := netmail.ParseAddress(cfg.MailFrom); err != nil {
+		errs = append(errs, errors.New("MAIL_FROM must be an email address, bare or as Name <address>"))
 	}
 	if strings.Contains(cfg.SMTPAddress, ":") && net.ParseIP(cfg.SMTPAddress) == nil {
 		errs = append(errs, errors.New("SMTP_ADDRESS must be a host without a port: set SMTP_PORT"))
 	}
-	if n, err := strconv.Atoi(cfg.SMTPPort); err != nil || n < 1 || n > 65535 {
+	if !portNumber(cfg.SMTPPort) {
 		errs = append(errs, errors.New("SMTP_PORT must be a port number"))
 	}
 	return errs

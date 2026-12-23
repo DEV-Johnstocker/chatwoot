@@ -183,12 +183,16 @@ func TestListen_EitherPortTaken(t *testing.T) {
 	addr := free.Addr().String()
 	_ = free.Close()
 
-	// Act
+	// Act: the client address's port is the one taken.
 	listeners, err := listen([]*http.Server{httpServer(cfg, addr, nil), httpServer(cfg, taken.Addr().String(), nil)})
+	_, mainErr := listen([]*http.Server{httpServer(cfg, taken.Addr().String(), nil)})
 
-	// Assert: it fails, and gives the first port back.
-	if err == nil || listeners != nil {
+	// Assert: each fails naming its variable, and the first port is given back.
+	if err == nil || listeners != nil || !strings.HasPrefix(err.Error(), "APP_LISTEN_ADDR: ") {
 		t.Fatalf("%v %v", listeners, err)
+	}
+	if mainErr == nil || !strings.HasPrefix(mainErr.Error(), "LISTEN_ADDR: ") {
+		t.Fatalf("%v", mainErr)
 	}
 	again, err := net.Listen("tcp", addr)
 	if err != nil {

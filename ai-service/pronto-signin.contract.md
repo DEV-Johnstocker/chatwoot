@@ -94,12 +94,14 @@ The built program, run with dummy settings against the scratch database
 18490/healthz -> 404
 18490/admin/team -> 404
 == client listener address already taken
-exit 1  "listen tcp 127.0.0.1:55432: bind: address already in use"
+exit 1  "APP_LISTEN_ADDR: listen tcp 127.0.0.1:55432: bind: address already in use"
 ```
 
 `docker compose config` on both compose files, with dummy values for the
 required variables and none of the sign-in ones: exit 0, the sign-in variables
 empty, ports 8080 and 8090 exposed, only 8080 published (loopback).
+`MAIL_FROM` resolves to Chatwoot's `MAILER_SENDER_EMAIL` when unset, to
+itself when set, and to nothing on STAGING with neither.
 
 Not verified: real email delivery, the tunnel hostname, and anything on
 STAGING or PRODUCTION.
