@@ -7,6 +7,7 @@ package admin
 
 import (
 	"cmp"
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -58,6 +59,7 @@ const (
 type slots struct {
 	mu    sync.Mutex
 	taken map[string]int
+	ended chan struct{} // closed when places are free again; nil: nobody waits
 }
 
 // limit is how much may go on under one name.
@@ -69,10 +71,33 @@ type limit struct {
 // start takes a place under every name, or none when one is full. done gives
 // them back, once.
 func (s *slots) start(limits ...limit) (done func(), ok bool) {
+	done, _ = s.take(limits)
+	return done, done != nil
+}
+
+// enter is start that waits for the places.
+func (s *slots) enter(ctx context.Context, limits ...limit) (done func(), err error) {
+	for {
+		done, ended := s.take(limits)
+		if done != nil {
+			return done, nil
+		}
+		select {
+		case <-ended:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+}
+
+func (s *slots) take(limits []limit) (done func(), ended chan struct{}) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if slices.ContainsFunc(limits, func(l limit) bool { return s.taken[l.name] >= l.most }) {
-		return nil, false
+		if s.ended == nil {
+			s.ended = make(chan struct{})
+		}
+		return nil, s.ended
 	}
 	if s.taken == nil {
 		s.taken = map[string]int{}
@@ -80,7 +105,7 @@ func (s *slots) start(limits ...limit) (done func(), ok bool) {
 	for _, l := range limits {
 		s.taken[l.name]++
 	}
-	return sync.OnceFunc(func() { s.leave(limits) }), true
+	return sync.OnceFunc(func() { s.leave(limits) }), nil
 }
 
 func (s *slots) leave(limits []limit) {
@@ -91,11 +116,20 @@ func (s *slots) leave(limits []limit) {
 			delete(s.taken, l.name)
 		}
 	}
+	if s.ended != nil {
+		close(s.ended)
+		s.ended = nil
+	}
 }
 
-// uploadLimits are for the files on disk: one business leaves room for others.
+// shares are the limits of what everybody shares: one business leaves room for
+// the others, and one person for their colleagues.
+func shares(who string, acct int64, all, business, own int) []limit {
+	return []limit{{"all", all}, {"business " + strconv.FormatInt(acct, 10), business}, {"person " + who, own}}
+}
+
 func uploadLimits(who string, acct int64) []limit {
-	return []limit{{"all", maxUploads}, {"business " + strconv.FormatInt(acct, 10), maxBusinessUploads}, {"person " + who, maxOwnUploads}}
+	return shares(who, acct, maxUploads, maxBusinessUploads, maxOwnUploads)
 }
 
 func sendLimit(who string) limit { return limit{who, maxOwnSends} }

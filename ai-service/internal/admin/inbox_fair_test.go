@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -252,14 +253,87 @@ func TestAct_NoTurnIsNotNow(t *testing.T) {
 	}
 }
 
+// Files of up to 1 MB wait in memory for phones that take nothing. ai-service has
+// 256 MB on STAGING, and the bot runs in it.
+func TestInbox_SlowPhonesDoNotFillTheMemory(t *testing.T) {
+	// Arrange: 6 people of two businesses, 12 files each.
+	e := newInboxEnv(t)
+	whole := strings.Repeat("x", readAhead-1)
+	e.files.files[store+"doc"] = whole
+	file := []inbox.File{{ID: 5, Kind: "file", Name: "x.pdf", Size: readAhead - 1, URL: store + "doc"}}
+	e.src.messages[41] = []inbox.Message{{ID: 410, From: inbox.Customer, Files: file}}
+	e.src.messages[51] = []inbox.Message{{ID: 510, From: inbox.Customer, Files: file}}
+	const each = 12
+	goOn, left := make(chan struct{}), make(chan struct{}, 6*each)
+	var phones []*slowPhone
+	load := func(address, in string) {
+		p := &slowPhone{httptest.NewRecorder(), make(chan struct{}), goOn}
+		phones = append(phones, p)
+		go func() { e.app.ServeHTTP(p, signed(page(address), in)); left <- struct{}{} }()
+	}
+	begun := func(some []*slowPhone) (n int) {
+		for _, p := range some {
+			select {
+			case <-p.begun:
+				n++
+			default:
+			}
+		}
+		return n
+	}
+	var signedIn []string
+	for i := range 6 {
+		signedIn = append(signedIn, e.session(t, e.member(fmt.Sprintf("p%d@example.com", i), people.RoleOwner, 3+int64(i/4)), true))
+	}
+	before := heapInUse()
+
+	// Act
+	for _, in := range signedIn[:4] {
+		for range each {
+			load("/admin/inbox/41/files/410/5", in)
+		}
+	}
+	time.Sleep(300 * time.Millisecond)
+	first, business := begun(phones[:each]), begun(phones)
+	for _, in := range signedIn[4:] {
+		for range each {
+			load("/admin/inbox/51/files/510/5", in)
+		}
+	}
+	time.Sleep(300 * time.Millisecond)
+	all, used := begun(phones), heapInUse()-before
+	close(goOn)
+	for range phones {
+		<-left
+	}
+
+	// Assert: the others waited a little, and everybody got the whole file.
+	t.Logf("%d phones: %d files in memory, %d MB", len(phones), all, used>>20)
+	if first > maxOwnHeld || business != maxBusinessHeld || all != maxHeld || used > (maxHeld+4)<<20 {
+		t.Errorf("one person %d, one business %d, all %d files; %d MB", first, business, all, used>>20)
+	}
+	for i, p := range phones {
+		if p.Code != 200 || p.Body.Len() != len(whole) {
+			t.Fatalf("phone %d: %d, %d bytes", i, p.Code, p.Body.Len())
+		}
+	}
+}
+
+func heapInUse() int64 {
+	runtime.GC()
+	var m runtime.MemStats
+	runtime.ReadMemStats(&m)
+	return int64(m.HeapAlloc)
+}
+
 func TestFileSlots(t *testing.T) {
 	// Arrange
-	var s fileSlots
+	var s slots
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
 	var leave []func()
 	for range maxOwnKept {
-		done, err := s.enter(ctx, 3, "1")
+		done, err := s.enter(ctx, keptLimits("1", 3)...)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -267,10 +341,10 @@ func TestFileSlots(t *testing.T) {
 	}
 
 	// Act
-	_, errThird := s.enter(ctx, 3, "1")
-	other, errOther := s.enter(context.Background(), 3, "2")
+	_, errThird := s.enter(ctx, keptLimits("1", 3)...)
+	other, errOther := s.enter(context.Background(), keptLimits("2", 3)...)
 	leave[0]()
-	again, errAgain := s.enter(context.Background(), 3, "1")
+	again, errAgain := s.enter(context.Background(), keptLimits("1", 3)...)
 
 	// Assert
 	if errThird == nil || errOther != nil || errAgain != nil {
@@ -279,7 +353,7 @@ func TestFileSlots(t *testing.T) {
 	for _, l := range slices.Concat(leave, []func(){other, again}) {
 		l()
 	}
-	if s.all != 0 || len(s.by) != 0 || len(s.in) != 0 {
-		t.Fatalf("%d still counted", s.all)
+	if len(s.taken) != 0 {
+		t.Fatalf("%v still counted", s.taken)
 	}
 }

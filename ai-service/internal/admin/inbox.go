@@ -91,8 +91,9 @@ type InboxPage struct {
 	// Turns shares Chatwoot's threads; nil for no limit.
 	Turns *turns.Pool
 
-	files   fileSlots
-	uploads slots // files
+	files   slots // on disk, on their way to people
+	held    slots // in memory, the same
+	uploads slots // on disk, on their way to Chatwoot
 	sending slots // messages
 	// By person.
 	views, searches, acts ratelimit.Limiter

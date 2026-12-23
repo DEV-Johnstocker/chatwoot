@@ -18,7 +18,6 @@ import (
 	"os"
 	"slices"
 	"strconv"
-	"sync"
 	"time"
 
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/inbox"
@@ -36,8 +35,8 @@ const downloadType = "application/octet-stream"
 var shownPictures = []string{"image/jpeg", "image/png", "image/gif", "image/webp"}
 
 const (
-	// readAhead is what is kept in memory. A larger file goes to disk, and
-	// waits for a turn among the slow things (turns.Slow): one at a time.
+	// readAhead is the most of a file that is kept in memory. A larger one goes
+	// to disk, and waits for a turn among the slow things (turns.Slow): one at a time.
 	readAhead = 1 << 20
 	// fileWait is how long a file waits for its turn, and for a place on disk.
 	fileWait = 15 * time.Second
@@ -55,62 +54,18 @@ const (
 	maxKept         = 6
 	maxBusinessKept = 4
 	maxOwnKept      = 2
+	// The same for files in memory, each up to readAhead. A browser asks for 6
+	// pictures at once.
+	maxHeld         = 18
+	maxBusinessHeld = 12
+	maxOwnHeld      = 6
 )
 
 // errLarger is a file that is more than readAhead and has no place on disk yet.
 var errLarger = errors.New("a larger file than expected")
 
-// fileSlots bounds the files on disk. The zero value is ready.
-type fileSlots struct {
-	mu    sync.Mutex
-	all   int
-	by    map[string]int
-	in    map[int64]int // by business
-	ended chan struct{} // closed when a place is free again
-}
-
-func (s *fileSlots) take(acct int64, who string) (ok bool, ended chan struct{}) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.by == nil {
-		s.by, s.in, s.ended = map[string]int{}, map[int64]int{}, make(chan struct{})
-	}
-	if s.all >= maxKept || s.in[acct] >= maxBusinessKept || s.by[who] >= maxOwnKept {
-		return false, s.ended
-	}
-	s.all++
-	s.by[who]++
-	s.in[acct]++
-	return true, nil
-}
-
-// enter waits for a place; done gives it back, once.
-func (s *fileSlots) enter(ctx context.Context, acct int64, who string) (done func(), err error) {
-	for {
-		ok, ended := s.take(acct, who)
-		if ok {
-			return sync.OnceFunc(func() { s.leave(acct, who) }), nil
-		}
-		select {
-		case <-ended:
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
-	}
-}
-
-func (s *fileSlots) leave(acct int64, who string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.all--
-	if s.by[who]--; s.by[who] == 0 {
-		delete(s.by, who)
-	}
-	if s.in[acct]--; s.in[acct] == 0 {
-		delete(s.in, acct)
-	}
-	close(s.ended)
-	s.ended = make(chan struct{})
+func keptLimits(who string, acct int64) []limit {
+	return shares(who, acct, maxKept, maxBusinessKept, maxOwnKept)
 }
 
 // asker names who sent the request, for limits: the person, or everybody who
@@ -173,13 +128,14 @@ func (h *Handler) inboxFile(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// patient gives a file the time to wait for its turn and to be read. The server
+// patient gives a file the time to wait for its turn and to be read, three times
+// at most (fetchFile). The server
 // watches the connection while it answers, and would take its limit for reading
 // a request as the visitor leaving. Tests' recorders have no limits to change.
 func patient(w http.ResponseWriter) {
 	conn := http.NewResponseController(w)
 	_ = conn.SetReadDeadline(time.Time{})
-	_ = conn.SetWriteDeadline(time.Now().Add(2*(2*fileWait+fetchTime) + chunkTime))
+	_ = conn.SetWriteDeadline(time.Now().Add(3*(2*fileWait+fetchTime) + chunkTime))
 }
 
 // sendSlowly copies the file with a time limit for each piece in place of the
@@ -240,13 +196,14 @@ func (h *Handler) fetchFile(ctx context.Context, acct int64, who, size string, f
 }
 
 func (h *Handler) fetch(ctx context.Context, acct int64, who, address string, class turns.Class) (got fetched, err error) {
-	got.done = func() {}
+	room, limits := &h.Inbox.held, shares(who, acct, maxHeld, maxBusinessHeld, maxOwnHeld)
 	if class == turns.Slow {
-		waiting, cancel := context.WithTimeout(ctx, fileWait)
-		defer cancel()
-		if got.done, err = h.Inbox.files.enter(waiting, acct, who); err != nil {
-			return fetched{}, err
-		}
+		room, limits = &h.Inbox.files, keptLimits(who, acct)
+	}
+	waiting, cancel := context.WithTimeout(ctx, fileWait)
+	defer cancel()
+	if got.done, err = room.enter(waiting, limits...); err != nil {
+		return fetched{}, err
 	}
 	defer func() {
 		if err != nil {
@@ -258,8 +215,8 @@ func (h *Handler) fetch(ctx context.Context, acct int64, who, address string, cl
 		return got, err
 	}
 	defer leave()
-	ctx, cancel := context.WithTimeout(ctx, fetchTime)
-	defer cancel()
+	ctx, stop := context.WithTimeout(ctx, fetchTime)
+	defer stop()
 	body, err := h.Inbox.Files.Open(ctx, address)
 	if err != nil {
 		return got, err
@@ -267,7 +224,7 @@ func (h *Handler) fetch(ctx context.Context, acct int64, who, address string, cl
 	defer body.Close()
 	var begin bytes.Buffer
 	if _, err = io.CopyN(&begin, body, readAhead+1); errors.Is(err, io.EOF) { // that was all of it
-		got.Reader = &begin
+		got.Reader = bytes.NewReader(bytes.Clone(begin.Bytes())) // the buffer has grown to twice as much
 		return got, nil
 	}
 	if err != nil {
