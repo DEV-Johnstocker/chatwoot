@@ -33,6 +33,8 @@ const (
 	ClientMaxAge    = 30 * 24 * time.Hour
 	TeamIdleLimit   = 12 * time.Hour
 	TeamMaxAge      = 7 * 24 * time.Hour
+	// CodeStepLimit is how long a session may wait for its code.
+	CodeStepLimit = 10 * time.Minute
 )
 
 // Person is one row of pronto_users.
@@ -74,8 +76,8 @@ var (
 // Store keeps people, sessions and links.
 type Store interface {
 	// Invite adds a person, or adds a business to one with the same role. A
-	// disabled person starts again with no password and no code. The account
-	// is ignored for the team.
+	// disabled person starts again with no password, no code and only this
+	// business. The account is ignored for the team.
 	Invite(ctx context.Context, email string, role Role, account int64, by string) (Person, error)
 	// ByEmail returns no password hash for a disabled person.
 	ByEmail(ctx context.Context, email string) (p Person, passwordHash string, err error)
@@ -83,7 +85,12 @@ type Store interface {
 	Disable(ctx context.Context, id int64) error               // also ends their sessions and links
 	RemoveFromAccount(ctx context.Context, id, account int64) error
 
-	NewSession(ctx context.Context, userID int64, hash [32]byte, codeOK bool, maxAge time.Duration) error
+	// NewSession needs the hash the password was checked against, so that a
+	// sign-in with a password that has just been reset gets no session.
+	NewSession(ctx context.Context, userID int64, passwordHash string, hash [32]byte, codeOK bool, maxAge time.Duration) error
+	// UpgradeSession marks the code step passed under a new token. It works
+	// once, and its lifetime starts again at now.
+	UpgradeSession(ctx context.Context, old, new [32]byte, now time.Time) error
 	Session(ctx context.Context, hash [32]byte, now time.Time) (Session, error)
 	EndSession(ctx context.Context, hash [32]byte) error
 	CountCodeTry(ctx context.Context, hash [32]byte) (tries int, err error)
@@ -98,7 +105,9 @@ type Store interface {
 	// SaveTOTP stores a code secret that is not confirmed yet. It never
 	// replaces a confirmed one: a stolen password alone must not.
 	SaveTOTP(ctx context.Context, id int64, sealed []byte) error
-	ConfirmTOTP(ctx context.Context, id, step int64) (bool, error) // false unless an unconfirmed secret was waiting
+	// ConfirmTOTP takes the sealed secret the code was checked against. It is
+	// false when that one is no longer waiting.
+	ConfirmTOTP(ctx context.Context, id int64, sealed []byte, step int64) (bool, error)
 	TOTP(ctx context.Context, id int64) (sealed []byte, lastStep int64, err error)
 	AcceptTOTPStep(ctx context.Context, id, step int64) (bool, error) // false when the step was already used
 	SaveBackupCodes(ctx context.Context, id int64, hashes [][32]byte) error

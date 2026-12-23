@@ -155,8 +155,12 @@ func (p *Postgres) Invite(ctx context.Context, email string, role Role, account 
 	return person, nil
 }
 
-// startAgain re-enables a disabled person with nothing they could sign in with.
+// startAgain re-enables a disabled person with nothing they could sign in with,
+// and no business from before.
 func startAgain(ctx context.Context, tx pgx.Tx, id int64) error {
+	if _, err := tx.Exec(ctx, "DELETE FROM pronto_user_accounts WHERE user_id = $1", id); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(ctx, "UPDATE pronto_users SET disabled_at = NULL, password_hash = '' WHERE id = $1", id); err != nil {
 		return err
 	}
@@ -236,13 +240,17 @@ func (p *Postgres) RemoveFromAccount(ctx context.Context, id, account int64) err
 	return mapErr(err)
 }
 
-// NewSession signs a person in. A disabled person gets ErrNotFound.
-func (p *Postgres) NewSession(ctx context.Context, userID int64, hash [32]byte, codeOK bool, maxAge time.Duration) error {
+// NewSession signs a person in, while they are active and their password is
+// still the one that was checked. FOR SHARE waits for a change to the person
+// that is under way, such as a reset, and then looks at the new row.
+func (p *Postgres) NewSession(ctx context.Context, userID int64, passwordHash string, hash [32]byte, codeOK bool, maxAge time.Duration) error {
 	tag, err := p.Pool.Exec(ctx, `
 		INSERT INTO pronto_sessions (token_hash, user_id, code_ok, expires_at)
 		SELECT $2, id, $3, now() + make_interval(secs => $4)
-		FROM pronto_users WHERE id = $1 AND disabled_at IS NULL`,
-		userID, hash[:], codeOK, maxAge.Seconds())
+		FROM pronto_users
+		WHERE id = $1 AND disabled_at IS NULL AND password_hash <> '' AND password_hash = $5
+		FOR SHARE`,
+		userID, hash[:], codeOK, maxAge.Seconds(), passwordHash)
 	if err == nil && tag.RowsAffected() == 0 {
 		return ErrNotFound
 	}
@@ -263,6 +271,9 @@ func (p *Postgres) Session(ctx context.Context, hash [32]byte, now time.Time) (S
 		return Session{}, err
 	}
 	idle, age := sessionLimits(person.Role)
+	if !s.CodeOK {
+		age = CodeStepLimit
+	}
 	if disabled || now.After(expires) || now.Sub(seen) > idle || now.Sub(created) > age {
 		return Session{}, ErrNotFound
 	}
@@ -287,6 +298,22 @@ func sessionLimits(role Role) (idle, age time.Duration) {
 		return ClientIdleLimit, ClientMaxAge
 	}
 	return TeamIdleLimit, TeamMaxAge
+}
+
+// UpgradeSession passes the code step. The new token means one that was seen
+// before the code is worth nothing after it.
+func (p *Postgres) UpgradeSession(ctx context.Context, old, new [32]byte, now time.Time) error {
+	ok, err := p.changed(ctx, `
+		UPDATE pronto_sessions s SET token_hash = $2, code_ok = true, created_at = $3, last_seen_at = $3,
+			expires_at = $3 + make_interval(secs => CASE WHEN u.role IN ('client_owner', 'client_staff') THEN $5::float8 ELSE $6::float8 END)
+		FROM pronto_users u
+		WHERE s.token_hash = $1 AND u.id = s.user_id AND u.disabled_at IS NULL
+			AND NOT s.code_ok AND s.created_at >= $4 AND s.expires_at >= $3`,
+		old[:], new[:], now, now.Add(-CodeStepLimit), ClientMaxAge.Seconds(), TeamMaxAge.Seconds())
+	if err == nil && !ok {
+		return ErrNotFound
+	}
+	return err
 }
 
 // EndSession signs one browser out. An unknown session is already out.
@@ -412,9 +439,9 @@ func (p *Postgres) SaveTOTP(ctx context.Context, id int64, sealed []byte) error 
 }
 
 // ConfirmTOTP turns the waiting secret into the person's code.
-func (p *Postgres) ConfirmTOTP(ctx context.Context, id, step int64) (bool, error) {
+func (p *Postgres) ConfirmTOTP(ctx context.Context, id int64, sealed []byte, step int64) (bool, error) {
 	return p.changed(ctx, `UPDATE pronto_users SET totp_confirmed_at = now(), totp_last_step = $2
-		WHERE id = $1 AND totp_confirmed_at IS NULL AND totp_secret IS NOT NULL`, id, step)
+		WHERE id = $1 AND totp_confirmed_at IS NULL AND totp_secret = $3`, id, step, sealed)
 }
 
 // TOTP returns the sealed secret, confirmed or not; Person.HasCode tells which.

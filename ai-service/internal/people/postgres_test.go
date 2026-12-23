@@ -75,10 +75,31 @@ func activate(t *testing.T, db *Postgres, id int64) {
 func signIn(t *testing.T, db *Postgres, id int64, token string) [32]byte {
 	t.Helper()
 	hash := HashToken(token)
-	if err := db.NewSession(context.Background(), id, hash, true, TeamMaxAge); err != nil {
+	if err := db.NewSession(context.Background(), id, password(t, db, id), hash, true, TeamMaxAge); err != nil {
 		t.Fatal(err)
 	}
 	return hash
+}
+
+// password returns the person's stored hash, setting one if there is none.
+func password(t *testing.T, db *Postgres, id int64) (hash string) {
+	t.Helper()
+	err := db.Pool.QueryRow(context.Background(), "UPDATE pronto_users SET password_hash = coalesce(nullif(password_hash, ''), 'stored-hash') WHERE id = $1 RETURNING password_hash", id).Scan(&hash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return hash
+}
+
+// waitForLock returns once some statement is waiting for a row.
+func waitForLock(t *testing.T, db *Postgres) {
+	t.Helper()
+	for waiting, deadline := 0, time.Now().Add(5*time.Second); waiting == 0; {
+		err := db.Pool.QueryRow(context.Background(), "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'").Scan(&waiting)
+		if err != nil || time.Now().After(deadline) {
+			t.Fatal("nothing waited for the row:", err)
+		}
+	}
 }
 
 // snapshot is everything stored about people, to prove a refused request
@@ -244,7 +265,7 @@ func TestInvite_DisabledPersonStartsAgain(t *testing.T) {
 	if err := db.SaveTOTP(ctx, p.ID, []byte("sealed")); err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := db.ConfirmTOTP(ctx, p.ID, 100); !ok || err != nil {
+	if ok, err := db.ConfirmTOTP(ctx, p.ID, []byte("sealed"), 100); !ok || err != nil {
 		t.Fatal(ok, err)
 	}
 	if err := db.SaveBackupCodes(ctx, p.ID, [][32]byte{sha256.Sum256([]byte("c"))}); err != nil {
@@ -272,6 +293,25 @@ func TestInvite_DisabledPersonStartsAgain(t *testing.T) {
 		t.Fatalf("totp=%v code=%v,%v session=%v link=%v", errTOTP, usedCode, errCode, errSession, errLink)
 	}
 	activate(t, db, p.ID)
+}
+
+func TestInvite_DisabledPersonLosesEarlierBusinesses(t *testing.T) {
+	db := openDB(t)
+	// Arrange
+	ctx := context.Background()
+	p := invite(t, db, "staff@example.com", RoleStaff, 1)
+	invite(t, db, "staff@example.com", RoleStaff, 2)
+	if err := db.Disable(ctx, p.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	// Act
+	back := invite(t, db, "staff@example.com", RoleStaff, 3)
+
+	// Assert
+	if !slices.Equal(back.Accounts, []int64{3}) {
+		t.Fatalf("accounts %v, want [3]", back.Accounts)
+	}
 }
 
 func TestByEmail(t *testing.T) {
@@ -309,7 +349,7 @@ func TestSession(t *testing.T) {
 	p := invite(t, db, "owner@example.com", RoleOwner, 4)
 	activate(t, db, p.ID)
 	hash := HashToken("half")
-	if err := db.NewSession(ctx, p.ID, hash, false, time.Hour); err != nil {
+	if err := db.NewSession(ctx, p.ID, "stored-hash", hash, false, time.Hour); err != nil {
 		t.Fatal(err)
 	}
 
@@ -319,7 +359,7 @@ func TestSession(t *testing.T) {
 	two, err2 := db.CountCodeTry(ctx, hash)
 	_, unknown := db.Session(ctx, HashToken("other"), time.Now())
 	_, unknownTry := db.CountCodeTry(ctx, HashToken("other"))
-	_, past := db.Session(ctx, hash, time.Now().Add(time.Hour+time.Minute))
+	_, past := db.Session(ctx, hash, time.Now().Add(CodeStepLimit+time.Minute))
 	errEnd := db.EndSession(ctx, hash)
 	_, ended := db.Session(ctx, hash, time.Now())
 
@@ -354,7 +394,7 @@ func TestSession_DisabledPersonIsRefusedAtOnce(t *testing.T) {
 	errDisable := db.Disable(ctx, p.ID)
 	_, err := db.Session(ctx, hash, time.Now())
 	_, otherErr := db.Session(ctx, otherHash, time.Now())
-	newErr := db.NewSession(ctx, p.ID, HashToken("late"), true, time.Hour)
+	newErr := db.NewSession(ctx, p.ID, "stored-hash", HashToken("late"), true, time.Hour)
 	missing := db.Disable(ctx, 999)
 
 	// Assert
@@ -464,11 +504,7 @@ func TestSession_DoesNotDeadlockWithSigningOut(t *testing.T) {
 		_, err := db.Session(ctx, hash, time.Now().Add(2*time.Minute))
 		read <- err
 	}()
-	for waiting, deadline := 0, time.Now().Add(5*time.Second); waiting == 0; {
-		if err := db.Pool.QueryRow(ctx, "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'").Scan(&waiting); err != nil || time.Now().After(deadline) {
-			t.Fatal("Session never waited for the row:", err)
-		}
-	}
+	waitForLock(t, db)
 
 	// Act: now the change signs the person out.
 	_, errDelete := tx.Exec(ctx, "DELETE FROM pronto_sessions WHERE user_id = $1", p.ID)
@@ -478,6 +514,175 @@ func TestSession_DoesNotDeadlockWithSigningOut(t *testing.T) {
 	// Assert
 	if errDelete != nil || errCommit != nil || errRead != nil {
 		t.Fatalf("delete=%v commit=%v session=%v", errDelete, errCommit, errRead)
+	}
+}
+
+func TestNewSession_NeedsTheCurrentPassword(t *testing.T) {
+	db := openDB(t)
+	// Arrange: the old password was checked, then a reset changed it.
+	ctx := context.Background()
+	p := invite(t, db, "owner@example.com", RoleOwner, 1)
+	activate(t, db, p.ID)
+	old := password(t, db, p.ID)
+	if _, err := db.UseLink(ctx, link(t, db, p.ID, LinkReset, "r"), "new-hash"); err != nil {
+		t.Fatal(err)
+	}
+	pending := invite(t, db, "pending@example.com", RoleOwner, 1)
+	before := snapshot(t, db)
+
+	// Act
+	errOld := db.NewSession(ctx, p.ID, old, HashToken("old"), true, time.Hour)
+	errNone := db.NewSession(ctx, pending.ID, "", HashToken("none"), true, time.Hour)
+	after := snapshot(t, db)
+	errNew := db.NewSession(ctx, p.ID, "new-hash", HashToken("new"), true, time.Hour)
+
+	// Assert
+	if !errors.Is(errOld, ErrNotFound) || !errors.Is(errNone, ErrNotFound) || after != before {
+		t.Fatalf("old=%v none=%v changed=%v", errOld, errNone, after != before)
+	}
+	if errNew != nil {
+		t.Fatal(errNew)
+	}
+}
+
+func TestNewSession_WaitsForAResetUnderWay(t *testing.T) {
+	db := openDB(t)
+	// Arrange: a reset holds the person's row and has not committed yet.
+	ctx := context.Background()
+	p := invite(t, db, "owner@example.com", RoleOwner, 1)
+	activate(t, db, p.ID)
+	old := password(t, db, p.ID)
+	tx, err := db.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck // no-op after commit
+	if _, err := tx.Exec(ctx, "SELECT 1 FROM pronto_users WHERE id = $1 FOR UPDATE", p.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, "UPDATE pronto_users SET password_hash = 'new-hash' WHERE id = $1", p.ID); err != nil {
+		t.Fatal(err)
+	}
+	signedIn := make(chan error, 1)
+	go func() { signedIn <- db.NewSession(ctx, p.ID, old, HashToken("s"), true, time.Hour) }()
+	waitForLock(t, db)
+
+	// Act
+	errCommit := tx.Commit(ctx)
+	errSession := <-signedIn
+
+	// Assert
+	var sessions int
+	if err := db.Pool.QueryRow(ctx, "SELECT count(*) FROM pronto_sessions").Scan(&sessions); err != nil {
+		t.Fatal(err)
+	}
+	if errCommit != nil || !errors.Is(errSession, ErrNotFound) || sessions != 0 {
+		t.Fatalf("commit=%v session=%v rows=%d", errCommit, errSession, sessions)
+	}
+}
+
+// waiting signs a person in as far as the password step.
+func waiting(t *testing.T, db *Postgres, id int64, token string) [32]byte {
+	t.Helper()
+	hash := HashToken(token)
+	if err := db.NewSession(context.Background(), id, password(t, db, id), hash, false, TeamMaxAge); err != nil {
+		t.Fatal(err)
+	}
+	return hash
+}
+
+func TestUpgradeSession_Once(t *testing.T) {
+	db := openDB(t)
+	// Arrange
+	ctx := context.Background()
+	p := invite(t, db, "owner@example.com", RoleOwner, 1)
+	old := waiting(t, db, p.ID, "old")
+	now := time.Now().Add(time.Minute).Truncate(time.Second)
+	fresh := [2][32]byte{HashToken("new-0"), HashToken("new-1")}
+
+	// Act
+	errs := both(func(i int) error { return db.UpgradeSession(ctx, old, fresh[i], now) })
+
+	// Assert
+	winner := 0
+	if errs[0] != nil {
+		winner = 1
+	}
+	if errs[winner] != nil || !errors.Is(errs[1-winner], ErrNotFound) {
+		t.Fatal(errs)
+	}
+	got, err := db.Session(ctx, fresh[winner], now)
+	if err != nil || !got.CodeOK || got.Person.ID != p.ID {
+		t.Fatalf("new session %+v %v", got, err)
+	}
+	if _, err := db.Session(ctx, old, now); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("old token: %v", err)
+	}
+	var created, seen, expires time.Time
+	if err := db.Pool.QueryRow(ctx, "SELECT created_at, last_seen_at, expires_at FROM pronto_sessions").Scan(&created, &seen, &expires); err != nil {
+		t.Fatal(err)
+	}
+	if !created.Equal(now) || !seen.Equal(now) || !expires.Equal(now.Add(ClientMaxAge)) {
+		t.Fatalf("created %v seen %v expires %v, now %v", created, seen, expires, now)
+	}
+}
+
+func TestUpgradeSession_Refused(t *testing.T) {
+	db := openDB(t)
+	// Arrange
+	ctx := context.Background()
+	team := invite(t, db, "team@example.com", RoleTeam, 0)
+	reset := invite(t, db, "reset@example.com", RoleOwner, 1)
+	ended := waiting(t, db, reset.ID, "ended")
+	if _, err := db.UseLink(ctx, link(t, db, reset.ID, LinkReset, "r"), "new-hash"); err != nil {
+		t.Fatal(err)
+	}
+	done := signIn(t, db, team.ID, "done")
+	off := invite(t, db, "off@example.com", RoleStaff, 1)
+	disabled := waiting(t, db, off.ID, "disabled")
+	// The session row stays, so the person's state alone must refuse.
+	if _, err := db.Pool.Exec(ctx, "UPDATE pronto_users SET disabled_at = now() WHERE id = $1", off.ID); err != nil {
+		t.Fatal(err)
+	}
+	before := snapshot(t, db)
+	for name, old := range map[string][32]byte{"ended by a reset": ended, "code already passed": done, "disabled person": disabled, "unknown": HashToken("unknown")} {
+		// Act
+		err := db.UpgradeSession(ctx, old, HashToken("new"), time.Now())
+
+		// Assert
+		if !errors.Is(err, ErrNotFound) {
+			t.Errorf("%s: %v", name, err)
+		}
+		if after := snapshot(t, db); after != before {
+			t.Fatalf("%s changed the database:\n%s", name, after)
+		}
+	}
+}
+
+func TestSession_WaitingForTheCodeIsShort(t *testing.T) {
+	db := openDB(t)
+	// Arrange
+	ctx := context.Background()
+	p := invite(t, db, "team@example.com", RoleTeam, 0)
+	hash := waiting(t, db, p.ID, "w")
+	now := time.Now().Truncate(time.Second)
+	if _, err := db.Pool.Exec(ctx, "UPDATE pronto_sessions SET created_at = $1, last_seen_at = $2", now.Add(-CodeStepLimit), now); err != nil {
+		t.Fatal(err)
+	}
+	late := now.Add(time.Second)
+
+	// Act
+	_, inside := db.Session(ctx, hash, now)
+	_, over := db.Session(ctx, hash, late)
+	overUpgrade := db.UpgradeSession(ctx, hash, HashToken("new"), late)
+	insideUpgrade := db.UpgradeSession(ctx, hash, HashToken("new"), now)
+
+	// Assert
+	if CodeStepLimit != 10*time.Minute {
+		t.Fatalf("limit %v", CodeStepLimit)
+	}
+	if inside != nil || !errors.Is(over, ErrNotFound) || !errors.Is(overUpgrade, ErrNotFound) || insideUpgrade != nil {
+		t.Fatalf("inside=%v over=%v upgrade over=%v inside=%v", inside, over, overUpgrade, insideUpgrade)
 	}
 }
 
@@ -605,7 +810,7 @@ func TestUseLink_ResetEndsSessionsAndKeepsTheCode(t *testing.T) {
 	if err := db.SaveTOTP(ctx, p.ID, []byte("sealed")); err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := db.ConfirmTOTP(ctx, p.ID, 100); !ok || err != nil {
+	if ok, err := db.ConfirmTOTP(ctx, p.ID, []byte("sealed"), 100); !ok || err != nil {
 		t.Fatal(ok, err)
 	}
 	one, two := signIn(t, db, p.ID, "one"), signIn(t, db, p.ID, "two")
@@ -633,7 +838,7 @@ func TestTOTP_ConfirmedCodeIsNeverReplaced(t *testing.T) {
 	ctx := context.Background()
 	p := invite(t, db, "owner@example.com", RoleOwner, 1)
 	_, _, none := db.TOTP(ctx, p.ID)
-	early, errEarly := db.ConfirmTOTP(ctx, p.ID, 1)
+	early, errEarly := db.ConfirmTOTP(ctx, p.ID, []byte("first"), 1)
 	if err := db.SaveTOTP(ctx, p.ID, []byte("first")); err != nil {
 		t.Fatal(err)
 	}
@@ -649,12 +854,12 @@ func TestTOTP_ConfirmedCodeIsNeverReplaced(t *testing.T) {
 	// Act
 	var wins [2]bool
 	errs := both(func(i int) (err error) {
-		wins[i], err = db.ConfirmTOTP(ctx, p.ID, int64(100+i))
+		wins[i], err = db.ConfirmTOTP(ctx, p.ID, []byte("mine"), int64(100+i))
 		return err
 	})
 	before := snapshot(t, db)
 	saves := both(func(int) error { return db.SaveTOTP(ctx, p.ID, []byte("attacker")) })
-	again, errAgain := db.ConfirmTOTP(ctx, p.ID, 500)
+	again, errAgain := db.ConfirmTOTP(ctx, p.ID, []byte("mine"), 500)
 	missing := db.SaveTOTP(ctx, 999, []byte("x"))
 	confirmed, _, err := db.ByEmail(ctx, "owner@example.com")
 
@@ -681,6 +886,34 @@ func TestTOTP_ConfirmedCodeIsNeverReplaced(t *testing.T) {
 	}
 }
 
+func TestConfirmTOTP_OnlyTheSecretThatWasChecked(t *testing.T) {
+	db := openDB(t)
+	// Arrange: the secret is swapped after the caller read it.
+	ctx := context.Background()
+	p := invite(t, db, "owner@example.com", RoleOwner, 1)
+	for _, sealed := range []string{"a", "b"} {
+		if err := db.SaveTOTP(ctx, p.ID, []byte(sealed)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := snapshot(t, db)
+
+	// Act
+	ok, err := db.ConfirmTOTP(ctx, p.ID, []byte("a"), 100)
+
+	// Assert
+	if ok || err != nil {
+		t.Fatalf("confirm = %v, %v", ok, err)
+	}
+	if after := snapshot(t, db); after != before {
+		t.Fatalf("changed the database:\n%s", after)
+	}
+	got, _, err := db.ByEmail(ctx, "owner@example.com")
+	if err != nil || got.HasCode {
+		t.Fatalf("HasCode=%v %v", got.HasCode, err)
+	}
+}
+
 func TestAcceptTOTPStep_Once(t *testing.T) {
 	db := openDB(t)
 	// Arrange
@@ -689,7 +922,7 @@ func TestAcceptTOTPStep_Once(t *testing.T) {
 	if err := db.SaveTOTP(ctx, p.ID, []byte("sealed")); err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := db.ConfirmTOTP(ctx, p.ID, 100); !ok || err != nil {
+	if ok, err := db.ConfirmTOTP(ctx, p.ID, []byte("sealed"), 100); !ok || err != nil {
 		t.Fatal(ok, err)
 	}
 
@@ -754,7 +987,7 @@ func TestClearCode(t *testing.T) {
 	if err := db.SaveTOTP(ctx, p.ID, []byte("sealed")); err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := db.ConfirmTOTP(ctx, p.ID, 100); !ok || err != nil {
+	if ok, err := db.ConfirmTOTP(ctx, p.ID, []byte("sealed"), 100); !ok || err != nil {
 		t.Fatal(ok, err)
 	}
 	code := sha256.Sum256([]byte("c"))
