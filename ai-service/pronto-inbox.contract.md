@@ -70,6 +70,7 @@ go test -v -run TestLimits ./internal/inbox     # prints the table above
 | A reader token that Chatwoot refuses is a logged outage | `TestInboxReader_WhatARefusalMeans`, `TestInbox_TheReadersTokenIsAnOutage` |
 | Staff notes say "Only your team sees this"; the bot's technical notes stay out | `TestInbox_NotesOfStaff` |
 | What an open page asks by itself does not keep a session alive | `TestPeekSession_IsNoUse`, `TestPeekSession_RefusesWhatSessionRefuses`, `TestInbox_AnOpenPageIsNoUseOfTheSession` |
+| A click, a file and any POST are use of it, marked or not | `TestInbox_WhatAPersonDoesIsUseOfTheSession` |
 | Chat text leaves memory when it runs out | `TestCache_WhatHasRunOutIsGone` |
 | What customers write is only ever text | `TestInbox_HostileText` |
 | Only the Inbox may ask its own server from a script | `TestUI_HeaderOfEachKindOfPage` |

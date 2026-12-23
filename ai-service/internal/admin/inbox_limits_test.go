@@ -294,8 +294,7 @@ func TestInbox_AnOpenPageIsNoUseOfTheSession(t *testing.T) {
 	uses := func(token string) int { return e.db.Sessions[people.HashToken(token)].Uses }
 
 	// Act: what admin.js asks, and one page a person opened.
-	for _, r := range []func() *http.Request{func() *http.Request { return page("/admin/inbox/changed?account=3&chat=41") }, func() *http.Request { return byScript(page("/admin/inbox/41?account=3")) },
-		func() *http.Request { return page("/admin/inbox/41/files/403/1?account=3&size=small") }} {
+	for _, r := range []func() *http.Request{func() *http.Request { return page("/admin/inbox/changed?account=3&chat=41") }, func() *http.Request { return byScript(page("/admin/inbox/41?account=3")) }} {
 		if rec := serve(e.app, signed(r(), owner)); rec.Code != 200 {
 			t.Fatalf("client: %d", rec.Code)
 		}
@@ -310,5 +309,35 @@ func TestInbox_AnOpenPageIsNoUseOfTheSession(t *testing.T) {
 	// Assert
 	if idleOwner != 0 || idleTeam != 0 || uses(owner) != 2 {
 		t.Fatalf("the script counted as use %d and %d times; two pages %d", idleOwner, idleTeam, uses(owner))
+	}
+}
+
+// Straight at the sign-in check: there is no POST route on the Inbox yet, and
+// the rule must hold for the first one.
+func TestInbox_WhatAPersonDoesIsUseOfTheSession(t *testing.T) {
+	for name, r := range map[string]*http.Request{
+		"a click":                 page("/admin/inbox/41?account=3"),
+		"a picture":               page("/admin/inbox/41/files/403/1?account=3&size=small"),
+		"a marked POST":           byScript(httptest.NewRequest(http.MethodPost, "/admin/inbox/41?account=3", nil)),
+		"a marked POST to news":   byScript(httptest.NewRequest(http.MethodPost, "/admin/inbox/changed?account=3", nil)),
+		"a marked page elsewhere": byScript(page("/admin/inventory?account=3")),
+		"a page named alike":      byScript(page("/admin/inboxes")),
+	} {
+		// Arrange
+		e := newInboxEnv(t)
+		p, _ := e.enrolled("team@example.com")
+		team, owner := e.session(t, p, true), e.session(t, e.owner(), true)
+		let := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})
+
+		// Act
+		e.h.requireAuth(let).ServeHTTP(httptest.NewRecorder(), signed(r.Clone(r.Context()), team))
+		e.h.requirePerson(people.SideClient, let).ServeHTTP(httptest.NewRecorder(), signed(r.Clone(r.Context()), owner))
+
+		// Assert
+		for _, token := range []string{team, owner} {
+			if n := e.db.Sessions[people.HashToken(token)].Uses; n != 1 {
+				t.Errorf("%s counted as use %d times", name, n)
+			}
+		}
 	}
 }

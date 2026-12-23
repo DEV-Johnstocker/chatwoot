@@ -147,15 +147,14 @@ func (h *Handler) readAsk(r *http.Request) (inboxAsk, bool) {
 
 // refreshes reports a request that admin.js makes by itself on an open Inbox.
 // It is no use of the session. Only the Inbox has such requests: a header that
-// kept any page from counting would hide what somebody does.
+// kept any page from counting would hide what somebody does. A forged one only
+// shortens the forger's own session. A picture of a new message cannot carry
+// it and counts; admin.js stops asking after two hours, which bounds that.
 func refreshes(r *http.Request) bool {
 	if r.Method != http.MethodGet || !strings.HasPrefix(r.URL.Path+"/", inboxPath+"/") {
 		return false
 	}
-	// A small picture is fetched by the page that shows it, also when a new
-	// message brings one.
-	picture := strings.Contains(r.URL.Path, "/files/") && r.URL.Query().Get("size") == "small"
-	return picture || r.URL.Path == inboxPath+"/changed" || r.Header.Get(refreshHeader) != ""
+	return r.URL.Path == inboxPath+"/changed" || r.Header.Get(refreshHeader) != ""
 }
 
 // viewsFor lists a person's views in the drawing's order. Client staff answer

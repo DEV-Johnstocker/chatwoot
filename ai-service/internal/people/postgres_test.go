@@ -556,9 +556,19 @@ func TestPeekSession_RefusesWhatSessionRefuses(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, disabled := db.PeekSession(ctx, hash, time.Now())
+	other := invite(t, db, "other@example.com", RoleStaff, 1)
+	out := signIn(t, db, other.ID, "o")
+	_, before := db.PeekSession(ctx, out, time.Now())
+	if err := db.EndSession(ctx, out); err != nil {
+		t.Fatal(err)
+	}
+	_, signedOut := db.PeekSession(ctx, out, time.Now())
 
 	// Assert
-	for name, err := range map[string]error{"unknown": unknown, "too old": old, "disabled": disabled} {
+	if before != nil {
+		t.Errorf("before signing out: %v", before)
+	}
+	for name, err := range map[string]error{"unknown": unknown, "too old": old, "disabled": disabled, "signed out": signedOut} {
 		if !errors.Is(err, ErrNotFound) {
 			t.Errorf("%s: %v", name, err)
 		}
