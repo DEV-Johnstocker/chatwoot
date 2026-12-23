@@ -98,7 +98,8 @@ var lookalikes = strings.NewReplacer(
 	"\u03c1", "p", "\u03bf", "o", "\u03bd", "n", "\u03b7", "n", "\u03c4", "t") // Greek
 
 // saysPronto reports whether Pronto is a word of the name, however it is
-// written: a client's person must not pass for the Pronto team.
+// written: a client's person must not pass for the Pronto team. Its two Thai
+// spellings count anywhere, because Thai has no spaces between words.
 func saysPronto(name string) bool {
 	plain := strings.Map(func(r rune) rune {
 		if unicode.IsMark(r) || r == '\u200c' || r == '\u200d' {
@@ -107,7 +108,7 @@ func saysPronto(name string) bool {
 		return unicode.ToLower(r)
 	}, norm.NFKD.String(name))
 	words := strings.FieldsFunc(lookalikes.Replace(plain), func(r rune) bool { return !unicode.IsLetter(r) })
-	return slices.Contains(words, "pronto")
+	return slices.Contains(words, "pronto") || strings.Contains(plain, "พรอนโต") || strings.Contains(plain, "โปรนโต")
 }
 
 // Session is a signed-in browser.

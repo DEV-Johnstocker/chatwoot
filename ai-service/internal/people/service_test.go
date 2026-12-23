@@ -758,7 +758,8 @@ func TestSetName(t *testing.T) {
 func TestName_ProntoIsOurs(t *testing.T) {
 	ctx := context.Background()
 	for _, role := range []Role{RoleOwner, RoleStaff, RoleTeam} {
-		for _, given := range []string{"Pronto", "PRONTO", "pronto team", "Mali (Pronto)", "Mali_Pronto", "Pron\u200dto", "Ｐｒｏｎｔｏ"} {
+		for _, given := range []string{"Pronto", "PRONTO", "pronto team", "Mali (Pronto)", "Mali_Pronto", "Pron\u200dto", "Ｐｒｏｎｔｏ",
+			"พรอนโต", "โปรนโต", "ทีมงานพรอนโต", "มะลิ โปรนโตซัพพอร์ต", "พร็อนโต้", "พรอน\u200cโต"} {
 			// Arrange
 			f := newFlows(t)
 			p := f.add("person@example.com", role, "hash")
@@ -797,7 +798,7 @@ func TestSetName_HiddenAndLookalikeLetters(t *testing.T) {
 	ctx := context.Background()
 	hidden := []string{"Pro\u00adnto", "Pro\u2063nto", "Pro\u034fnto", "Pro\u115fnto", "Pro\u3164nto", "Pro\ufe0fnto", "Pro\U000e0100nto", "Ma\u00adli"}
 	reserved := []string{"Pr\u043ento", "\u0440ronto", "\u0420R\u041eNTO", "\u03a1r\u03bfnto team", "Pr\u00f3nto", "Pro\u0301nto", "P\u0433o\u043f\u0442o", "PRO\u039d\u03a4O"}
-	names := []string{"สมชาย น้ำผึ้ง", "กุ๊กไก่ ปิ่น", "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645", "Прохор Петров", "Πέτρος Νότου", "Prontosa", "José Núñez"}
+	names := []string{"พรชัย โตมร", "โปรด นนท์", "พร อนันต์", "สมชาย น้ำผึ้ง", "กุ๊กไก่ ปิ่น", "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645", "Прохор Петров", "Πέτρος Νότου", "Prontosa", "José Núñez"}
 	refused := func(names []string, want error) {
 		for _, given := range names {
 			// Arrange
