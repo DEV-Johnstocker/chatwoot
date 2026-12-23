@@ -561,6 +561,7 @@
     <details class="nav-group" data-group="settings"{{if navOpen "settings" $p}} open{{end}}>
       <summary class="nav-head">{{T "Settings"}}</summary>
       <div class="nav-items" role="group" aria-label="{{T "Settings"}}">
+      {{if hasTeam}}{{template "nav-link" dict "page" $p "key" "team" "label" (T "Team")}}{{end}}
       {{template "nav-link" dict "page" $p "key" "alerts" "label" (T "Alerts")}}
       {{template "nav-link" dict "page" $p "key" "spend" "label" (T "AI spend")}}
       {{template "nav-link" dict "page" $p "key" "providers" "label" (T "AI providers")}}
@@ -570,7 +571,7 @@
     </details>
 {{end}}{{end}}
 
-{{define "page-name"}}{{if eq . "home"}}{{T "Home"}}{{else if eq . "test"}}{{T "Test bot"}}{{else if eq . "business"}}{{T "Business profile"}}{{else if eq . "knowledge"}}{{T "Knowledge base"}}{{else if eq . "images"}}{{T "Bot images"}}{{else if eq . "approvals"}}{{T "AI approvals"}}{{else if eq . "history"}}{{T "History"}}{{else if eq . "comments"}}{{T "Comment leads"}}{{else if eq . "connections"}}{{T "Connect AI tools"}}{{else if eq . "spend"}}{{T "AI spend"}}{{else if eq . "providers"}}{{T "AI providers"}}{{else if eq . "nudge"}}{{T "Follow-up"}}{{else if eq . "inventory"}}{{T "Inventory & prices"}}{{end}}{{end}}
+{{define "page-name"}}{{if eq . "home"}}{{T "Home"}}{{else if eq . "test"}}{{T "Test bot"}}{{else if eq . "business"}}{{T "Business profile"}}{{else if eq . "knowledge"}}{{T "Knowledge base"}}{{else if eq . "images"}}{{T "Bot images"}}{{else if eq . "approvals"}}{{T "AI approvals"}}{{else if eq . "history"}}{{T "History"}}{{else if eq . "comments"}}{{T "Comment leads"}}{{else if eq . "connections"}}{{T "Connect AI tools"}}{{else if eq . "spend"}}{{T "AI spend"}}{{else if eq . "providers"}}{{T "AI providers"}}{{else if eq . "nudge"}}{{T "Follow-up"}}{{else if eq . "inventory"}}{{T "Inventory & prices"}}{{else if eq . "team"}}{{T "Team"}}{{end}}{{end}}
 
 {{define "spend-banner"}}
 {{range spendWarnings}}

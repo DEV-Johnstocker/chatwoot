@@ -23,7 +23,7 @@ var accountPagePath = map[string]string{
 	"business": "/admin/business", "knowledge": "/admin/knowledge", "promos": "/admin/promotions", "inventory": "/admin/inventory", "images": "/admin/images",
 	"replies": "/admin/replies", "gaps": "/admin/gaps", "approvals": "/admin/approvals",
 	"sales": "/admin/sales", "leads": "/admin/leads", "comments": "/admin/comments",
-	"alerts": "/admin/alerts", "connections": "/admin/connections", "history": "/admin/history",
+	"alerts": "/admin/alerts", "connections": "/admin/connections", "history": "/admin/history", "team": "/admin/team",
 }
 
 var sharedPagePath = map[string]string{"spend": "/admin/spend", "providers": "/admin/providers"}

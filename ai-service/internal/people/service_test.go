@@ -700,7 +700,7 @@ func TestInvite_Sent(t *testing.T) {
 		got, err := f.Invite(context.Background(), " New@Example.com ", c.role, 1, "team@example.com")
 
 		// Assert
-		if err != nil || got != (InviteResult{Sent: true}) || len(f.mail.Sent) != 1 {
+		if err != nil || got != (InviteResult{UserID: 1, Sent: true}) || len(f.mail.Sent) != 1 {
 			t.Fatalf("%s: %+v %v", c.role, got, err)
 		}
 		token := linkToken(t, f.mailedLink(t), c.base)
@@ -728,7 +728,7 @@ func TestInvite_NoMailerReturnsLink(t *testing.T) {
 	got, err := f.Invite(context.Background(), "owner@example.com", RoleOwner, 1, "team@example.com")
 
 	// Assert
-	if err != nil || got.Sent || got.Added {
+	if err != nil || got.UserID != 1 || got.Sent || got.Added {
 		t.Fatalf("%+v %v", got, err)
 	}
 	if f.db.Links[HashToken(linkToken(t, got.Link, appURL))] == nil {
@@ -745,7 +745,7 @@ func TestInvite_MailFails(t *testing.T) {
 	got, err := f.Invite(context.Background(), "owner@example.com", RoleOwner, 7, "team@example.com")
 
 	// Assert
-	if err != nil || got.Sent || got.Added {
+	if err != nil || got.UserID != 1 || got.Sent || got.Added {
 		t.Fatalf("%+v %v", got, err)
 	}
 	linkToken(t, got.Link, appURL)
@@ -763,7 +763,7 @@ func TestInvite_ActivePersonIsAdded(t *testing.T) {
 	got, err := f.Invite(context.Background(), p.Email, RoleOwner, 2, "team@example.com")
 
 	// Assert
-	if err != nil || got != (InviteResult{Added: true}) || len(f.db.Links) != 0 || len(f.mail.Sent) != 0 || !slices.Contains(p.Accounts, 2) {
+	if err != nil || got != (InviteResult{UserID: p.ID, Added: true}) || len(f.db.Links) != 0 || len(f.mail.Sent) != 0 || !slices.Contains(p.Accounts, 2) {
 		t.Fatalf("%+v %v", got, err)
 	}
 }
@@ -779,6 +779,22 @@ func TestService_InviteRefused(t *testing.T) {
 	// Assert
 	if !errors.Is(err, ErrRoleConflict) || got != (InviteResult{}) || len(f.db.Links) != 0 || len(f.mail.Sent) != 0 {
 		t.Fatalf("%+v %v", got, err)
+	}
+}
+
+func TestInvite_BadEmail(t *testing.T) {
+	for _, email := range []string{"", "nobody", "a b@x", "@x.example", "a@", "a@x.example\r\nBcc: b@x.example", "a\n@x.example",
+		"Somsri <a@x.example>", "<a@x.example>", "a@x.example, b@x.example", strings.Repeat("a", 311) + "@x.example"} {
+		// Arrange
+		f := newFlows(t)
+
+		// Act
+		got, err := f.Invite(context.Background(), email, RoleStaff, 1, "team@example.com")
+
+		// Assert
+		if !errors.Is(err, ErrInvalid) || got != (InviteResult{}) || len(f.db.People) != 0 || len(f.mail.Sent) != 0 {
+			t.Errorf("%q: %+v %v, %d people", email, got, err, len(f.db.People))
+		}
 	}
 }
 

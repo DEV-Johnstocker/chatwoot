@@ -85,6 +85,7 @@ var pages = template.Must(template.New("pages").Funcs(template.FuncMap{
 	"navAccount":      func() int64 { return 1 },
 	"navHref":         navHrefFunc(1),
 	"navSwitchAction": navSwitchAction,
+	"hasTeam":         func() bool { return false }, // replaced per request
 	"dict": func(kv ...any) map[string]any {
 		m := make(map[string]any, len(kv)/2)
 		for i := 0; i+1 < len(kv); i += 2 {
@@ -303,6 +304,8 @@ func (h *Handler) Routes(mux *http.ServeMux) {
 	mux.Handle("GET /admin/inventory", wrap(h.keepAccount(h.showInventory)))
 	mux.Handle("POST /admin/inventory", wrap(h.submitInventory))
 	if h.People != nil {
+		mux.Handle("GET /admin/team", wrap(h.keepAccount(h.showTeam)))
+		mux.Handle("POST /admin/team", wrap(h.submitTeam))
 		h.signInRoutes(mux, people.SideTeam)
 	}
 }
@@ -565,7 +568,8 @@ func (h *Handler) renderPage(w http.ResponseWriter, r *http.Request, status int,
 				}
 				return h.menuCounts(r.Context(), acct)
 			}),
-			"client": func() bool { return isClient }, "canSwitch": func() bool { return !isClient || len(client.Accounts) > 1 },
+			"hasTeam": func() bool { return h.People != nil },
+			"client":  func() bool { return isClient }, "canSwitch": func() bool { return !isClient || len(client.Accounts) > 1 },
 			"navAccount": func() int64 { return acct }, "navHref": navHrefFunc(acct),
 			"navOpen": navOpenFunc(foldedGroups(r))})
 		var buf bytes.Buffer

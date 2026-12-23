@@ -506,6 +506,36 @@ func TestSession_LastSeenMovesOncePerMinute(t *testing.T) {
 	}
 }
 
+func TestList_LastSeen(t *testing.T) {
+	db := openDB(t)
+	// Arrange: one never signed in, one signed in but not yet counted on the
+	// person's row, and one with two sessions.
+	ctx := context.Background()
+	invite(t, db, "a@example.com", RoleStaff, 1)
+	fresh := invite(t, db, "b@example.com", RoleStaff, 1)
+	twice := invite(t, db, "c@example.com", RoleStaff, 1)
+	activate(t, db, fresh.ID)
+	activate(t, db, twice.ID)
+	signIn(t, db, fresh.ID, "f")
+	signIn(t, db, twice.ID, "one")
+	newest := time.Now().Add(time.Hour).Truncate(time.Second)
+	later := signIn(t, db, twice.ID, "two")
+	if _, err := db.Pool.Exec(ctx, "UPDATE pronto_sessions SET last_seen_at = $1 WHERE token_hash = $2", newest, later[:]); err != nil {
+		t.Fatal(err)
+	}
+
+	// Act
+	got, err := db.List(ctx, 1)
+
+	// Assert
+	if err != nil || len(got) != 3 {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if !got[0].LastSeen.IsZero() || got[1].LastSeen.IsZero() || !got[2].LastSeen.Equal(newest) {
+		t.Fatalf("last seen %v, %v, %v", got[0].LastSeen, got[1].LastSeen, got[2].LastSeen)
+	}
+}
+
 func TestSession_DoesNotDeadlockWithSigningOut(t *testing.T) {
 	db := openDB(t)
 	// Arrange: a change to the person is under way, holding their row as

@@ -11,6 +11,7 @@ import (
 	"crypto/sha1"
 	"encoding/binary"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -35,6 +36,7 @@ type Store struct {
 	EmailErr   error // ByEmail fails with it
 	SessionErr error // Session fails with it
 	EndErr     error // EndSession fails with it
+	ListErr    error // List fails with it
 }
 
 type Person struct {
@@ -47,10 +49,11 @@ type Person struct {
 }
 
 type Session struct {
-	User   int64
-	CodeOK bool
-	Tries  int
-	MaxAge time.Duration
+	User     int64
+	CodeOK   bool
+	Tries    int
+	MaxAge   time.Duration
+	LastSeen time.Time // tests set it; zero counts as never
 }
 
 type Link struct {
@@ -93,8 +96,89 @@ func (m *Store) Invite(_ context.Context, email string, role people.Role, accoun
 	if p.Role != role {
 		return people.Person{}, people.ErrRoleConflict
 	}
-	p.Accounts = append(p.Accounts, account)
+	if role != people.RoleTeam && !slices.Contains(p.Accounts, account) {
+		p.Accounts = append(p.Accounts, account)
+	}
 	return p.Person, nil
+}
+
+// List gives the account's people and the team, without disabled ones.
+func (m *Store) List(_ context.Context, account int64) ([]people.Person, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.ListErr != nil {
+		return nil, m.ListErr
+	}
+	var out []people.Person
+	for _, p := range m.People {
+		if p.Disabled || (p.Role != people.RoleTeam && !slices.Contains(p.Accounts, account)) {
+			continue
+		}
+		one := p.Person
+		for _, s := range m.Sessions {
+			if s.User == p.ID && s.CodeOK && s.LastSeen.After(one.LastSeen) {
+				one.LastSeen = s.LastSeen
+			}
+		}
+		out = append(out, one)
+	}
+	slices.SortFunc(out, func(a, b people.Person) int { return strings.Compare(a.Email, b.Email) })
+	return out, nil
+}
+
+func (m *Store) Disable(_ context.Context, id int64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p := m.People[id]
+	if p == nil {
+		return people.ErrNotFound
+	}
+	if p.Role == people.RoleTeam && p.Password != "" && !m.anotherTeam(id) {
+		return people.ErrLastTeam
+	}
+	p.Disabled, p.Active = true, false
+	m.endAll(id)
+	for _, l := range m.Links {
+		l.Used = l.Used || l.User == id
+	}
+	return nil
+}
+
+// anotherTeam reports a team person besides id who can sign in.
+func (m *Store) anotherTeam(id int64) bool {
+	for _, p := range m.People {
+		if p.ID != id && p.Role == people.RoleTeam && p.Password != "" && !p.Disabled {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *Store) endAll(id int64) {
+	maps.DeleteFunc(m.Sessions, func(_ [32]byte, s *Session) bool { return s.User == id })
+}
+
+func (m *Store) RemoveFromAccount(_ context.Context, id, account int64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p := m.People[id]
+	if p == nil || !slices.Contains(p.Accounts, account) {
+		return people.ErrNotFound
+	}
+	p.Accounts = slices.DeleteFunc(slices.Clone(p.Accounts), func(a int64) bool { return a == account })
+	return nil
+}
+
+func (m *Store) ClearCode(_ context.Context, id int64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p := m.People[id]
+	if p == nil {
+		return people.ErrNotFound
+	}
+	p.HasCode, p.Sealed, p.Step, p.Backup = false, nil, 0, map[[32]byte]bool{}
+	m.endAll(id)
+	return nil
 }
 
 func (m *Store) ByEmail(_ context.Context, email string) (people.Person, string, error) {

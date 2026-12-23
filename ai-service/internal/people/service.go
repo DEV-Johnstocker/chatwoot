@@ -8,11 +8,13 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/mail"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/ratelimit"
 )
@@ -45,6 +47,8 @@ func (s Side) Admits(role Role) bool {
 const (
 	inviteTTL = 7 * 24 * time.Hour
 	resetTTL  = time.Hour
+
+	maxEmail = 320 // the database's limit (schema v30)
 
 	// hashWait is how long a request waits for its turn to hash a password.
 	hashWait = 3 * time.Second
@@ -104,9 +108,10 @@ type SignInResult struct {
 
 // InviteResult says how the invitation reaches the person.
 type InviteResult struct {
-	Link  string // to hand over, when no email was sent
-	Sent  bool
-	Added bool // the person signs in already; they only gained the business
+	UserID int64  // whose invitation it is, for the change history
+	Link   string // to hand over, when no email was sent
+	Sent   bool
+	Added  bool // the person signs in already; they only gained the business
 }
 
 func (s *Service) now() time.Time {
@@ -398,15 +403,27 @@ func (s *Service) confirmApp(ctx context.Context, id int64, code string) (bool, 
 	return s.Store.ConfirmTOTP(ctx, id, sealed, step)
 }
 
+// validEmail gives the stored spelling of one bare address that the database
+// takes: no display name, no list, no line break.
+func validEmail(email string) (string, bool) {
+	email, ok := cleanEmail(email)
+	a, err := mail.ParseAddress(email)
+	return email, ok && err == nil && a.Address == email && utf8.RuneCountInString(email) <= maxEmail
+}
+
 // Invite adds a person, or a business to one, and gets them a link to set
-// their password.
+// their password. It is ErrInvalid for anything but one email address.
 func (s *Service) Invite(ctx context.Context, email string, role Role, account int64, by string) (InviteResult, error) {
+	email, ok := validEmail(email)
+	if !ok {
+		return InviteResult{}, ErrInvalid
+	}
 	p, err := s.Store.Invite(ctx, email, role, account, by)
 	if err != nil {
 		return InviteResult{}, err
 	}
 	if p.Active {
-		return InviteResult{Added: true}, nil
+		return InviteResult{UserID: p.ID, Added: true}, nil
 	}
 	token, hash := NewToken()
 	if err := s.Store.NewLink(ctx, p.ID, LinkInvite, hash, by, inviteTTL); err != nil {
@@ -414,16 +431,16 @@ func (s *Service) Invite(ctx context.Context, email string, role Role, account i
 	}
 	link := s.welcomeURL(p.Role, token)
 	if s.Mail == nil {
-		return InviteResult{Link: link}, nil
+		return InviteResult{UserID: p.ID, Link: link}, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, mailTimeout)
 	defer cancel()
 	subject, body := inviteEmail(link)
 	if err := s.Mail.Send(ctx, p.Email, subject, body); err != nil {
 		s.log().Error("invitation email not sent", "user_id", p.ID, "account_id", account, "err", err)
-		return InviteResult{Link: link}, nil
+		return InviteResult{UserID: p.ID, Link: link}, nil
 	}
-	return InviteResult{Sent: true}, nil
+	return InviteResult{UserID: p.ID, Sent: true}, nil
 }
 
 func (s *Service) welcomeURL(role Role, token string) string {

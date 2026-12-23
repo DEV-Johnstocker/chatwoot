@@ -110,7 +110,7 @@ var navGroupOf = map[string]string{
 	"business": "knows", "knowledge": "knows", "promos": "knows", "inventory": "knows", "images": "knows",
 	"replies": "improve", "gaps": "improve", "approvals": "improve",
 	"sales": "sales", "leads": "sales", "comments": "sales",
-	"alerts": "settings", "spend": "settings", "providers": "settings", "connections": "settings", "history": "settings",
+	"alerts": "settings", "spend": "settings", "providers": "settings", "connections": "settings", "history": "settings", "team": "settings",
 }
 
 // navFoldCookie lists the folded groups, set by admin.js when a heading is
@@ -160,6 +160,7 @@ var navIconPaths = map[string]string{
 	"sales":       "M3 17l6-6 4 4 8-8 M15 7h6v6",
 	"leads":       "M15 20v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M8.5 10a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z M19 8v6 M16 11h6",
 	"comments":    "M4 5h16v11H8l-4 4z M8 10.5h.01 M12 10.5h.01 M16 10.5h.01",
+	"team":        "M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M2 21v-1a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v1 M16 3.5a4 4 0 0 1 0 7.5 M18 15.5a5 5 0 0 1 4 4.5v1",
 	"alerts":      "M6 9a6 6 0 1 1 12 0c0 6 3 7 3 7H3s3-1 3-7 M10 20a2 2 0 0 0 4 0",
 	"spend":       "M3 7h18v13H3z M3 7l3-4h12l3 4 M16 13.5h.01",
 	"providers":   "M7 7h10v10H7z M10 3v4 M14 3v4 M10 17v4 M14 17v4 M3 10h4 M3 14h4 M17 10h4 M17 14h4",

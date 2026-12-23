@@ -191,14 +191,23 @@ func (p *Postgres) ByEmail(ctx context.Context, email string) (Person, string, e
 
 // List returns the business's people and the team, without disabled ones.
 // Each person comes with all their Accounts, other businesses included, so the
-// result is for the Pronto team only.
+// result is for the Pronto team only. LastSeen here also counts a session too
+// new to have reached the person's row; one still waiting for its code does not.
 func (p *Postgres) List(ctx context.Context, account int64) ([]Person, error) {
-	rows, _ := p.Pool.Query(ctx, selectPerson+`
+	rows, _ := p.Pool.Query(ctx, selectPerson+`,
+		(SELECT max(s.last_seen_at) FROM pronto_sessions s WHERE s.user_id = u.id AND s.code_ok)
 		FROM pronto_users u
 		WHERE u.disabled_at IS NULL AND (u.role = 'team'
 			OR EXISTS (SELECT 1 FROM pronto_user_accounts a WHERE a.user_id = u.id AND a.account_id = $1))
 		ORDER BY u.email`, account)
-	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Person, error) { return scanPerson(r) })
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Person, error) {
+		var session *time.Time
+		person, err := scanPerson(r, &session)
+		if session != nil && session.After(person.LastSeen) {
+			person.LastSeen = *session
+		}
+		return person, err
+	})
 }
 
 // Disable shuts the person out at once.
