@@ -123,6 +123,9 @@ type Store interface {
 	// once, and its lifetime starts again at now.
 	UpgradeSession(ctx context.Context, old, new [32]byte, now time.Time) error
 	Session(ctx context.Context, hash [32]byte, now time.Time) (Session, error)
+	// PeekSession is Session without counting as use: for what an open page
+	// asks by itself, which must not keep a forgotten sign-in alive.
+	PeekSession(ctx context.Context, hash [32]byte, now time.Time) (Session, error)
 	EndSession(ctx context.Context, hash [32]byte) error
 	CountCodeTry(ctx context.Context, hash [32]byte) (tries int, err error)
 

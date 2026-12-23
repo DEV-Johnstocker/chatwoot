@@ -507,6 +507,64 @@ func TestSession_LastSeenMovesOncePerMinute(t *testing.T) {
 	}
 }
 
+func TestPeekSession_IsNoUse(t *testing.T) {
+	db := openDB(t)
+	// Arrange
+	ctx := context.Background()
+	p := invite(t, db, "staff@example.com", RoleStaff, 1)
+	hash := signIn(t, db, p.ID, "s")
+	start := time.Now().Truncate(time.Second)
+	if _, err := db.Pool.Exec(ctx, "UPDATE pronto_sessions SET last_seen_at = $1, expires_at = $2", start, start.Add(ClientMaxAge)); err != nil {
+		t.Fatal(err)
+	}
+
+	// Act: a page that nobody looks at asks for a week.
+	var early error
+	var got Session
+	for at := time.Hour; at <= ClientIdleLimit; at += time.Hour {
+		s, err := db.PeekSession(ctx, hash, start.Add(at))
+		got, early = s, errors.Join(early, err)
+	}
+	_, idle := db.PeekSession(ctx, hash, start.Add(ClientIdleLimit+time.Second))
+	_, used := db.Session(ctx, hash, start.Add(ClientIdleLimit+time.Second))
+	var seen time.Time
+	var person *time.Time
+	if err := db.Pool.QueryRow(ctx, "SELECT s.last_seen_at, u.last_seen_at FROM pronto_sessions s JOIN pronto_users u ON u.id = s.user_id").Scan(&seen, &person); err != nil {
+		t.Fatal(err)
+	}
+
+	// Assert
+	if early != nil || got.Person.ID != p.ID || !got.CodeOK {
+		t.Fatalf("before the limit: %+v %v", got, early)
+	}
+	if !errors.Is(idle, ErrNotFound) || !errors.Is(used, ErrNotFound) || !seen.Equal(start) || person != nil {
+		t.Fatalf("at the limit: peek %v, session %v, last seen %v and %v", idle, used, seen, person)
+	}
+}
+
+func TestPeekSession_RefusesWhatSessionRefuses(t *testing.T) {
+	db := openDB(t)
+	// Arrange
+	ctx := context.Background()
+	p := invite(t, db, "staff@example.com", RoleStaff, 1)
+	hash := signIn(t, db, p.ID, "s")
+
+	// Act
+	_, unknown := db.PeekSession(ctx, HashToken("other"), time.Now())
+	_, old := db.PeekSession(ctx, hash, time.Now().Add(ClientMaxAge+time.Hour))
+	if err := db.Disable(ctx, p.ID); err != nil {
+		t.Fatal(err)
+	}
+	_, disabled := db.PeekSession(ctx, hash, time.Now())
+
+	// Assert
+	for name, err := range map[string]error{"unknown": unknown, "too old": old, "disabled": disabled} {
+		if !errors.Is(err, ErrNotFound) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
 func TestList_LastSeen(t *testing.T) {
 	db := openDB(t)
 	// Arrange: one never signed in, one signed in but not yet counted on the

@@ -310,25 +310,41 @@ func (p *Postgres) NewSession(ctx context.Context, userID int64, passwordHash st
 	})
 }
 
-// Session reads the person afresh on every call, so disabling them or taking a
-// business away works on their next request.
-func (p *Postgres) Session(ctx context.Context, hash [32]byte, now time.Time) (Session, error) {
-	var s Session
+// PeekSession implements Store.
+func (p *Postgres) PeekSession(ctx context.Context, hash [32]byte, now time.Time) (Session, error) {
+	s, _, err := p.readSession(ctx, hash, now)
+	return s, err
+}
+
+// readSession reads the person afresh on every call, so disabling them or
+// taking a business away works on their next request. seen is when the session
+// was last used.
+func (p *Postgres) readSession(ctx context.Context, hash [32]byte, now time.Time) (s Session, seen time.Time, err error) {
 	var disabled bool
-	var created, seen, expires time.Time
+	var created, expires time.Time
 	person, err := scanPerson(p.Pool.QueryRow(ctx, selectPerson+`,
 		u.disabled_at IS NOT NULL, s.code_ok, s.created_at, s.last_seen_at, s.expires_at
 		FROM pronto_sessions s JOIN pronto_users u ON u.id = s.user_id
 		WHERE s.token_hash = $1`, hash[:]), &disabled, &s.CodeOK, &created, &seen, &expires)
 	if err != nil {
-		return Session{}, err
+		return Session{}, seen, err
 	}
 	idle, age := sessionLimits(person.Role)
 	if !s.CodeOK {
 		age = CodeStepLimit
 	}
 	if disabled || now.After(expires) || now.Sub(seen) > idle || now.Sub(created) > age {
-		return Session{}, ErrNotFound
+		return Session{}, seen, ErrNotFound
+	}
+	s.Person = person
+	return s, seen, nil
+}
+
+// Session implements Store.
+func (p *Postgres) Session(ctx context.Context, hash [32]byte, now time.Time) (Session, error) {
+	s, seen, err := p.readSession(ctx, hash, now)
+	if err != nil {
+		return Session{}, err
 	}
 	// A session still waiting for its code proves only the password, so it
 	// must not show the person as having been here.
@@ -338,7 +354,7 @@ func (p *Postgres) Session(ctx context.Context, hash [32]byte, now time.Time) (S
 		tag, err := p.Pool.Exec(ctx, `
 			WITH u AS (UPDATE pronto_users SET last_seen_at = $2 WHERE id = $3 RETURNING id)
 			UPDATE pronto_sessions s SET last_seen_at = $2 FROM u WHERE s.token_hash = $1 AND s.user_id = u.id`,
-			hash[:], now, person.ID)
+			hash[:], now, s.Person.ID)
 		if err != nil {
 			return Session{}, mapErr(err)
 		}
@@ -347,7 +363,6 @@ func (p *Postgres) Session(ctx context.Context, hash [32]byte, now time.Time) (S
 			return Session{}, ErrNotFound
 		}
 	}
-	s.Person = person
 	return s, nil
 }
 

@@ -57,6 +57,7 @@ type Session struct {
 	CodeOK   bool
 	Tries    int
 	MaxAge   time.Duration
+	Uses     int       // how often Session read it
 	LastSeen time.Time // tests set it; zero counts as never
 }
 
@@ -258,7 +259,16 @@ func (m *Store) NewSession(_ context.Context, id int64, password string, hash [3
 	return nil
 }
 
-func (m *Store) Session(_ context.Context, hash [32]byte, _ time.Time) (people.Session, error) {
+func (m *Store) Session(ctx context.Context, hash [32]byte, now time.Time) (people.Session, error) {
+	m.mu.Lock()
+	if s := m.Sessions[hash]; s != nil {
+		s.Uses++
+	}
+	m.mu.Unlock()
+	return m.PeekSession(ctx, hash, now)
+}
+
+func (m *Store) PeekSession(_ context.Context, hash [32]byte, _ time.Time) (people.Session, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.SessionErr != nil {
