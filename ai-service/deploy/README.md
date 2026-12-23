@@ -104,12 +104,13 @@ steps in this order, on STAGING first and then on PRODUCTION, naming the
 environment at each one. `example.com` stands for the real hostnames.
 
 1. **Release schema v30 with sign-in off.** Set none of the sign-in variables
-   yet. STAGING releases when `develop` deploys. PRODUCTION: release by hand
+   yet. STAGING releases when `develop` deploys; after that deploy check that
+   the five tables below and the `vector` extension exist. PRODUCTION: release by hand
    ("Release a change by hand": the promote refuses schema changes), taking the
    backup first and rebuilding `restore-check`; `Migrate` applies v30 when the
    new version starts. Then check that `pronto_users`, `pronto_user_accounts`,
-   `pronto_sessions`, `pronto_links` and `pronto_backup_codes` exist, and that
-   `/admin` is as before.
+   `pronto_sessions`, `pronto_links` and `pronto_backup_codes` and the
+   `vector` extension exist, and that `/admin` is as before.
 2. **Tunnel hostname (owner).** Cloudflare Zero Trust → the environment's
    tunnel → *Public hostnames* → add the client hostname, path
    `^/(admin.*)?$`, service `http://ai-service:8090` (STAGING:
@@ -122,7 +123,7 @@ environment at each one. `example.com` stands for the real hostnames.
    these in the app's Dokploy environment, saving once:
    - `PRONTO_SECRET_KEY`: that output. Never in git or a chat. STAGING and
      PRODUCTION get different keys. Losing or changing it means everybody sets
-     up their one-time code again.
+     up their one-time code again (see "Getting back in").
    - `APP_LISTEN_ADDR=:8090`
    - `APP_PUBLIC_URL=https://app.example.com` (the client hostname)
    - `ADMIN_PUBLIC_URL=https://team.example.com` (the existing `/admin`
@@ -154,18 +155,46 @@ environment at each one. `example.com` stands for the real hostnames.
    do not pass them.
 6. **First Pronto team person, straight away.** Open `/admin?basic=1` on the
    `/admin` hostname (or over the SSH tunnel) and give the shared password.
+   Do this in a private window and close it afterwards: a browser keeps
+   sending the shared password, and later work would be recorded as "admin
+   password".
    Then *Team* → invite yourself as *Pronto team*, open the link, set your
    password, sign in and set up the one-time code. Until this is done, whoever
    holds the shared password can do it. Wrong address: disable it on *Team* and
    invite the right one.
 7. **Everybody else.** Sign in as that person, then invite them. The shared
-   password gets a refusal. Clients need no Access step.
+   password gets a refusal. Clients need no Access step. Invite a **second
+   Pronto team person** straight away: the only team person cannot be disabled
+   and, with mail off, cannot get a new password.
 
 **Switch it off:** remove `PRONTO_SECRET_KEY` **and** `APP_LISTEN_ADDR` in one
 save (the listener without the key stops the start), redeploy, and `/admin` is
 as before. Remove the client hostname from the tunnel, and from the Access
 policy any email added for a team person. The tables stay, so setting the same
 key again brings every sign-in back.
+
+**Getting back in.**
+
+- *Forgotten password, mail on:* "Forgot your password?" on the sign-in page.
+- *Forgotten password, mail off:* on *Team*, **Disable** the person, then
+  invite them again. This drops their other businesses, so invite them to each
+  one again. It does not work for the only Pronto team person (see step 7).
+- *`PRONTO_SECRET_KEY` lost or changed:* codes from the authenticator apps
+  stop working with an error. Backup codes still work. On *Team*, use **Reset
+  code** for each person; if nobody can sign in, do it with the shared
+  password (in a private window, as in step 6).
+
+**After restoring a real backup**, sessions and links that were ended or used
+since the backup work again. End them all:
+
+```sql
+DELETE FROM pronto_sessions;
+UPDATE pronto_links SET used_at = now() WHERE used_at IS NULL;
+```
+
+People disabled since the backup are enabled again too: check who was disabled
+since (your own records and the history of the old database, if it can still
+be read) and disable them again on *Team*.
 
 **Client addresses.** The per-address try limits read `CF-Connecting-IP`, and
 only from a private or loopback peer, which the tunnel connector is; Cloudflare
