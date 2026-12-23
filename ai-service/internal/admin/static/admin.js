@@ -505,6 +505,7 @@
   const setUpDrafts = (main) => {
     const sent = main.querySelector('[data-sent]');
     if (sent) keepDraft(sent.dataset.sent, '');
+    showDrafts();
     openDraftsTab();
     document.addEventListener('input', (event) => {
       const form = event.target.form;
@@ -522,6 +523,7 @@
     settleAddress(main);
     setUpDrafts(main);
   }
+  showDrafts();
   document.addEventListener('submit', (event) => {
     if (event.target.matches('form[action="/admin/signout"]')) forgetDrafts(() => true);
   });
