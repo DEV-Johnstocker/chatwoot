@@ -67,7 +67,7 @@ func TestInboxReader_NobodyHoldsUpAnotherBusiness(t *testing.T) {
 			}()
 			go func() {
 				for ctx.Err() == nil {
-					_, _ = r.Find(turns.WithPerson(ctx, 2), 3, "x")
+					_, _ = r.Find(turns.WithPerson(ctx, 2), 3, "x", true)
 				}
 			}()
 		}

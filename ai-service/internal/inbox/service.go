@@ -55,6 +55,9 @@ type Filter struct {
 	Me      int64   // the Chatwoot user of the person looking, 0 without one
 	// Limited keeps to the chats MaySee allows.
 	Limited bool
+	// NamesOnly keeps a search to names and numbers: for those who do not see
+	// every note, since a search of the messages finds chats by notes too.
+	NamesOnly bool
 }
 
 // MaySee is the rule for client staff: chats that are with people, and their
@@ -102,6 +105,11 @@ type listKey struct {
 	query string
 }
 
+type findKey struct {
+	listKey
+	names bool
+}
+
 type chatKey struct{ acct, chat, before int64 }
 
 type countKey struct {
@@ -123,10 +131,11 @@ type Service struct {
 	open    cache[int64, openChats]
 	counts  cache[countKey, []ChannelCount]
 	lists   cache[listKey, Page]
-	finds   cache[listKey, Found]
+	finds   cache[findKey, Found]
 	chats   cache[chatKey, Chat]
 	threads cache[chatKey, Thread]
 	inboxes cache[int64, []Inbox]
+	said    cache[chatKey, lastSaid]
 
 	mu   sync.Mutex
 	last map[lastKey]int // the last count Chatwoot gave of each channel
@@ -142,9 +151,9 @@ func NewService(src Source) *Service {
 	}
 	return &Service{src: src, now: time.Now, last: map[lastKey]int{},
 		open: cache[int64, openChats]{keep: Fresh, long: slowly}, counts: cache[countKey, []ChannelCount]{keep: countsFresh},
-		lists: cache[listKey, Page]{keep: Fresh}, finds: cache[listKey, Found]{keep: 30 * time.Second},
+		lists: cache[listKey, Page]{keep: Fresh}, finds: cache[findKey, Found]{keep: 30 * time.Second},
 		chats: cache[chatKey, Chat]{keep: Fresh}, threads: cache[chatKey, Thread]{keep: Fresh},
-		inboxes: cache[int64, []Inbox]{keep: inboxesFresh}}
+		inboxes: cache[int64, []Inbox]{keep: inboxesFresh}, said: cache[chatKey, lastSaid]{keep: saidFresh, most: 2048}}
 }
 
 // List returns one page of a view.
@@ -183,8 +192,8 @@ func CleanSearch(text string) string {
 // search shows the newest PageSize of what was found. Everything found is read
 // first and what the person may not see is taken out, so that it hides nothing.
 func (s *Service) search(ctx context.Context, acct int64, f Filter, text string) (List, error) {
-	found, err := s.finds.get(ctx, listKey{acct, text}, s.now(), func(ctx context.Context) (Found, error) {
-		return s.src.Find(ctx, acct, text)
+	found, err := s.finds.get(ctx, findKey{listKey{acct, text}, f.NamesOnly}, s.now(), func(ctx context.Context) (Found, error) {
+		return s.src.Find(ctx, acct, text, !f.NamesOnly)
 	})
 	ids := found.IDs[:min(len(found.IDs), maxFound)]
 	out := List{Page: 1, More: found.More || len(ids) < len(found.IDs), Missed: found.Missed}
@@ -202,6 +211,7 @@ func (s *Service) search(ctx context.Context, acct int64, f Filter, text string)
 			}
 		}
 	}
+	newestFirst(out.Chats)
 	if len(out.Chats) > PageSize {
 		out.Chats, out.More = out.Chats[:PageSize], true
 	}
@@ -211,7 +221,10 @@ func (s *Service) search(ctx context.Context, acct int64, f Filter, text string)
 
 func (s *Service) page(ctx context.Context, acct int64, q Query) (List, error) {
 	p, err := s.lists.get(ctx, listKey{acct, fmt.Sprintf("%+v", q)}, s.now(), func(ctx context.Context) (Page, error) {
-		return s.src.List(ctx, acct, q)
+		p, err := s.src.List(ctx, acct, q)
+		p.Chats = s.pastNotes(ctx, acct, p.Chats)
+		newestFirst(p.Chats)
+		return p, err
 	})
 	return List{Chats: p.Chats, Total: p.Total, Page: q.Page, Next: q.Page*PageSize < p.Total}, err
 }
@@ -261,6 +274,7 @@ func (s *Service) openChats(ctx context.Context, acct int64) (openChats, error) 
 				break
 			}
 		}
+		out.chats = s.pastNotes(ctx, acct, out.chats)
 		return out, nil
 	})
 }
@@ -424,7 +438,10 @@ func idsOf(inboxes []Inbox, ch Channel) (ids []int64) {
 
 // Chat returns one chat of the business, or ErrNotFound.
 func (s *Service) Chat(ctx context.Context, acct, id int64) (Chat, error) {
-	return s.chats.get(ctx, chatKey{acct, id, 0}, s.now(), func(ctx context.Context) (Chat, error) { return s.src.Chat(ctx, acct, id) })
+	return s.chats.get(ctx, chatKey{acct, id, 0}, s.now(), func(ctx context.Context) (Chat, error) {
+		c, err := s.src.Chat(ctx, acct, id)
+		return s.pastNotes(ctx, acct, []Chat{c})[0], err
+	})
 }
 
 // Thread returns the newest messages of a chat, or those before one. The

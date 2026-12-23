@@ -87,9 +87,13 @@ and what people write.
   Chatwoot does not notice, and works on (rack-timeout ends it after 15 s).
 - A file is read from Chatwoot whole before the phone gets any of it, up to 1 MB
   in memory, else in a temporary file without a name. A slow phone therefore
-  holds none of Chatwoot's threads. At most 6 such files, 2 for each person.
+  holds none of Chatwoot's threads. At most 6 such files, 4 for each business and
+  2 for each person. A phone has a minute for each 256 KB and ten minutes for the
+  whole file, so the largest one (40 MB) needs about 70 KB a second.
 - A file waits up to 15 s for its turn before it is refused, a text 15 s, a
   message with a file a minute.
+- A list asks for the last public words of a chat that ends with a note: one
+  question for each such chat, at most 25 for a list, kept for 5 minutes.
 - On STAGING a reply with a file can wait behind one search or download, and a
   page too. A text never does.
 
@@ -126,6 +130,8 @@ go test -v -run TestLimits ./internal/inbox     # prints the table above
 | Search: filtered before it is cut, says what is missing, limited for each person, stops with its reader, never repeated by a refresh | `TestSearch_StaffSeeTheirsBehindWhatIsHidden`, `TestInbox_SearchSaysWhatIsMissing`, `TestInbox_SearchesOfOnePersonAreLimited`, `TestSearch_StopsWhenItsReaderHasLeft`, `TestInbox_ARefreshNeverSearches` |
 | A reader token that Chatwoot refuses is a logged outage | `TestInboxReader_WhatARefusalMeans`, `TestInbox_TheReadersTokenIsAnOutage` |
 | Staff notes say "Only your team sees this"; the bot's technical notes stay out | `TestInbox_NotesOfStaff` |
+| Nobody who may not see every note can notice one: not by search, preview, time, order, counts, "changed", the length of a chat or a file's address (one limit: "Known and accepted", pages of 25) | `TestInbox_AHiddenNoteIsNotFoundBySearch`, `TestInboxFind_NamesOnlyNeverLooksInMessages`, `TestSearch_NamesOnly`, `TestInbox_AHiddenNoteChangesNothing`, `TestList_ANoteLeavesNoTrace`, `TestInbox_AHiddenNotesFileIsLikeNone` |
+| A slow phone's file has an end, and one business leaves places for others | `TestSendSlowly_HasAnEnd`, `TestInbox_OneBusinessLeavesPlacesForFiles` |
 | A client's people see only notes written by a person of Pronto, and only those notes' files; when the writers cannot be read, none | `TestInbox_NotesOnlyFromPeopleOfPronto`, `TestPostgres_ChatUserIsOnlyRead` |
 | What an open page asks by itself does not keep a session alive | `TestPeekSession_IsNoUse`, `TestPeekSession_RefusesWhatSessionRefuses`, `TestInbox_AnOpenPageIsNoUseOfTheSession` |
 | A click, a file and any POST are use of it, marked or not | `TestInbox_WhatAPersonDoesIsUseOfTheSession` |
@@ -191,8 +197,17 @@ people taking one chat, files, a phone without script, both languages.
 - A private note in a chat the bot has makes the bot drop the reply it was about
   to send; it answers the customer's next message. Any staff note always did, and
   the note box says so.
-- A client's people do not see older notes that were written directly in
-  Chatwoot, but a search for words of such a note can still find its chat.
+- A client's people search names, phone numbers and chat numbers only, and the
+  page says so. Chatwoot's search of messages also finds chats by private notes
+  and does not say which message it found. The team searches messages too.
+- For everybody a chat's preview, time and place in the list are those of the
+  last public words, not of a note. When they cannot be read, the list shows no
+  words and the time the customer has waited since, or the chat's beginning.
+- Chatwoot cuts a list into pages of 25 by its own time, which a note moves. A
+  chat with a new note can thus stand on an earlier page than its shown time
+  suggests, in the views Mine, Bot is answering, All open and the channels, when
+  they hold more than 25 chats. Assignments and status changes move a chat the
+  same way.
 - `last_seen_at` of a session says when somebody last did something. An open page
   that only refreshes itself does not move it, so it is not a record of who had
   access to a chat, or for how long, and must not be used as one.

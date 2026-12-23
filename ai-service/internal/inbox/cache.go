@@ -1,13 +1,14 @@
 package inbox
 
 import (
+	"cmp"
 	"context"
 	"maps"
 	"sync"
 	"time"
 )
 
-// maxKept bounds each cache; when it is full, everything goes.
+// maxKept bounds a cache; when it is full, everything goes.
 const maxKept = 256
 
 // cache keeps answers for a moment and lets everybody who asks the same thing
@@ -17,6 +18,7 @@ const maxKept = 256
 type cache[K comparable, V any] struct {
 	keep time.Duration
 	long func(V) time.Duration // overrides keep for some answers; may be nil
+	most int                   // answers, when not maxKept
 	mu   sync.Mutex
 	m    map[K]*entry[V]
 }
@@ -41,7 +43,7 @@ func (c *cache[K, V]) get(ctx context.Context, k K, now time.Time, load func(con
 		if c.m == nil {
 			c.m = map[K]*entry[V]{}
 		}
-		if len(c.m) >= maxKept {
+		if len(c.m) >= cmp.Or(c.most, maxKept) {
 			clear(c.m)
 		}
 		c.m[k] = e
@@ -59,6 +61,16 @@ func (c *cache[K, V]) get(ctx context.Context, k K, now time.Time, load func(con
 		var none V
 		return none, ctx.Err()
 	}
+}
+
+// kept is the answer for k if there is one. It asks nothing.
+func (c *cache[K, V]) kept(k K, now time.Time) (v V, ok bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if e := c.m[k]; e != nil && !e.until.IsZero() && now.Before(e.until) {
+		return e.v, true
+	}
+	return v, false
 }
 
 // left is one who waited for e no longer waiting.

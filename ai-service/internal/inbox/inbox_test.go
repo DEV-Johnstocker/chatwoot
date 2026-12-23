@@ -28,6 +28,7 @@ type fakeSource struct {
 	find  func(context.Context) (Found, error)
 	meta  func() error // may refuse a count
 	boxes []Inbox
+	words []bool // for each search, whether it looked in messages
 }
 
 func (f *fakeSource) called(name string) error {
@@ -107,11 +108,24 @@ func (f *fakeSource) Chat(_ context.Context, acct, id int64) (Chat, error) {
 	return Chat{}, ErrNotFound
 }
 
-func (f *fakeSource) Messages(_ context.Context, _, chat, _ int64) (Thread, error) {
+func (f *fakeSource) Messages(_ context.Context, _, chat, before int64) (Thread, error) {
 	if err := f.called("messages"); err != nil {
 		return Thread{}, err
 	}
-	return Thread{Messages: f.msgs[chat]}, nil
+	out := Thread{}
+	for _, m := range f.msgs[chat] {
+		if before == 0 || m.ID < before {
+			out.Messages = append(out.Messages, m)
+			if m.From != Note {
+				out.Last = m.At
+			}
+		}
+	}
+	if n := len(out.Messages); n >= 20 {
+		out.Messages = out.Messages[n-20:]
+		out.Earlier = out.Messages[0].ID
+	}
+	return out, nil
 }
 
 func (f *fakeSource) Message(_ context.Context, _, chat, id int64) (Message, error) {
@@ -126,10 +140,13 @@ func (f *fakeSource) Message(_ context.Context, _, chat, id int64) (Message, err
 	return Message{}, ErrNotFound
 }
 
-func (f *fakeSource) Find(ctx context.Context, acct int64, _ string) (Found, error) {
+func (f *fakeSource) Find(ctx context.Context, acct int64, _ string, words bool) (Found, error) {
 	if err := f.called("find"); err != nil {
 		return Found{}, err
 	}
+	f.mu.Lock()
+	f.words = append(f.words, words)
+	f.mu.Unlock()
 	if f.find != nil {
 		return f.find(ctx)
 	}
@@ -189,9 +206,9 @@ func TestList_WhatEachViewHolds(t *testing.T) {
 		"needs a person, longest wait first": {Filter{View: Needs}, []int64{2, 3, 1}},
 		"waiting for the customer":           {Filter{View: Waiting}, []int64{4}},
 		"the bot is answering":               {Filter{View: Bot}, []int64{5}},
-		"all open is open and pending":       {Filter{View: All}, []int64{1, 2, 3, 4, 5}},
+		"all open is open and pending":       {Filter{View: All}, []int64{1, 5, 4, 3, 2}},
 		"mine is not the closed ones":        {Filter{View: Mine, Me: 70}, []int64{4}},
-		"one channel, over its two inboxes":  {Filter{View: All, Channel: Messenger}, []int64{1, 3, 4, 5}},
+		"one channel, over its two inboxes":  {Filter{View: All, Channel: Messenger}, []int64{1, 5, 4, 3}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			// Arrange

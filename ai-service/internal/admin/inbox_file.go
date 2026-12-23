@@ -43,13 +43,18 @@ const (
 	fileWait = 15 * time.Second
 	// fetchTime is how long Chatwoot may take to give a whole file.
 	fetchTime = time.Minute
-	// A phone has chunkTime for each fileChunk: one that takes 5 KB a second
-	// still gets a large file, one that has left does not hold it.
+	// A phone has chunkTime for each fileChunk, so one that has left does not
+	// hold the file for long.
 	chunkTime = time.Minute
 	fileChunk = 256 << 10
-	// Files on disk on their way to people, each up to media.Fetcher.MaxBytes.
-	maxKept    = 6
-	maxOwnKept = 2
+	// sendTime is how long a phone may take for a whole file: the largest one
+	// needs 70 KB a second. Its place on disk is for somebody else after that.
+	sendTime = 10 * time.Minute
+	// Files on disk on their way to people: in all, of one business and of one
+	// person. Each is up to media.Fetcher.MaxBytes.
+	maxKept         = 6
+	maxBusinessKept = 4
+	maxOwnKept      = 2
 )
 
 // errLarger is a file that is more than readAhead and has no place on disk yet.
@@ -60,29 +65,31 @@ type fileSlots struct {
 	mu    sync.Mutex
 	all   int
 	by    map[string]int
+	in    map[int64]int // by business
 	ended chan struct{} // closed when a place is free again
 }
 
-func (s *fileSlots) take(who string) (ok bool, ended chan struct{}) {
+func (s *fileSlots) take(acct int64, who string) (ok bool, ended chan struct{}) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.by == nil {
-		s.by, s.ended = map[string]int{}, make(chan struct{})
+		s.by, s.in, s.ended = map[string]int{}, map[int64]int{}, make(chan struct{})
 	}
-	if s.all >= maxKept || s.by[who] >= maxOwnKept {
+	if s.all >= maxKept || s.in[acct] >= maxBusinessKept || s.by[who] >= maxOwnKept {
 		return false, s.ended
 	}
 	s.all++
 	s.by[who]++
+	s.in[acct]++
 	return true, nil
 }
 
 // enter waits for a place; done gives it back, once.
-func (s *fileSlots) enter(ctx context.Context, who string) (done func(), err error) {
+func (s *fileSlots) enter(ctx context.Context, acct int64, who string) (done func(), err error) {
 	for {
-		ok, ended := s.take(who)
+		ok, ended := s.take(acct, who)
 		if ok {
-			return sync.OnceFunc(func() { s.leave(who) }), nil
+			return sync.OnceFunc(func() { s.leave(acct, who) }), nil
 		}
 		select {
 		case <-ended:
@@ -92,12 +99,15 @@ func (s *fileSlots) enter(ctx context.Context, who string) (done func(), err err
 	}
 }
 
-func (s *fileSlots) leave(who string) {
+func (s *fileSlots) leave(acct int64, who string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.all--
 	if s.by[who]--; s.by[who] == 0 {
 		delete(s.by, who)
+	}
+	if s.in[acct]--; s.in[acct] == 0 {
+		delete(s.in, acct)
 	}
 	close(s.ended)
 	s.ended = make(chan struct{})
@@ -129,7 +139,7 @@ func (h *Handler) inboxFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	patient(w)
-	got, err := h.fetchFile(h.asking(r.Context(), r, a), asker(r), r.URL.Query().Get("size"), f)
+	got, err := h.fetchFile(h.asking(r.Context(), r, a), a.acct, asker(r), r.URL.Query().Get("size"), f)
 	switch {
 	case errors.Is(err, turns.ErrBusy), errors.Is(err, context.DeadlineExceeded):
 		h.filesBusy(w, a, err)
@@ -155,7 +165,7 @@ func (h *Handler) inboxFile(w http.ResponseWriter, r *http.Request) {
 	hd.Set("Content-Disposition", mime.FormatMediaType(how, map[string]string{"filename": name}))
 	hd.Set("Content-Security-Policy", fileCSP)
 	hd.Set("Cross-Origin-Resource-Policy", "same-origin")
-	if err := sendSlowly(w, io.MultiReader(bytes.NewReader(head), got)); err != nil {
+	if err := sendSlowly(w, io.MultiReader(bytes.NewReader(head), got), time.Now().Add(sendTime)); err != nil {
 		if r.Context().Err() == nil {
 			h.inboxFailed(a, err)
 		}
@@ -173,11 +183,15 @@ func patient(w http.ResponseWriter) {
 }
 
 // sendSlowly copies the file with a time limit for each piece in place of the
-// server's limit for a whole answer.
-func sendSlowly(w http.ResponseWriter, body io.Reader) error {
+// server's limit for a whole answer, and until end at the latest.
+func sendSlowly(w http.ResponseWriter, body io.Reader, end time.Time) error {
 	conn := http.NewResponseController(w)
 	for {
-		_ = conn.SetWriteDeadline(time.Now().Add(chunkTime))
+		piece := time.Now().Add(chunkTime)
+		if end.Before(piece) {
+			piece = end
+		}
+		_ = conn.SetWriteDeadline(piece)
 		if _, err := io.CopyN(w, body, fileChunk); err != nil {
 			if errors.Is(err, io.EOF) {
 				return nil
@@ -210,27 +224,27 @@ type fetched struct {
 // fetchFile reads the small picture when that is asked for and there is one,
 // else the file. Chatwoot is done with it before the phone gets any of it, so a
 // slow phone holds none of Chatwoot's threads.
-func (h *Handler) fetchFile(ctx context.Context, who, size string, f inbox.File) (fetched, error) {
+func (h *Handler) fetchFile(ctx context.Context, acct int64, who, size string, f inbox.File) (fetched, error) {
 	if size == "small" && h.Inbox.Files.Stored(f.Small) {
-		got, err := h.fetch(ctx, who, f.Small, turns.Read)
+		got, err := h.fetch(ctx, acct, who, f.Small, turns.Read)
 		if err == nil || errors.Is(err, turns.ErrBusy) || ctx.Err() != nil {
 			return got, err
 		}
 	}
 	if f.Size > 0 && f.Size <= readAhead {
-		if got, err := h.fetch(ctx, who, f.URL, turns.Read); !errors.Is(err, errLarger) {
+		if got, err := h.fetch(ctx, acct, who, f.URL, turns.Read); !errors.Is(err, errLarger) {
 			return got, err
 		}
 	}
-	return h.fetch(ctx, who, f.URL, turns.Slow)
+	return h.fetch(ctx, acct, who, f.URL, turns.Slow)
 }
 
-func (h *Handler) fetch(ctx context.Context, who, address string, class turns.Class) (got fetched, err error) {
+func (h *Handler) fetch(ctx context.Context, acct int64, who, address string, class turns.Class) (got fetched, err error) {
 	got.done = func() {}
 	if class == turns.Slow {
 		waiting, cancel := context.WithTimeout(ctx, fileWait)
 		defer cancel()
-		if got.done, err = h.Inbox.files.enter(waiting, who); err != nil {
+		if got.done, err = h.Inbox.files.enter(waiting, acct, who); err != nil {
 			return fetched{}, err
 		}
 	}

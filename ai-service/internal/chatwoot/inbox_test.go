@@ -142,7 +142,7 @@ func TestInboxChat_PreviewOfAHandedOverChat(t *testing.T) {
 	if err != nil || handed.LastText != "ดูแปลง A-05 วันเสาร์" || handed.LastIncoming || !handed.NeedsPerson() {
 		t.Errorf("handed over: %+v %v", handed, err)
 	}
-	if err2 != nil || noted.LastText != "" || noted.LastSender != inbox.Event {
+	if err2 != nil || noted.LastText != "" || noted.LastSender != inbox.Event || noted.NoteID != 4 || handed.NoteID != 0 {
 		t.Errorf("a private note is not a preview: %+v %v", noted, err2)
 	}
 }
@@ -326,8 +326,8 @@ func TestInboxFind_NamesFirstThenWords(t *testing.T) {
 	onlyNames, _ := inboxServer(t, map[string]string{names: `{"payload":{"conversations":[{"id":5,"account_id":3}]}}`, words: "500|slow"})
 
 	// Act
-	ids, err := r.Find(context.Background(), 3, "ส ม&x=1")
-	some, err2 := onlyNames.Find(context.Background(), 3, "x")
+	ids, err := r.Find(context.Background(), 3, "ส ม&x=1", true)
+	some, err2 := onlyNames.Find(context.Background(), 3, "x", true)
 
 	// Assert
 	if err != nil || !slices.Equal(ids.IDs, []int64{5, 7}) || ids.Missed != nil || ids.More || len(*got) != 2 {
@@ -340,6 +340,21 @@ func TestInboxFind_NamesFirstThenWords(t *testing.T) {
 	}
 	if err2 != nil || !slices.Equal(some.IDs, []int64{5}) || some.Missed == nil {
 		t.Fatalf("names alone: %v %v", some, err2)
+	}
+}
+
+// The search of messages finds chats by private notes too and does not say so.
+func TestInboxFind_NamesOnlyNeverLooksInMessages(t *testing.T) {
+	// Arrange
+	names, words := "/api/v1/accounts/3/search/conversations", "/api/v1/accounts/3/conversations/search"
+	r, got := inboxServer(t, map[string]string{names: `{"payload":{"conversations":[{"id":5,"account_id":3}]}}`, words: `{"payload":[{"id":7,"account_id":3}]}`})
+
+	// Act
+	found, err := r.Find(context.Background(), 3, "x", false)
+
+	// Assert
+	if err != nil || !slices.Equal(found.IDs, []int64{5}) || found.More || found.Missed != nil || len(*got) != 1 || (*got)[0].path != names {
+		t.Fatalf("found %+v %v, asked %+v", found, err, *got)
 	}
 }
 
@@ -366,7 +381,7 @@ func TestInboxReader_LongMessagesBlockNothing(t *testing.T) {
 	list, errList := r.List(ctx, 3, inbox.Query{Statuses: []string{"open"}})
 	chat, errChat := r.Chat(ctx, 3, 1)
 	thread, errThread := r.Messages(ctx, 3, 42, 0)
-	found, errFind := r.Find(ctx, 3, "ก")
+	found, errFind := r.Find(ctx, 3, "ก", true)
 
 	// Assert: everything is there, and only what is shown is kept.
 	if errList != nil || len(list.Chats) != 25 || list.Total != 25 || len(list.Chats[0].LastText) > 5000 || list.Chats[0].LastText == "" {

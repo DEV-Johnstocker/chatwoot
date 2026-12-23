@@ -54,6 +54,8 @@ const (
 	// maxViews is how many pages, questions and files one person may ask for in
 	// a minute. An open tab asks 12 times, and up to 12 more when it is redrawn.
 	maxViews = 240
+	// maxThreadPages is how many pages of a chat are read to fill one.
+	maxThreadPages = 3
 	// refreshHeader marks what admin.js asks by itself, with nobody there.
 	refreshHeader = "X-Pronto-Refresh"
 )
@@ -134,12 +136,42 @@ func (h *Handler) asking(ctx context.Context, r *http.Request, a inboxAsk) conte
 	return turns.WithPerson(turns.InBusiness(ctx, a.acct), p.ID)
 }
 
+// seesAllNotes is true for the team, and for the sign-in without a person.
+func seesAllNotes(r *http.Request) bool {
+	person, named := personOf(r)
+	return !named || person.Role == people.RoleTeam
+}
+
+// thread is the newest messages of the chat, or those before one, as the person
+// may see them. Where notes are left out, earlier messages take their place: a
+// page that got shorter, or lost its first message, would tell of a new note.
+func (h *Handler) thread(ctx context.Context, r *http.Request, a inboxAsk) (inbox.Thread, error) {
+	if seesAllNotes(r) {
+		return h.Inbox.Chats.Thread(ctx, a.acct, a.chat, a.before)
+	}
+	out := inbox.Thread{Earlier: a.before}
+	for range maxThreadPages {
+		th, err := h.Inbox.Chats.Thread(ctx, a.acct, a.chat, out.Earlier)
+		if err != nil {
+			return inbox.Thread{}, err
+		}
+		out.Messages = append(slices.Clone(h.shownTo(ctx, r, a, th.Messages)), out.Messages...)
+		if out.Earlier = th.Earlier; out.Earlier == 0 || len(out.Messages) >= inbox.ThreadSize {
+			break
+		}
+	}
+	if n := len(out.Messages); n >= inbox.ThreadSize {
+		out.Messages = out.Messages[n-inbox.ThreadSize:]
+		out.Earlier = out.Messages[0].ID
+	}
+	return out, nil
+}
+
 // shownTo leaves out the notes that are not for the person looking. The team
 // sees all. A client's people see those that a person of Pronto wrote, who knew
 // that they would: a note written directly in Chatwoot was never meant for them.
 func (h *Handler) shownTo(ctx context.Context, r *http.Request, a inboxAsk, all []inbox.Message) []inbox.Message {
-	person, named := personOf(r)
-	if !named || person.Role == people.RoleTeam {
+	if seesAllNotes(r) {
 		return all
 	}
 	var by, ours []int64
@@ -208,7 +240,7 @@ func (h *Handler) readAsk(r *http.Request) (inboxAsk, bool) {
 	// that is added later sees less until somebody decides otherwise.
 	person, named := personOf(r)
 	a.limited = named && person.Role != people.RoleOwner && person.Role != people.RoleTeam
-	a.filter = inbox.Filter{View: inbox.View(q.Get("view")), Search: inbox.CleanSearch(q.Get("q")), Limited: a.limited}
+	a.filter = inbox.Filter{View: inbox.View(q.Get("view")), Search: inbox.CleanSearch(q.Get("q")), Limited: a.limited, NamesOnly: !seesAllNotes(r)}
 	a.filter.Page, _ = strconv.Atoi(q.Get("page"))
 	a.filter.Page = max(a.filter.Page, 1)
 	if !slices.Contains(viewsFor(a.limited), a.filter.View) {
@@ -325,11 +357,10 @@ func (h *Handler) readInbox(ctx context.Context, r *http.Request, a inboxAsk) in
 		var c inbox.Chat
 		var th inbox.Thread
 		if c, d.errChat = h.openChat(ctx, a, d.Me); d.errChat == nil {
-			th, d.errChat = h.Inbox.Chats.Thread(ctx, a.acct, a.chat, a.before)
+			th, d.errChat = h.thread(ctx, r, a)
 		}
 		switch {
 		case d.errChat == nil:
-			th.Messages = h.shownTo(ctx, r, a, th.Messages)
 			d.Chat, d.Thread = &c, th
 		case errors.Is(d.errChat, inbox.ErrNotFound):
 			d.Missing, d.errChat = true, nil
@@ -529,6 +560,7 @@ type inboxData struct {
 	ListEmpty              string
 	Limit                  string // "Only the 200 … are sorted here."
 	Partial                string // the messages could not be searched
+	NamesOnly              bool   // a search does not look in messages
 	ListProblem            string // instead of the list
 	ChatProblem            string // instead of the chat
 	Held                   bool   // the found chats on the open page stay as they are
@@ -693,7 +725,7 @@ func countText(n int, more bool) string {
 
 func (h *Handler) fillList(lang string, a inboxAsk, d inboxRead, data *inboxData) {
 	now := time.Now()
-	data.Search = a.filter.Search
+	data.Search, data.NamesOnly = a.filter.Search, a.filter.NamesOnly
 	none := a
 	none.filter.Search, none.filter.Page = "", 1
 	data.ClearURL = none.link(inboxPath)

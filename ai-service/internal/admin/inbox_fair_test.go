@@ -259,7 +259,7 @@ func TestFileSlots(t *testing.T) {
 	defer cancel()
 	var leave []func()
 	for range maxOwnKept {
-		done, err := s.enter(ctx, "1")
+		done, err := s.enter(ctx, 3, "1")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -267,10 +267,10 @@ func TestFileSlots(t *testing.T) {
 	}
 
 	// Act
-	_, errThird := s.enter(ctx, "1")
-	other, errOther := s.enter(context.Background(), "2")
+	_, errThird := s.enter(ctx, 3, "1")
+	other, errOther := s.enter(context.Background(), 3, "2")
 	leave[0]()
-	again, errAgain := s.enter(context.Background(), "1")
+	again, errAgain := s.enter(context.Background(), 3, "1")
 
 	// Assert
 	if errThird == nil || errOther != nil || errAgain != nil {
@@ -279,7 +279,7 @@ func TestFileSlots(t *testing.T) {
 	for _, l := range slices.Concat(leave, []func(){other, again}) {
 		l()
 	}
-	if s.all != 0 || len(s.by) != 0 {
+	if s.all != 0 || len(s.by) != 0 || len(s.in) != 0 {
 		t.Fatalf("%d still counted", s.all)
 	}
 }

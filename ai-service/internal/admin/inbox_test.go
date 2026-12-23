@@ -82,8 +82,17 @@ func (f *fakeChats) Messages(_ context.Context, acct, chat, before int64) (inbox
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.accts, f.threads = append(f.accts, acct), f.threads+1
-	th := inbox.Thread{Messages: f.messages[chat]}
-	if before == 0 && len(th.Messages) > 0 {
+	var th inbox.Thread
+	for _, m := range f.messages[chat] {
+		if before == 0 || m.ID < before {
+			th.Messages = append(th.Messages, m)
+			if m.From != inbox.Note {
+				th.Last = m.At
+			}
+		}
+	}
+	if n := len(th.Messages); n >= 20 {
+		th.Messages = th.Messages[n-20:]
 		th.Earlier = th.Messages[0].ID
 	}
 	return th, errors.Join(f.err, f.errThread)
@@ -94,24 +103,29 @@ func (f *fakeChats) Message(_ context.Context, acct, chat, id int64) (inbox.Mess
 	defer f.mu.Unlock()
 	f.accts = append(f.accts, acct)
 	for _, m := range f.messages[chat] {
-		if acct == 3 && m.ID == id {
+		if m.ID == id && slices.ContainsFunc(f.chats, func(c inbox.Chat) bool { return c.AccountID == acct && c.ID == chat }) {
 			return m, f.err
 		}
 	}
 	return inbox.Message{}, inbox.ErrNotFound
 }
 
-func (f *fakeChats) Find(_ context.Context, acct int64, text string) (inbox.Found, error) {
+func (f *fakeChats) Find(_ context.Context, acct int64, text string, words bool) (inbox.Found, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.accts, f.marks = append(f.accts, acct), append(f.marks, text)
 	var ids []int64
 	for _, c := range f.chats {
-		if c.AccountID == acct && strings.Contains(c.Name, text) {
+		if c.AccountID == acct && (strings.Contains(c.Name, text) || words && f.says(c.ID, text)) {
 			ids = append(ids, c.ID)
 		}
 	}
 	return inbox.Found{IDs: ids, More: f.more, Missed: f.missed}, f.err
+}
+
+// says reports text in any message, notes too, as Chatwoot does.
+func (f *fakeChats) says(chat int64, text string) bool {
+	return slices.ContainsFunc(f.messages[chat], func(m inbox.Message) bool { return strings.Contains(m.Text, text) })
 }
 
 func (f *fakeChats) Inboxes(context.Context, int64) ([]inbox.Inbox, error) {
@@ -443,11 +457,14 @@ func TestInbox_ChatShowsWhoSaidWhat(t *testing.T) {
 	// Act
 	rec := e.open(t, e.owner(), page("/admin/inbox/41"))
 	th := e.open(t, e.owner(), inThai(page("/admin/inbox/41")))
+	e.longChat(21)
+	long := e.open(t, e.owner(), page("/admin/inbox/43"))
 
 	// Assert
 	wantWords(t, rec, "Nobody has this chat yet", "มีแปลงไม่เกิน 60 ตารางวาไหม", "The bot passed this chat to your team:", "สัญญา.pdf")
 	wantText(t, rec, 200,
-		`src="/admin/inbox/41/files/403/1?account=3&size=small"`, `href="/admin/inbox/41/files/403/2?account=3"`, "1.2 MB", "only be seen in Messenger", "Show earlier messages")
+		`src="/admin/inbox/41/files/403/1?account=3&size=small"`, `href="/admin/inbox/41/files/403/2?account=3"`, "1.2 MB", "only be seen in Messenger")
+	wantText(t, long, 200, "Show earlier messages")
 	wantText(t, th, 200, "กล่องข้อความ", "ลูกค้าขอนัดดูแปลง", "ต้องการคนตอบ")
 	thread := region(t, rec, "thread")
 	for _, no := range []string{"chat.example.com", "instagram.example", "<form", "<textarea", "Resolve", "Take over"} {

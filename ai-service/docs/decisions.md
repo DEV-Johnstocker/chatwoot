@@ -91,6 +91,7 @@ Scope and gates: `../pronto-signin.contract.md`.
 | New messages | The page asks its own server every 5 seconds, not while hidden, less often after failures, and not after two hours untouched. What was read is shared for 4 seconds, or 15 when a business has many open chats. Asking is no use of the session | No open connections to keep; a forgotten tab does not keep a sign-in alive |
 | Files | Passed on by ai-service through their message, up to 40 MB, from Chatwoot's own address with `/proxy/`: Chatwoot reads its storage itself. JPEG, PNG, GIF and WebP, known by their first bytes, are shown; the rest are downloads | Files from strangers must not run on our address, and no storage host has to be allowed |
 | Notes | Staff's private notes are shown as "Only your team sees this"; the bot's technical ones are not. A client's people see only those written by a person of Pronto (a user in `pronto_chatwoot_users`); the Pronto team sees all | They are written for the team; the bot's are for its own use. Notes written directly in Chatwoot were never meant for the client |
+| Search and lists beside notes | A client's people search names and numbers only; the team also searches messages. A list shows a chat as it stood before its last note, for everybody | Chatwoot finds chats by words in private notes and does not say so, and a note empties a chat's preview and moves its time |
 | Left out | A field without data (Budget), and customer pictures that stay with the channel | The page must not guess |
 
 ## Inbox: answering chats (2026-12-24)

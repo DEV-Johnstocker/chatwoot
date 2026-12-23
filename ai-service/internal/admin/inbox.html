@@ -241,7 +241,7 @@
     {{if not .AllQuiet}}
     <form class="inbox-find" role="search" method="get" action="/admin/inbox">
       {{range .Keep}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">{{end}}
-      <input type="search" name="q" value="{{.Search}}" maxlength="100" aria-label="{{T "Search chats"}}" placeholder="{{T "Search chats"}}">
+      <input type="search" name="q" value="{{.Search}}" maxlength="100" {{if .NamesOnly}}aria-label="{{T "Search by name, phone or chat number"}}" placeholder="{{T "Name, phone"}}"{{else}}aria-label="{{T "Search chats"}}" placeholder="{{T "Search chats"}}"{{end}}>
       <button type="submit">{{T "Search"}}</button>
     </form>
     <p class="inbox-off" role="status" data-live-off hidden>{{T "New messages cannot be fetched right now. Trying again."}}</p>
@@ -251,6 +251,7 @@
     <div data-part="rows"{{if .Held}} data-held{{end}}>
       {{if .Search}}<p class="inbox-note"><a href="{{.ClearURL}}">{{T "Clear the search"}}</a></p>{{end}}
       {{with .ListProblem}}<p class="inbox-note" role="alert">{{.}}</p>{{end}}
+      {{if and .Search .NamesOnly}}<p class="inbox-note">{{T "Only names, phone numbers and chat numbers are searched, not messages."}}</p>{{end}}
       {{with .Partial}}<p class="inbox-note">{{.}}</p>{{end}}
       {{if .Rows}}<ul class="inbox-rows">
         {{range .Rows}}<li data-key="{{.Key}}"><a href="{{.URL}}"{{if .Current}} aria-current="page"{{end}}>

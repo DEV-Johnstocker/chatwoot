@@ -130,9 +130,8 @@ func (c inboxChat) chat() inbox.Chat {
 	m := c.Last.message()
 	out.LastSender = m.From
 	if c.Last.Private { // a note to staff is no preview, but the bot's says what the customer wants
-		out.LastSender = inbox.Event
-		if m.Event == inbox.Handoff {
-			out.LastText, _ = begin(noteLine(c.Last.Content, "ลูกค้าต้องการ"), maxPreviewText)
+		if out.LastSender, out.LastText = inbox.Event, m.Wants; m.Event != inbox.Handoff {
+			out.NoteID, out.NotedAt = m.ID, m.At
 		}
 		return out
 	}
@@ -177,6 +176,7 @@ func (m inboxMessage) message() inbox.Message {
 		if code := handoffCode.FindStringSubmatch(m.Content); code != nil && kind == "agent_bot" {
 			out.Event, out.Reason = inbox.Handoff, code[1]
 			out.Because, _ = begin(noteLine(m.Content, "เหตุผล"), maxPreviewText)
+			out.Wants, _ = begin(noteLine(m.Content, "ลูกค้าต้องการ"), maxPreviewText)
 		}
 		return out
 	case m.MessageType == 2:
@@ -388,6 +388,9 @@ func (r *InboxReader) Messages(ctx context.Context, acct, chat, before int64) (i
 			first = raw.ID
 		}
 		m := raw.message()
+		if raw.ConversationID == chat && (!raw.Private || m.Event == inbox.Handoff) {
+			out.Last = m.At // the newest comes last
+		}
 		if raw.ConversationID != chat || m.From == inbox.Event && m.Event == "" {
 			return
 		}
@@ -441,9 +444,11 @@ const (
 // Find implements inbox.Source: chats by the customer's name, phone or the
 // chat's number, then by words in their messages. The second is the slower
 // search; without it the first still helps. They are asked one after the other,
-// and each waits for its own turn: they are the most work for Chatwoot.
-func (r *InboxReader) Find(ctx context.Context, acct int64, text string) (inbox.Found, error) {
-	var names, words []foundChat
+// and each waits for its own turn: they are the most work for Chatwoot. The
+// second looks in private notes as well and does not say which message it
+// found, so it is not asked for people who do not see every note.
+func (r *InboxReader) Find(ctx context.Context, acct int64, text string, words bool) (inbox.Found, error) {
+	var names, texts []foundChat
 	keep := func(list *[]foundChat) func(*pieces) error {
 		return each(func(c foundChat) { *list = append(*list, c) })
 	}
@@ -453,14 +458,21 @@ func (r *InboxReader) Find(ctx context.Context, acct int64, text string) (inbox.
 	if errNames != nil {
 		return inbox.Found{}, refused(errNames, inbox.ErrNotConnected)
 	}
-	errWords := r.read(ctx, acct, turns.Slow, "conversations/search"+q, nil, fields{"payload": keep(&words)})
-	out := inbox.Found{More: len(names) >= namesPerPage || len(words) >= wordsPerPage, Missed: refused(errWords, inbox.ErrNotConnected)}
-	for _, c := range append(names, words...) {
+	if !words {
+		return found(acct, names, nil, nil), nil
+	}
+	errWords := r.read(ctx, acct, turns.Slow, "conversations/search"+q, nil, fields{"payload": keep(&texts)})
+	return found(acct, names, texts, refused(errWords, inbox.ErrNotConnected)), nil
+}
+
+func found(acct int64, names, texts []foundChat, missed error) inbox.Found {
+	out := inbox.Found{More: len(names) >= namesPerPage || len(texts) >= wordsPerPage, Missed: missed}
+	for _, c := range append(names, texts...) {
 		if c.AccountID == acct && !slices.Contains(out.IDs, c.ID) {
 			out.IDs = append(out.IDs, c.ID)
 		}
 	}
-	return out, nil
+	return out
 }
 
 // Inboxes implements inbox.Source.

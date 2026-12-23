@@ -77,6 +77,11 @@ type Chat struct {
 	LastFile               string // the kind of its first file, when it has one
 	LastSender             Sender
 	TooLate                bool // the channel takes no reply any more until the customer writes
+	// NoteID and NotedAt are of a private note that came after the last words
+	// customers can see. Then the chat says nothing of those words, and its
+	// LastActivity can be the note's. A Service reads them and clears this.
+	NoteID  int64
+	NotedAt time.Time
 }
 
 // NeedsPerson reports a customer waiting for staff. The waiting time decides:
@@ -139,6 +144,7 @@ type Message struct {
 	Event       EventKind
 	Reason      string // why the bot passed the chat on: its code, "customer-request"
 	Because     string // the same in the bot's own words
+	Wants       string // what the customer wants, by the bot's note
 }
 
 // Why a channel did not deliver a message.
@@ -163,6 +169,9 @@ type File struct {
 type Thread struct {
 	Messages []Message
 	Earlier  int64 // read the page before this message; 0 when there is none
+	// Last is when something last happened here, private notes aside. What has
+	// no words on the page, such as an assignment, counts too.
+	Last time.Time `json:"-"`
 }
 
 // Query asks Chatwoot for chats of one business.
@@ -181,8 +190,12 @@ type Page struct {
 	Total int
 }
 
-// PageSize is Chatwoot's.
-const PageSize = 25
+const (
+	// PageSize is Chatwoot's.
+	PageSize = 25
+	// ThreadSize is how many messages Chatwoot gives of a chat.
+	ThreadSize = 20
+)
 
 // Found is what a search came upon.
 type Found struct {
@@ -199,6 +212,8 @@ type Source interface {
 	Chat(ctx context.Context, acct, id int64) (Chat, error)
 	Messages(ctx context.Context, acct, chat, before int64) (Thread, error)
 	Message(ctx context.Context, acct, chat, id int64) (Message, error)
-	Find(ctx context.Context, acct int64, text string) (Found, error)
+	// Find looks at names and numbers, and with words also in messages. The latter
+	// finds chats by private notes too, and does not say so.
+	Find(ctx context.Context, acct int64, text string, words bool) (Found, error)
 	Inboxes(ctx context.Context, acct int64) ([]Inbox, error)
 }
