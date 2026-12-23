@@ -2,8 +2,8 @@
 // fallback + embeddings), the knowledge base, and each account's business
 // profile, all applied without restarting ai-service.
 //
-// Security: HTTP Basic Auth (RFC 7617) with ADMIN_PASSWORD, constant-time
-// compare; cross-origin form posts are rejected (net/http CrossOriginProtection);
+// Security: people sign in as themselves (signin.go) when People is set; HTTP
+// Basic Auth (RFC 7617) with ADMIN_PASSWORD, constant-time compare; cross-origin form posts are rejected (net/http CrossOriginProtection);
 // API keys are write-only (only the last 4 characters are ever rendered).
 // Serve it over HTTPS outside localhost.
 package admin
@@ -20,6 +20,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -33,6 +34,7 @@ import (
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/mcp"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/oauth"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/pending"
+	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/people"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/profile"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/ratelimit"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/ratings"
@@ -57,6 +59,8 @@ var pages = template.Must(template.New("pages").Funcs(template.FuncMap{
 	"theme":    func() string { return "" }, // replaced per request in renderPage
 	// lang and T are the page language and its translator (lang.go); replaced per request.
 	"lang": func() string { return langEN },
+	// person names who is signed in as themselves, for the menu; replaced per request.
+	"person": func() string { return "" },
 	// pageAccount is the ?account= of the page, carried by the theme and
 	// language switches; replaced per request.
 	"pageAccount": func() string { return "" },
@@ -187,15 +191,45 @@ type Handler struct {
 	// ProbeEmbedding embeds one word with an embeddings provider. Nil uses a real call.
 	ProbeEmbedding func(ctx context.Context, p settings.Provider) error
 
-	// loginFails counts password attempts per client IP (an IPv6 /64), and
-	// loginFailsAll across all addresses (QA F-A-02). goodIPs are addresses
-	// that signed in with the right password recently.
-	loginFails, loginFailsAll ratelimit.Limiter
-	goodMu                    sync.Mutex
-	goodIPs                   map[string]time.Time
+	// People keeps each person's own sign-in (signin.go). Nil: /admin is
+	// opened by Cloudflare Access or the shared password only.
+	People *people.Service
+
+	// Tries are counted apart for the two addresses, so that strangers on the
+	// client one cannot use up the allowance that guards /admin. The embedded
+	// one is the team side's, shared with the shared password.
+	loginLimiter
+	clientLogins loginLimiter
 
 	// nav caches the menu badge counts per account (navmenu.go).
 	nav navCache
+}
+
+// loginLimiter counts one side's sign-in tries. loginFails counts password
+// attempts per client IP (an IPv6 /64), and loginFailsAll across all addresses
+// (QA F-A-02). goodIPs are addresses that signed in with the right password
+// recently. The forgot counters limit requests for a reset link.
+type loginLimiter struct {
+	periods                   sync.Once
+	loginFails, loginFailsAll ratelimit.Limiter
+	forgotFrom, forgotAll     ratelimit.Limiter
+	goodMu                    sync.Mutex
+	goodIPs                   map[string]time.Time
+}
+
+func (l *loginLimiter) setPeriods() {
+	l.periods.Do(func() {
+		l.loginFails.Period, l.loginFailsAll.Period = loginWindow, time.Minute
+		l.forgotFrom.Period, l.forgotAll.Period = loginWindow, time.Minute
+	})
+}
+
+// loginsFor is the side's own counts.
+func (h *Handler) loginsFor(side people.Side) *loginLimiter {
+	if side == people.SideClient {
+		return &h.clientLogins
+	}
+	return &h.loginLimiter
 }
 
 // Wrong /admin passwords are slowed down twice over:
@@ -213,6 +247,8 @@ const (
 	loginMaxFailsAll = 30
 	goodIPTTL        = 24 * time.Hour
 	maxGoodIPs       = 256
+	maxForgotFrom    = 5  // reset links asked from one address per loginWindow
+	maxForgotAll     = 30 // and from all addresses per minute
 )
 
 // Routes registers the admin endpoints on mux.
@@ -261,6 +297,9 @@ func (h *Handler) Routes(mux *http.ServeMux) {
 	mux.Handle("GET /admin/promotions", wrap(h.keepAccount(h.showPromos)))
 	mux.Handle("GET /admin/inventory", wrap(h.keepAccount(h.showInventory)))
 	mux.Handle("POST /admin/inventory", wrap(h.submitInventory))
+	if h.People != nil {
+		h.signInRoutes(mux, people.SideTeam)
+	}
 }
 
 type providerView struct {
@@ -506,7 +545,7 @@ func (h *Handler) renderPage(w http.ResponseWriter, r *http.Request, status int,
 	if err == nil {
 		pk := h.newPickers(r)
 		t.Funcs(template.FuncMap{"theme": func() string { return theme }, "accounts": pk.accountOptions, "inboxes": pk.inboxOptions,
-			"lang": func() string { return lang }, "T": func(s string, args ...any) string { return tr(lang, s, args...) },
+			"lang": func() string { return lang }, "person": func() string { return personName(r) }, "T": func(s string, args ...any) string { return tr(lang, s, args...) },
 			"pageAccount": func() string { return pageAcct }, "spendWarnings": func() []capView { return h.spendWarnings(lang) },
 			// The menu is drawn twice (sidebar and phone menu); count once.
 			"navCounts":  sync.OnceValue(func() navCounts { return h.menuCounts(r.Context(), acct) }),
@@ -546,8 +585,8 @@ func (h *Handler) record(r *http.Request, acct int64, action, summary string, be
 // names no person.
 const sharedActor = "admin password" // same as inventory.SharedActor (TestInventory_SharedActorMatchesStore)
 
-// actor is who made a change: the owner's email when signed in through
-// Cloudflare Access, else sharedActor.
+// actor is who made a change: the email of the person signed in as themselves
+// or through Cloudflare Access, else sharedActor.
 func actor(r *http.Request) string {
 	if a, ok := r.Context().Value(actorKey{}).(string); ok && a != "" {
 		return a
@@ -564,16 +603,21 @@ func (h *Handler) isOwner(email string) bool {
 	return false
 }
 
-// requireAuth admits the owner. With Cloudflare Access in front of /admin
-// (AdminAccess set), a verified Access sign-in for an owner email is enough:
-// no password. A request without the Access header (e.g. through the SSH
-// tunnel) still needs the Basic Auth password. A present but invalid Access
-// token, or a signed-in person who is not an owner, is refused.
+// requireAuth admits the Pronto team, in this order:
+//   - With Cloudflare Access in front of /admin (AdminAccess set), a verified
+//     Access sign-in for an owner email: no password. A present but invalid
+//     Access token is refused.
+//   - A personal session (People set) that has passed its code.
+//   - The shared password over Basic Auth, e.g. through the SSH tunnel.
+//
+// A person verified by Access who is not an owner is refused, or with People
+// set may go on only with their own session: never with the shared password.
+// With People set, a browser opening a page is sent to sign in instead of being
+// asked for the shared password; /admin?basic=1 still asks for it.
 func (h *Handler) requireAuth(next http.Handler) http.Handler {
 	want := sha256.Sum256([]byte(h.Password))
-	h.loginFails.Period = loginWindow // set while routes are registered, before serving
-	h.loginFailsAll.Period = time.Minute
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		outsider := false
 		if h.AdminAccess != nil {
 			if tok := r.Header.Get(cfaccess.Header); tok != "" {
 				id, err := h.AdminAccess.Verify(r.Context(), tok)
@@ -582,16 +626,38 @@ func (h *Handler) requireAuth(next http.Handler) http.Handler {
 					h.Logger.Warn("admin: invalid cloudflare access token", "remote_addr", r.RemoteAddr)
 					http.Error(w, "your Cloudflare sign-in could not be verified; reload the page", http.StatusForbidden)
 					return
-				case !h.isOwner(id.Email):
+				case h.isOwner(id.Email):
+					next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), actorKey{}, id.Email)))
+					return
+				case h.People == nil:
 					h.Logger.Warn("admin: signed-in person is not an owner", "remote_addr", r.RemoteAddr)
 					http.Error(w, id.Email+" is not an owner of this admin page", http.StatusForbidden)
 					return
 				}
-				next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), actorKey{}, id.Email)))
-				return
+				outsider = true
 			}
 		}
 		user, pass, ok := r.BasicAuth()
+		if h.People != nil {
+			sess, signedIn := h.sessionFor(r, people.SideTeam)
+			asksPassword := r.Method == http.MethodGet && r.URL.Path == "/admin" && r.URL.Query().Get("basic") == "1"
+			switch {
+			case signedIn && sess.CodeOK:
+				next.ServeHTTP(w, withPerson(r, sess.Person))
+				return
+			case outsider:
+				h.Logger.Warn("admin: signed-in person is not an owner", "remote_addr", r.RemoteAddr)
+				http.Redirect(w, r, signInPath, http.StatusSeeOther)
+				return
+			case !asksPassword && opensPage(r):
+				to := signInPath
+				if signedIn {
+					to = codeStepPath(sess.Person)
+				}
+				http.Redirect(w, r, to, http.StatusSeeOther)
+				return
+			}
+		}
 		// Each attempt is reserved before the password is compared, under the
 		// limiter's lock, so parallel guesses cannot pass the limit. A right
 		// password gives the attempt back.
@@ -621,6 +687,11 @@ func (h *Handler) requireAuth(next http.Handler) http.Handler {
 	})
 }
 
+// opensPage reports a browser asking to see a page, with no password offered.
+func opensPage(r *http.Request) bool {
+	return r.Method == http.MethodGet && r.Header.Get("Authorization") == "" && strings.Contains(r.Header.Get("Accept"), "text/html")
+}
+
 // reserveLogin takes one password attempt for the address key before the
 // password is compared. done reports the outcome: a right password gives
 // the attempts back and remembers the address. done is nil when the attempt
@@ -630,7 +701,8 @@ func (h *Handler) requireAuth(next http.Handler) http.Handler {
 // addresses), the address is not tracked: its password is still checked,
 // so the owner gets in, and a wrong one is bounded by the all-address cap
 // below, which is one key and always tracked.
-func (h *Handler) reserveLogin(key string) (done func(good bool), retry int) {
+func (h *loginLimiter) reserveLogin(key string) (done func(good bool), retry int) {
+	h.setPeriods()
 	undoIP, err := h.loginFails.Reserve(key, loginMaxFails)
 	tracked := err == nil
 	switch {
@@ -662,7 +734,7 @@ func (h *Handler) reserveLogin(key string) (done func(good bool), retry int) {
 }
 
 // knownGood reports whether key signed in with the right password within goodIPTTL.
-func (h *Handler) knownGood(key string) bool {
+func (h *loginLimiter) knownGood(key string) bool {
 	h.goodMu.Lock()
 	defer h.goodMu.Unlock()
 	at, ok := h.goodIPs[key]
@@ -671,7 +743,7 @@ func (h *Handler) knownGood(key string) bool {
 
 // rememberGood records a right password from key. Only right passwords add
 // to the list, and it keeps at most maxGoodIPs (the oldest goes first).
-func (h *Handler) rememberGood(key string) {
+func (h *loginLimiter) rememberGood(key string) {
 	h.goodMu.Lock()
 	defer h.goodMu.Unlock()
 	if h.goodIPs == nil {
@@ -687,6 +759,24 @@ func (h *Handler) rememberGood(key string) {
 		delete(h.goodIPs, oldest)
 	}
 	h.goodIPs[key] = time.Now()
+}
+
+// reserveForgot counts one request for a reset link; ok is false when there
+// were too many, with the Retry-After in seconds.
+func (l *loginLimiter) reserveForgot(key string) (retry int, ok bool) {
+	l.setPeriods()
+	undo, err := l.forgotFrom.Reserve(key, maxForgotFrom)
+	switch {
+	case errors.Is(err, ratelimit.ErrFull):
+		undo = func() {} // not tracked: the overall count still bounds it
+	case err != nil:
+		return int(loginWindow.Seconds()), false
+	}
+	if _, err := l.forgotAll.Reserve("all", maxForgotAll); err != nil {
+		undo()
+		return int(time.Minute.Seconds()), false
+	}
+	return 0, true
 }
 
 // csp allows only our own script file (no inline scripts, no eval) and

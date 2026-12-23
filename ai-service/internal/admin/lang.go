@@ -60,6 +60,12 @@ func (h *Handler) setLang(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid form", http.StatusBadRequest)
 		return
 	}
+	saveLang(w, r)
+	http.Redirect(w, r, backTo(r.PostForm.Get("back"), r.PostForm.Get("account")), http.StatusSeeOther)
+}
+
+// saveLang keeps the parsed form's language choice in a cookie.
+func saveLang(w http.ResponseWriter, r *http.Request) {
 	c := &http.Cookie{Name: langCookie, Path: "/admin", HttpOnly: true, Secure: r.TLS != nil, SameSite: http.SameSiteStrictMode}
 	switch v := r.PostForm.Get("lang"); v {
 	case langEN, langTH:
@@ -68,7 +74,6 @@ func (h *Handler) setLang(w http.ResponseWriter, r *http.Request) {
 		c.MaxAge = -1
 	}
 	http.SetCookie(w, c)
-	http.Redirect(w, r, backTo(r.PostForm.Get("back"), r.PostForm.Get("account")), http.StatusSeeOther)
 }
 
 // tr translates one English line into lang and fills in args (fmt verbs).

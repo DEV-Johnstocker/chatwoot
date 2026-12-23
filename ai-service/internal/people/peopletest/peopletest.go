@@ -24,13 +24,14 @@ import (
 type Store struct {
 	people.Store
 
-	mu        sync.Mutex
-	People    map[int64]*Person
-	Sessions  map[[32]byte]*Session
-	Links     map[[32]byte]*Link
-	TOTPReads int
-	Ended     int   // calls to EndSession
-	NoBackup  error // SaveBackupCodes fails with it
+	mu         sync.Mutex
+	People     map[int64]*Person
+	Sessions   map[[32]byte]*Session
+	Links      map[[32]byte]*Link
+	TOTPReads  int
+	EmailReads int   // calls to ByEmail
+	Ended      int   // calls to EndSession
+	NoBackup   error // SaveBackupCodes fails with it
 }
 
 type Person struct {
@@ -96,6 +97,7 @@ func (m *Store) Invite(_ context.Context, email string, role people.Role, accoun
 func (m *Store) ByEmail(_ context.Context, email string) (people.Person, string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.EmailReads++
 	p := m.byEmail(email)
 	switch {
 	case p == nil:

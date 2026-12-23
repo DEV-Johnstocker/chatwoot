@@ -1,9 +1,17 @@
 {{define "head"}}
+{{template "head-meta"}}
+<script src="/admin/static/admin.js" defer></script>
+{{template "head-style"}}
+{{end}}
+
+{{define "head-meta"}}
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <link rel="icon" type="image/svg+xml" href="{{favicon}}">
-<script src="/admin/static/admin.js" defer></script>
+{{end}}
+
+{{define "head-style"}}
 <style>
   :root {
     color-scheme: light dark;
@@ -264,11 +272,15 @@
   details.menu[open] > summary::before { content: "✕"; content: "✕" / ""; }
   .menu-panel { position: absolute; left: 0; right: 0; top: 100%; background: var(--card); border-bottom: 1px solid var(--border);
     padding: 8px 12px 16px; border-bottom-color: var(--field-border); box-shadow: 0 16px 32px rgb(0 0 0 / .45); max-height: calc(100vh - 56px); overflow-y: auto; }
-  .menu-panel form.theme { margin: 16px 12px 0; }
+  .menu-panel form.theme, .menu-panel form.who { margin: 16px 12px 0; }
   @media (max-width: 480px) {
     .actions, .card-foot { flex-direction: column; align-items: stretch; }
     .actions > *, .card-foot > *, .row button, .row a.btn { width: 100%; }
   }
+  /* Who is signed in, above the theme switch. */
+  form.who { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin: 24px 12px 0; }
+  .who-name { font-weight: 600; font-size: .9rem; min-width: 0; overflow-wrap: anywhere; }
+  .menu-panel form.who button { min-height: 44px; }
   /* Theme switch: a small segmented control under the menu */
   form.theme { margin: 24px 12px 0; }
   form.theme + form.theme { margin-top: 14px; }
@@ -583,11 +595,19 @@
   </form>
 {{end}}
 
+{{define "who"}}{{with person}}
+  <form class="who" method="post" action="/admin/signout">
+    <span class="who-name">{{.}}</span>
+    <button type="submit" class="small">{{T "Sign out"}}</button>
+  </form>
+{{end}}{{end}}
+
 {{define "nav"}}
 <aside class="sidebar">
   <p class="brand">{{wordmark}}<span>AI admin</span></p>
   {{template "acct-switch" (dict "page" . "id" "side")}}
   <nav aria-label="{{T "Admin sections"}}" lang="{{lang}}">{{template "nav-links" .}}</nav>
+  {{template "who"}}
   {{template "theme-form" .}}
 </aside>
 <header class="topbar">
@@ -598,6 +618,7 @@
     <div class="menu-panel">
       {{template "acct-switch" (dict "page" . "id" "menu")}}
       <nav aria-label="{{T "Admin sections"}}" lang="{{lang}}">{{template "nav-links" .}}</nav>
+      {{template "who"}}
       {{template "theme-form" .}}
     </div>
   </details>

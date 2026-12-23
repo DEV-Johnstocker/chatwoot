@@ -1,0 +1,472 @@
+// The sign-in pages and the personal session behind them. The same pages serve
+// the Pronto team at /admin and clients on their own address; signInRoutes is
+// told which side it is. The pages are open to anyone, need no script, and use
+// no cookie but their own.
+//
+// The session cookie holds a random token; only its hash is stored. The flows
+// and their limits are in internal/people, the per-address limits in admin.go.
+// Issue: DEV-Johnstocker/chatwoot#1
+package admin
+
+import (
+	"context"
+	"errors"
+	"html/template"
+	"net"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/people"
+	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/ratelimit"
+)
+
+const (
+	sessionCookieName = "pronto_session"
+	signInPath        = "/admin/signin"
+	// maxSignInForm bounds what a stranger can make us read.
+	maxSignInForm = 8 << 10
+)
+
+type personKey struct{}
+
+// personOf is who is signed in as themselves; false for the shared password and
+// Cloudflare Access.
+func personOf(r *http.Request) (people.Person, bool) {
+	p, ok := r.Context().Value(personKey{}).(people.Person)
+	return p, ok
+}
+
+// personName is what the menu calls them, "" for no person.
+func personName(r *http.Request) string {
+	p, ok := personOf(r)
+	if !ok {
+		return ""
+	}
+	if p.Name != "" {
+		return p.Name
+	}
+	return p.Email
+}
+
+// withPerson marks the request as p's, also for the change history.
+func withPerson(r *http.Request, p people.Person) *http.Request {
+	ctx := context.WithValue(r.Context(), personKey{}, p)
+	return r.WithContext(context.WithValue(ctx, actorKey{}, p.Email))
+}
+
+// sessionFor is the request's session, when it belongs on this side. It may
+// still be waiting for its code.
+func (h *Handler) sessionFor(r *http.Request, side people.Side) (people.Session, bool) {
+	c, err := r.Cookie(sessionCookieName)
+	if err != nil {
+		return people.Session{}, false
+	}
+	sess, err := h.People.Store.Session(r.Context(), people.HashToken(c.Value), time.Now())
+	if err != nil {
+		if !errors.Is(err, people.ErrNotFound) {
+			h.Logger.Error("admin: session not read", "error", err)
+		}
+		return people.Session{}, false
+	}
+	return sess, side.Admits(sess.Person.Role)
+}
+
+// requirePerson admits only a finished personal session of this side. It does
+// not check cross-origin posts or which business the person may use: the
+// caller does.
+func (h *Handler) requirePerson(side people.Side, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sess, ok := h.sessionFor(r, side)
+		switch {
+		case !ok:
+			http.Redirect(w, r, signInPath, http.StatusSeeOther)
+		case !sess.CodeOK:
+			http.Redirect(w, r, codeStepPath(sess.Person), http.StatusSeeOther)
+		default:
+			next.ServeHTTP(w, withPerson(r, sess.Person))
+		}
+	})
+}
+
+// codeStepPath is the page a session waiting for its code goes to.
+func codeStepPath(p people.Person) string {
+	if p.HasCode {
+		return "/admin/signin/code"
+	}
+	return "/admin/signin/setup"
+}
+
+// sessionCookie is Secure everywhere but on this machine. Behind the tunnel the
+// request arrives without TLS, so r.TLS cannot decide it.
+func sessionCookie(r *http.Request, token string, maxAge int) *http.Cookie {
+	host, _, err := net.SplitHostPort(r.Host)
+	if err != nil {
+		host = strings.Trim(r.Host, "[]")
+	}
+	local := host == "localhost" || host == "127.0.0.1" || host == "::1"
+	return &http.Cookie{Name: sessionCookieName, Value: token, Path: "/", MaxAge: maxAge,
+		HttpOnly: true, Secure: !local, SameSite: http.SameSiteStrictMode}
+}
+
+// signInPages serves the open pages of one side.
+type signInPages struct {
+	h    *Handler
+	side people.Side
+}
+
+// signInView is what signin.html shows.
+type signInView struct {
+	Step string // which page
+	Team bool
+	// Error and Notice name a message; the template words it.
+	Error, Notice string
+	Email         string
+	Token         string // the welcome link's
+	Backup        bool   // the code page asks for a backup code
+	Secret        string // the key to type into an app
+	AppLink       template.URL
+	Codes         []string
+	Home          string
+	Back          string // where the language switch returns; "" hides it
+}
+
+// signInRoutes registers the open pages. People must be set.
+func (h *Handler) signInRoutes(mux *http.ServeMux, side people.Side) {
+	s := &signInPages{h: h, side: side}
+	protect := http.NewCrossOriginProtection()
+	open := func(pattern string, f http.HandlerFunc) {
+		mux.Handle(pattern, secureHeaders(protect.Handler(f)))
+	}
+	open("GET /admin/signin", s.showSignIn)
+	open("POST /admin/signin", s.signIn)
+	open("GET /admin/signin/code", s.showCode)
+	open("POST /admin/signin/code", s.code)
+	open("GET /admin/signin/setup", s.showSetup)
+	open("POST /admin/signin/setup", s.setup)
+	open("GET /admin/welcome", s.showWelcome)
+	open("POST /admin/welcome", s.welcome)
+	open("GET /admin/forgot", s.showForgot)
+	open("POST /admin/forgot", s.forgot)
+	open("POST /admin/signout", s.signOut)
+	open("POST /admin/signin/lang", s.setLang)
+}
+
+func (s *signInPages) render(w http.ResponseWriter, r *http.Request, status int, v signInView) {
+	v.Team = s.side == people.SideTeam
+	s.h.renderPage(w, r, status, "signin.html", v)
+}
+
+// home is where a signed-in person of this side starts.
+func (s *signInPages) home() string {
+	if s.side == people.SideClient {
+		return "/admin/inventory"
+	}
+	return "/admin"
+}
+
+// form reads a small posted form, or answers 400.
+func (s *signInPages) form(w http.ResponseWriter, r *http.Request) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, maxSignInForm)
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "invalid form", http.StatusBadRequest)
+		return false
+	}
+	return true
+}
+
+func (s *signInPages) keep(w http.ResponseWriter, r *http.Request, token string) {
+	age := people.ClientMaxAge
+	if s.side == people.SideTeam {
+		age = people.TeamMaxAge
+	}
+	http.SetCookie(w, sessionCookie(r, token, int(age.Seconds())))
+}
+
+// toSignIn drops the cookie and returns to the start, saying why if given.
+func (s *signInPages) toSignIn(w http.ResponseWriter, r *http.Request, why string) {
+	http.SetCookie(w, sessionCookie(r, "", -1))
+	to := signInPath
+	if why != "" {
+		to += "?why=" + why
+	}
+	http.Redirect(w, r, to, http.StatusSeeOther)
+}
+
+// failed answers an error that has no place on the current form.
+func (s *signInPages) failed(w http.ResponseWriter, r *http.Request, v signInView, err error) {
+	s.h.Logger.Error("admin: sign-in step failed", "step", v.Step, "error", err)
+	v.Error = "down"
+	s.render(w, r, http.StatusInternalServerError, v)
+}
+
+func (s *signInPages) signInView() signInView {
+	return signInView{Step: "signin", Back: signInPath}
+}
+
+func (s *signInPages) showSignIn(w http.ResponseWriter, r *http.Request) {
+	if sess, ok := s.h.sessionFor(r, s.side); ok && sess.CodeOK {
+		http.Redirect(w, r, s.home(), http.StatusSeeOther)
+		return
+	}
+	v := s.signInView()
+	v.Notice = r.URL.Query().Get("why")
+	s.render(w, r, http.StatusOK, v)
+}
+
+func (s *signInPages) signIn(w http.ResponseWriter, r *http.Request) {
+	if !s.form(w, r) {
+		return
+	}
+	v := s.signInView()
+	v.Email = r.PostForm.Get("email")
+	// Counted before the password is checked, as for the shared password.
+	done, retry := s.h.loginsFor(s.side).reserveLogin(ratelimit.PrefixKey(ratelimit.ClientIP(r)))
+	if done == nil {
+		w.Header().Set("Retry-After", strconv.Itoa(retry))
+		v.Error = "limit"
+		s.render(w, r, http.StatusTooManyRequests, v)
+		return
+	}
+	res, err := s.h.People.SignIn(r.Context(), v.Email, r.PostForm.Get("password"), s.side)
+	done(err == nil)
+	switch {
+	case errors.Is(err, people.ErrBadSignIn):
+		s.h.Logger.Warn("admin: sign-in refused", "remote_addr", r.RemoteAddr)
+		v.Error = "bad"
+		s.render(w, r, http.StatusUnprocessableEntity, v)
+	case errors.Is(err, people.ErrBusy):
+		v.Error = "busy"
+		s.render(w, r, http.StatusServiceUnavailable, v)
+	case err != nil:
+		s.failed(w, r, v, err)
+	default:
+		s.keep(w, r, res.Token)
+		to := s.home()
+		switch {
+		case res.NeedCode:
+			to = "/admin/signin/code"
+		case res.SetUpCode:
+			to = "/admin/signin/setup"
+		}
+		http.Redirect(w, r, to, http.StatusSeeOther)
+	}
+}
+
+// waiting is the session on a code page. Anyone else is sent on their way and
+// ok is false.
+func (s *signInPages) waiting(w http.ResponseWriter, r *http.Request, path string) (token string, ok bool) {
+	sess, signedIn := s.h.sessionFor(r, s.side)
+	switch {
+	case !signedIn:
+		s.toSignIn(w, r, "")
+	case sess.CodeOK:
+		http.Redirect(w, r, s.home(), http.StatusSeeOther)
+	case codeStepPath(sess.Person) != path:
+		http.Redirect(w, r, codeStepPath(sess.Person), http.StatusSeeOther)
+	default:
+		c, _ := r.Cookie(sessionCookieName) // there: the session was read from it
+		return c.Value, true
+	}
+	return "", false
+}
+
+// codeFailed answers what went wrong on a code page.
+func (s *signInPages) codeFailed(w http.ResponseWriter, r *http.Request, v signInView, err error) {
+	switch {
+	case errors.Is(err, people.ErrNotFound):
+		s.toSignIn(w, r, "")
+	case errors.Is(err, people.ErrTooManyCodes):
+		s.toSignIn(w, r, "codes")
+	case errors.Is(err, people.ErrCodeAlreadySet):
+		http.Redirect(w, r, "/admin/signin/code", http.StatusSeeOther)
+	case errors.Is(err, people.ErrBadCode):
+		v.Error = "code"
+		s.render(w, r, http.StatusUnprocessableEntity, v)
+	default:
+		s.failed(w, r, v, err)
+	}
+}
+
+func codeView(backup bool) signInView {
+	return signInView{Step: "code", Backup: backup, Back: "/admin/signin/code"}
+}
+
+func (s *signInPages) showCode(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.waiting(w, r, "/admin/signin/code"); ok {
+		s.render(w, r, http.StatusOK, codeView(r.URL.Query().Get("backup") == "1"))
+	}
+}
+
+func (s *signInPages) code(w http.ResponseWriter, r *http.Request) {
+	token, ok := s.waiting(w, r, "/admin/signin/code")
+	if !ok || !s.form(w, r) {
+		return
+	}
+	next, err := s.h.People.Code(r.Context(), token, r.PostForm.Get("code"))
+	if err != nil {
+		s.codeFailed(w, r, codeView(r.PostForm.Get("backup") == "1"), err)
+		return
+	}
+	s.keep(w, r, next)
+	http.Redirect(w, r, s.home(), http.StatusSeeOther)
+}
+
+// setupView shows the session's key, the same one each time.
+func (s *signInPages) setupView(ctx context.Context, token string) (signInView, error) {
+	v := signInView{Step: "setup", Back: "/admin/signin/setup"}
+	text, link, err := s.h.People.StartCodeSetup(ctx, token)
+	if err != nil {
+		return v, err
+	}
+	var groups []string
+	for ; len(text) > 4; text = text[4:] {
+		groups = append(groups, text[:4])
+	}
+	v.Secret = strings.Join(append(groups, text), " ")
+	// html/template blocks the otpauth scheme. This address is safe to allow:
+	// people.TOTPURL built it, with the email escaped.
+	v.AppLink = template.URL(link)
+	return v, nil
+}
+
+func (s *signInPages) showSetup(w http.ResponseWriter, r *http.Request) {
+	token, ok := s.waiting(w, r, "/admin/signin/setup")
+	if !ok {
+		return
+	}
+	v, err := s.setupView(r.Context(), token)
+	if err != nil {
+		s.codeFailed(w, r, v, err)
+		return
+	}
+	s.render(w, r, http.StatusOK, v)
+}
+
+func (s *signInPages) setup(w http.ResponseWriter, r *http.Request) {
+	token, ok := s.waiting(w, r, "/admin/signin/setup")
+	if !ok || !s.form(w, r) {
+		return
+	}
+	next, backup, err := s.h.People.FinishCodeSetup(r.Context(), token, r.PostForm.Get("code"))
+	if errors.Is(err, people.ErrBadCode) {
+		v, viewErr := s.setupView(r.Context(), token)
+		if viewErr != nil {
+			err = viewErr
+		}
+		s.codeFailed(w, r, v, err)
+		return
+	}
+	if err != nil {
+		s.codeFailed(w, r, signInView{Step: "setup"}, err)
+		return
+	}
+	s.keep(w, r, next)
+	// No language switch: leaving this page loses the codes.
+	s.render(w, r, http.StatusOK, signInView{Step: "codes", Codes: backup, Home: s.home()})
+}
+
+// link reads a welcome link without using it: mail scanners open links too. A
+// link for the other side reads as gone.
+func (s *signInPages) link(w http.ResponseWriter, r *http.Request, token string) (signInView, bool) {
+	v := signInView{Step: "welcome", Token: token, Back: "/admin/welcome"}
+	p, _, err := s.h.People.Store.Link(r.Context(), people.HashToken(token))
+	switch {
+	case errors.Is(err, people.ErrNotFound) || errors.Is(err, people.ErrLinkUsed):
+		s.gone(w, r)
+	case err != nil:
+		s.failed(w, r, signInView{Step: "gone"}, err)
+	case !s.side.Admits(p.Role):
+		s.gone(w, r)
+	default:
+		v.Email = p.Email
+		return v, true
+	}
+	return v, false
+}
+
+func (s *signInPages) gone(w http.ResponseWriter, r *http.Request) {
+	s.render(w, r, http.StatusGone, signInView{Step: "gone"})
+}
+
+func (s *signInPages) showWelcome(w http.ResponseWriter, r *http.Request) {
+	if v, ok := s.link(w, r, r.URL.Query().Get("t")); ok {
+		s.render(w, r, http.StatusOK, v)
+	}
+}
+
+func (s *signInPages) welcome(w http.ResponseWriter, r *http.Request) {
+	if !s.form(w, r) {
+		return
+	}
+	token := r.PostForm.Get("t")
+	v, ok := s.link(w, r, token)
+	if !ok {
+		return
+	}
+	err := s.h.People.SetPassword(r.Context(), token, r.PostForm.Get("password"))
+	switch {
+	case errors.Is(err, people.ErrPasswordLength):
+		v.Error = "password"
+		s.render(w, r, http.StatusUnprocessableEntity, v)
+	case errors.Is(err, people.ErrBusy):
+		v.Error = "busy"
+		s.render(w, r, http.StatusServiceUnavailable, v)
+	case errors.Is(err, people.ErrNotFound) || errors.Is(err, people.ErrLinkUsed):
+		s.gone(w, r)
+	case err != nil:
+		s.failed(w, r, v, err)
+	default:
+		s.toSignIn(w, r, "password") // the reset ended every session
+	}
+}
+
+func forgotView() signInView {
+	return signInView{Step: "forgot", Back: "/admin/forgot"}
+}
+
+func (s *signInPages) showForgot(w http.ResponseWriter, r *http.Request) {
+	s.render(w, r, http.StatusOK, forgotView())
+}
+
+// forgot answers the same page whether or not the email has an account.
+func (s *signInPages) forgot(w http.ResponseWriter, r *http.Request) {
+	if !s.form(w, r) {
+		return
+	}
+	v := forgotView()
+	if retry, ok := s.h.loginsFor(s.side).reserveForgot(ratelimit.PrefixKey(ratelimit.ClientIP(r))); !ok {
+		w.Header().Set("Retry-After", strconv.Itoa(retry))
+		v.Error = "limit"
+		s.render(w, r, http.StatusTooManyRequests, v)
+		return
+	}
+	s.h.People.Forgot(r.Context(), r.PostForm.Get("email"), s.side)
+	v.Notice = "sent"
+	s.render(w, r, http.StatusOK, v)
+}
+
+func (s *signInPages) signOut(w http.ResponseWriter, r *http.Request) {
+	if c, err := r.Cookie(sessionCookieName); err == nil {
+		if err := s.h.People.Store.EndSession(r.Context(), people.HashToken(c.Value)); err != nil {
+			s.h.Logger.Error("admin: session not ended", "error", err)
+		}
+	}
+	s.toSignIn(w, r, "")
+}
+
+// setLang is the language switch of these pages; the menu's needs a sign-in.
+func (s *signInPages) setLang(w http.ResponseWriter, r *http.Request) {
+	if !s.form(w, r) {
+		return
+	}
+	saveLang(w, r)
+	to := backPath(r.PostForm.Get("back"))
+	// The welcome page is nothing without its link.
+	if t := r.PostForm.Get("t"); to == "/admin/welcome" && t != "" {
+		to += "?t=" + url.QueryEscape(t)
+	}
+	http.Redirect(w, r, to, http.StatusSeeOther)
+}

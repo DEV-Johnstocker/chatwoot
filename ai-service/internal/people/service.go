@@ -31,8 +31,8 @@ const (
 	SideClient Side = "client" // the client address
 )
 
-// admits reports whether the role belongs on this side.
-func (s Side) admits(role Role) bool {
+// Admits reports whether the role belongs on this side.
+func (s Side) Admits(role Role) bool {
 	switch s {
 	case SideTeam:
 		return role == RoleTeam
@@ -138,7 +138,7 @@ func (s *Service) SignIn(ctx context.Context, email, password string, side Side)
 	if err != nil {
 		return SignInResult{}, err
 	}
-	if !ok || !p.Active || !side.admits(p.Role) {
+	if !ok || !p.Active || !side.Admits(p.Role) {
 		return SignInResult{}, ErrBadSignIn
 	}
 
@@ -468,7 +468,7 @@ func (s *Service) sendReset(ctx context.Context, email string, side Side) {
 	case err != nil:
 		s.log().Error("password reset: person not read", "err", err)
 		return
-	case !p.Active || !side.admits(p.Role):
+	case !p.Active || !side.Admits(p.Role):
 		return
 	case s.Mail == nil:
 		s.log().Warn("password reset asked but no mail is set up", "user_id", p.ID)

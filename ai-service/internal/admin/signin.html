@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="{{lang}}"{{with theme}} data-theme="{{.}}"{{end}}>
+<head>
+{{template "head-meta"}}
+{{template "head-style"}}
+<style>
+  main.auth { max-width: none; min-height: 100vh; padding: 24px 16px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 20px; }
+  .auth > .card { width: 100%; max-width: 400px; padding: 32px; margin: 0; }
+  .auth .brand { margin: 0 0 24px; }
+  .auth h1 { margin: 0 0 16px; }
+  .auth form button, .auth a.btn { width: 100%; margin-top: 16px; }
+  .auth .alt { text-align: center; margin: 8px 0 0; font-size: .875rem; font-weight: 600; }
+  .auth .alt a { display: inline-block; padding: 10px 0; min-height: 44px; }
+  .auth .note { max-width: 400px; margin: 0; text-align: center; }
+  .auth .secret { font: 600 1.1rem/1.6 ui-monospace, Menlo, monospace; overflow-wrap: anywhere; margin: 0; }
+  .auth .codes { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; text-align: center; }
+  .auth form.lang button { width: auto; margin: 0; }
+</style>
+<title>{{template "signin-title" .}} · Pronto</title>
+</head>
+<body>
+<main class="auth">
+  <div class="card">
+    <p class="brand">{{wordmark}}</p>
+    <h1>{{template "signin-title" .}}</h1>
+    {{if .Error}}<div class="alert err" role="alert" id="error">{{template "signin-error" .Error}}</div>{{end}}
+    {{if eq .Notice "codes"}}<div class="alert err" role="alert">{{T "Too many wrong codes. Sign in again."}}</div>{{end}}
+    {{if eq .Notice "password"}}<div class="alert ok" role="status">{{T "Password saved. Sign in with it."}}</div>{{end}}
+    {{if eq .Notice "sent"}}<div class="alert ok" role="status">{{T "If this email has an account, we sent a link. It works for 1 hour."}}</div>{{end}}
+
+    {{if eq .Step "signin"}}
+    <form method="post" action="/admin/signin">
+      <label for="email">{{T "Email"}}</label>
+      <input id="email" name="email" type="email" autocomplete="username" required value="{{.Email}}"{{if eq .Error "bad"}} aria-invalid="true" aria-describedby="error"{{end}}>
+      <label for="password">{{T "Password"}}</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" required{{if eq .Error "bad"}} aria-invalid="true" aria-describedby="error"{{end}}>
+      <button type="submit" class="primary">{{T "Sign in"}}</button>
+    </form>
+    <p class="alt"><a href="/admin/forgot">{{T "Forgot your password?"}}</a></p>
+    {{if .Team}}<p class="alt"><a href="/admin?basic=1">{{T "Use the shared admin password"}}</a></p>{{end}}
+    {{end}}
+
+    {{if eq .Step "code"}}
+    <p class="field-hint" id="code-hint">{{if .Backup}}{{T "Type one of the backup codes you saved. Each works once."}}{{else}}{{T "Open your authenticator app and type the 6 digits. The code changes every 30 seconds."}}{{end}}</p>
+    <form method="post" action="/admin/signin/code">
+      {{if .Backup}}
+      <input type="hidden" name="backup" value="1">
+      <label for="code">{{T "Backup code"}}</label>
+      <input id="code" name="code" type="text" inputmode="text" autocomplete="off" autocapitalize="off" spellcheck="false" required{{if eq .Error "code"}} aria-invalid="true"{{end}} aria-describedby="code-hint{{if .Error}} error{{end}}">
+      {{else}}
+      <label for="code">{{T "Code"}}</label>
+      <input id="code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" required{{if eq .Error "code"}} aria-invalid="true"{{end}} aria-describedby="code-hint{{if .Error}} error{{end}}">
+      {{end}}
+      <button type="submit" class="primary">{{T "Continue"}}</button>
+    </form>
+    <p class="alt">{{if .Backup}}<a href="/admin/signin/code">{{T "Use a code from the app"}}</a>{{else}}<a href="/admin/signin/code?backup=1">{{T "Use a backup code"}}</a>{{end}}</p>
+    <p class="alt"><a href="/admin/signin">{{T "Back to sign in"}}</a></p>
+    {{end}}
+
+    {{if and (eq .Step "setup") .Secret}}
+    <p class="field-hint">{{T "Add Pronto to an authenticator app: open the link on this device, or type the key into the app."}}</p>
+    <label>{{T "Key"}}</label>
+    <p class="secret">{{.Secret}}</p>
+    <a class="btn" href="{{.AppLink}}">{{T "Open in authenticator app"}}</a>
+    <form method="post" action="/admin/signin/setup">
+      <label for="code">{{T "Code"}}</label>
+      <p class="field-hint" id="code-hint">{{T "Then type the 6 digits the app shows."}}</p>
+      <input id="code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" required{{if eq .Error "code"}} aria-invalid="true"{{end}} aria-describedby="code-hint{{if .Error}} error{{end}}">
+      <button type="submit" class="primary">{{T "Continue"}}</button>
+    </form>
+    <p class="alt"><a href="/admin/signin">{{T "Back to sign in"}}</a></p>
+    {{end}}
+
+    {{if eq .Step "codes"}}
+    <p class="field-hint">{{T "If you lose your phone, one of these signs you in instead. Each works once. They are not shown again."}}</p>
+    <ul class="codes secret">{{range .Codes}}<li>{{.}}</li>{{end}}</ul>
+    <a class="btn primary" href="{{.Home}}">{{T "Continue"}}</a>
+    {{end}}
+
+    {{if eq .Step "welcome"}}
+    <form method="post" action="/admin/welcome">
+      <input type="hidden" name="t" value="{{.Token}}">
+      <label for="email">{{T "Email"}}</label>
+      <input id="email" type="email" autocomplete="username" readonly value="{{.Email}}">
+      <label for="password">{{T "New password"}}</label>
+      <p class="field-hint" id="password-hint">{{T "At least 12 characters. A few words together are easy to remember."}}</p>
+      <input id="password" name="password" type="password" autocomplete="new-password" required{{if eq .Error "password"}} aria-invalid="true"{{end}} aria-describedby="password-hint{{if .Error}} error{{end}}">
+      <button type="submit" class="primary">{{T "Save password"}}</button>
+    </form>
+    {{end}}
+
+    {{if eq .Step "gone"}}
+    {{if not .Error}}
+    <div class="alert warn" role="alert">{{T "This link has been used or has expired."}}</div>
+    <p class="field-hint">{{T "Ask for a new link, or sign in if you already set your password."}}</p>
+    {{end}}
+    <p class="alt"><a href="/admin/forgot">{{T "Forgot your password?"}}</a></p>
+    <p class="alt"><a href="/admin/signin">{{T "Back to sign in"}}</a></p>
+    {{end}}
+
+    {{if eq .Step "forgot"}}
+    <p class="field-hint" id="forgot-hint">{{T "We email you a link to choose a new one."}}</p>
+    <form method="post" action="/admin/forgot">
+      <label for="email">{{T "Email"}}</label>
+      <input id="email" name="email" type="email" autocomplete="username" required aria-describedby="forgot-hint{{if .Error}} error{{end}}">
+      <button type="submit" class="primary">{{T "Send the link"}}</button>
+    </form>
+    <p class="alt"><a href="/admin/signin">{{T "Back to sign in"}}</a></p>
+    {{end}}
+  </div>
+  {{if eq .Step "signin"}}<p class="hint note">{{T "The Pronto team also enters a one-time code. No account yet? Ask your Pronto contact for an invitation."}}</p>{{end}}
+  {{if .Back}}
+  <form class="lang" method="post" action="/admin/signin/lang" aria-label="ภาษา / Language">
+    <input type="hidden" name="back" value="{{.Back}}">
+    {{if .Token}}<input type="hidden" name="t" value="{{.Token}}">{{end}}
+    <div class="seg">
+      <button type="submit" name="lang" value="th" lang="th" aria-pressed="{{eq lang "th"}}">ไทย</button>
+      <button type="submit" name="lang" value="en" lang="en" aria-pressed="{{eq lang "en"}}">English</button>
+    </div>
+  </form>
+  {{end}}
+</main>
+</body>
+</html>
+
+{{define "signin-title"}}{{if eq .Step "signin"}}{{T "Sign in"}}{{else if eq .Step "code"}}{{T "Enter your code"}}{{else if eq .Step "setup"}}{{T "Set up your one-time code"}}{{else if eq .Step "codes"}}{{T "Save your backup codes"}}{{else if eq .Step "forgot"}}{{T "Reset your password"}}{{else}}{{T "Set your password"}}{{end}}{{end}}
+
+{{define "signin-error"}}{{if eq . "bad"}}{{T "Email or password is wrong."}}{{else if eq . "code"}}{{T "That code is not right."}}{{else if eq . "password"}}{{T "Use 12 to 128 characters."}}{{else if eq . "limit"}}{{T "Too many tries. Wait a few minutes and try again."}}{{else if eq . "busy"}}{{T "Busy right now. Try again in a moment."}}{{else}}{{T "Something went wrong. Try again in a moment."}}{{end}}{{end}}
