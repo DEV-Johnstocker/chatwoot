@@ -1,0 +1,17 @@
+{
+  "name": "pronto-ui",
+  "description": "Packs the parts of Web Awesome the admin pages use. Needed only to rebuild them: the service is built and run without Node. See README.md. Issue: DEV-Johnstocker/chatwoot#1",
+  "private": true,
+  "type": "module",
+  "license": "UNLICENSED",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "devDependencies": {
+    "@awesome.me/webawesome": "3.16.0",
+    "esbuild": "0.28.2"
+  },
+  "overrides": {
+    "parse5": "8.1.1"
+  }
+}

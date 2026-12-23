@@ -14,3 +14,7 @@ CLAUDE.local.md
 # Shared agent definitions (the repository-root .gitignore ignores .claude/)
 !.claude/
 __pycache__/
+
+# The repository-root .gitignore ignores npm lock files; this one pins what
+# internal/admin/static is made from.
+!web/package-lock.json

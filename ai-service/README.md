@@ -456,3 +456,19 @@ docker build -t chatwoot-ai-service:dev .
 Standard library plus one module: `github.com/jackc/pgx/v5` (Postgres driver;
 the protocol is not worth hand-rolling). Vectors are sent as pgvector text
 literals, so no pgvector client library is needed.
+
+### Page parts
+
+The menus and dialogs on the admin pages come from Web Awesome (free core),
+packed into `internal/admin/static/pronto-*`. Those files are committed, so
+building and running the service needs no Node. Rebuild them after changing
+anything in `web/`, or a menu icon in `internal/admin/navmenu.go`:
+
+```bash
+cd web && npm ci && npm run build
+```
+
+Commit the result with `web/SHA256SUMS`; the Go tests fail when they do not
+match. To use another part, import it in `web/entry.js`; the tests then name
+any missing Thai text (`web/th.js`), icon (`web/icons.mjs`) or `NOTICE` line.
+Scope and rules: [`pronto-ui.contract.md`](pronto-ui.contract.md).

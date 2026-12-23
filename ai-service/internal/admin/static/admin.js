@@ -3,7 +3,7 @@
 // without this file; it only adds Copy and Show password buttons, "are you sure?" checks, text previews,
 // Enter-to-send, a "bot is replying" state in the test chat and folding menu groups.
 // Rules: never build HTML from strings, no eval, no inline handlers (the CSP allows
-// only this file and enforces Trusted Types).
+// only our own files and enforces Trusted Types).
 'use strict';
 (() => {
   // The few texts this file writes, in the page's language (<html lang>).
@@ -218,6 +218,46 @@
       menu.open = false;
       menu.querySelector('summary').focus();
     });
+  }
+
+  // Web Awesome menus and the dialog that asks first. The page is drawn with
+  // the ordinary forms showing and <wa-dropdown data-row-menu hidden> beside
+  // them; once the parts work, the menu takes their place. An item's value is
+  // the id of the form it sends. <form data-ask="Question?"> is asked about in
+  // the page's one <wa-dialog data-ask-dialog>, with the form's own hint and
+  // button text. The form itself is what is sent, the same as without script.
+  const setUpRowMenus = (menus, dialog) => {
+    const yes = dialog.querySelector('[data-ask-yes]');
+    let asked = null;
+    const ask = (form) => {
+      asked = form;
+      dialog.label = form.dataset.ask;
+      const who = dialog.querySelector('.asking-who');
+      who.textContent = form.dataset.askWho || '';
+      who.hidden = !form.dataset.askWho;
+      dialog.querySelector('.asking-text').textContent = form.querySelector('.hint').textContent;
+      yes.textContent = form.querySelector('button[type=submit]').textContent;
+      yes.disabled = false;
+      dialog.open = true;
+    };
+    yes.addEventListener('click', () => {
+      yes.disabled = true; // a second click would send it twice
+      asked.requestSubmit();
+    });
+    dialog.hidden = false;
+    for (const menu of menus) {
+      menu.addEventListener('wa-select', (event) => {
+        const form = document.getElementById(event.detail.item.value);
+        if (form.dataset.ask) ask(form); else form.requestSubmit();
+      });
+      for (const plain of menu.parentElement.children) plain.hidden = plain !== menu;
+    }
+  };
+  const rowMenus = document.querySelectorAll('wa-dropdown[data-row-menu]');
+  const askDialog = document.querySelector('wa-dialog[data-ask-dialog]');
+  if (rowMenus.length && askDialog) {
+    Promise.all(['wa-dropdown', 'wa-dropdown-item', 'wa-dialog', 'wa-icon'].map((name) => customElements.whenDefined(name)))
+      .then(() => setUpRowMenus(rowMenus, askDialog));
   }
 
   // <textarea data-preview="ID" data-count="ID">: show the text as typed in

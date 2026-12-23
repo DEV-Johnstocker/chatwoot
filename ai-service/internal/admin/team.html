@@ -87,9 +87,10 @@
           <td data-label="{{T "Can do"}}">{{.Does}}</td>
           <td class="team-seen" data-label="{{T "Last seen"}}">{{.LastSeen}}</td>
           <td>
+            {{$who := or .Name .Email}}
             <div class="team-acts">
               {{if .Resend}}
-              <form method="post" action="/admin/team">
+              <form id="resend-{{.ID}}" method="post" action="/admin/team">
                 <input type="hidden" name="action" value="resend"><input type="hidden" name="account" value="{{$.AccountID}}"><input type="hidden" name="person" value="{{.ID}}">
                 <button type="submit">{{T "Resend"}}<span class="visually-hidden">: {{.Email}}</span></button>
               </form>
@@ -97,7 +98,7 @@
               {{if .CodeLost}}
               <details name="team-confirm">
                 <summary>{{T "Reset code"}}<span class="visually-hidden">: {{.Email}}</span></summary>
-                <form method="post" action="/admin/team">
+                <form id="code-{{.ID}}" method="post" action="/admin/team" data-ask="{{T "Reset the code of %s?" $who}}"{{if .Name}} data-ask-who="{{.Email}}"{{end}}>
                   <input type="hidden" name="action" value="reset_code"><input type="hidden" name="account" value="{{$.AccountID}}"><input type="hidden" name="person" value="{{.ID}}">
                   <p class="hint">{{T "For a lost phone. They are signed out, and set up a new code at the next sign-in."}}</p>
                   <button type="submit" class="danger">{{T "Yes, reset the code"}}</button>
@@ -107,7 +108,7 @@
               {{if .Remove}}
               <details name="team-confirm">
                 <summary>{{T "Remove"}}<span class="visually-hidden">: {{.Email}}</span></summary>
-                <form method="post" action="/admin/team">
+                <form id="remove-{{.ID}}" method="post" action="/admin/team" data-ask="{{T "Remove %s?" $who}}"{{if .Name}} data-ask-who="{{.Email}}"{{end}}>
                   <input type="hidden" name="action" value="remove"><input type="hidden" name="account" value="{{$.AccountID}}"><input type="hidden" name="person" value="{{.ID}}">
                   <p class="hint">{{T "They can no longer open this business. Their other businesses stay."}}</p>
                   <button type="submit" class="danger">{{T "Yes, remove them"}}</button>
@@ -117,12 +118,21 @@
               {{if .Disable}}
               <details name="team-confirm">
                 <summary>{{T "Disable"}}<span class="visually-hidden">: {{.Email}}</span></summary>
-                <form method="post" action="/admin/team">
+                <form id="disable-{{.ID}}" method="post" action="/admin/team" data-ask="{{T "Disable %s?" $who}}"{{if .Name}} data-ask-who="{{.Email}}"{{end}}>
                   <input type="hidden" name="action" value="disable"><input type="hidden" name="account" value="{{$.AccountID}}"><input type="hidden" name="person" value="{{.ID}}"><input type="hidden" name="confirm" value="yes">
                   <p class="hint">{{T "Ends their access to every business and signs them out."}}</p>
                   <button type="submit" class="danger">{{T "Yes, disable them"}}</button>
                 </form>
               </details>
+              {{end}}
+              {{if or .Resend .CodeLost .Remove .Disable}}
+              <wa-dropdown data-row-menu placement="bottom-end" distance="4" hidden>
+                <button slot="trigger" type="button" class="dots"><wa-icon name="more"></wa-icon><span class="visually-hidden">{{T "More for %s" .Email}}</span></button>
+                {{if .Resend}}<wa-dropdown-item value="resend-{{.ID}}">{{T "Resend invitation"}}</wa-dropdown-item>{{end}}
+                {{if .CodeLost}}<wa-dropdown-item value="code-{{.ID}}">{{T "Reset code"}}</wa-dropdown-item>{{end}}
+                {{if .Remove}}<wa-dropdown-item value="remove-{{.ID}}" variant="danger">{{T "Remove"}}</wa-dropdown-item>{{end}}
+                {{if .Disable}}<wa-dropdown-item value="disable-{{.ID}}" variant="danger">{{T "Disable"}}</wa-dropdown-item>{{end}}
+              </wa-dropdown>
               {{end}}
             </div>
           </td>
@@ -133,5 +143,6 @@
   </section>
 </main>
 </div>
+{{template "ask-dialog"}}
 </body>
 </html>
