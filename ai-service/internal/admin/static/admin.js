@@ -444,12 +444,16 @@
   // not count as use of the sign-in and searches nothing again. The part with
   // data-held stays as it is on the open page.
   const keyOf = (node) => (node && node.dataset ? node.dataset.key : undefined);
-  const matchAttributes = (now, next) => {
+  const dropOldAttributes = (now, next) => {
     for (const { name } of [...now.attributes]) if (!next.hasAttribute(name)) now.removeAttribute(name);
+  };
+  const matchAttributes = (now, next) => {
+    dropOldAttributes(now, next);
     for (const { name, value } of next.attributes) if (now.getAttribute(name) !== value) now.setAttribute(name, value);
   };
+  const staysAsItIs = (now, next) => now.isEqualNode(next) || next instanceof Element && next.hasAttribute('data-held');
   const match = (now, next) => {
-    if (now.isEqualNode(next) || next instanceof Element && next.hasAttribute('data-held')) return;
+    if (staysAsItIs(now, next)) return;
     if (now.nodeName !== next.nodeName) {
       now.replaceWith(document.importNode(next, true));
     } else if (now instanceof Element) {
@@ -460,7 +464,8 @@
     }
   };
   // Children with a data-key are the same row or message wherever they are now.
-  const matchChildren = (now, next) => {
+  // rowsThatStay removes those that are gone and returns the others by key.
+  const rowsThatStay = (now, next) => {
     const wanted = new Set([...next.children].map(keyOf));
     const rows = new Map();
     for (const child of [...now.children]) {
@@ -468,22 +473,38 @@
       if (key === undefined) continue;
       if (wanted.has(key)) rows.set(key, child); else child.remove();
     }
-    let at = now.firstChild;
-    for (const child of [...next.childNodes]) {
-      const key = keyOf(child);
-      const same = key === undefined ? (keyOf(at) === undefined ? at : null) : rows.get(key);
-      if (!same) {
-        now.insertBefore(document.importNode(child, true), at);
-        continue;
-      }
-      if (same === at) at = at.nextSibling; else now.insertBefore(same, at);
-      match(same, child);
+    return rows;
+  };
+  // What child is on the open page: its row, or whatever without a key is at.
+  const counterpart = (child, at, rows) => {
+    const key = keyOf(child);
+    if (key !== undefined) return rows.get(key);
+    return keyOf(at) === undefined ? at : null;
+  };
+  // Puts child before at, and returns where the next one goes.
+  const place = (now, child, at, rows) => {
+    const same = counterpart(child, at, rows);
+    if (!same) {
+      now.insertBefore(document.importNode(child, true), at);
+      return at;
     }
+    const after = same === at ? at.nextSibling : at;
+    if (same !== at) now.insertBefore(same, at);
+    match(same, child);
+    return after;
+  };
+  const removeFrom = (at) => {
     while (at) {
       const rest = at.nextSibling;
       at.remove();
       at = rest;
     }
+  };
+  const matchChildren = (now, next) => {
+    const rows = rowsThatStay(now, next);
+    let at = now.firstChild;
+    for (const child of [...next.childNodes]) at = place(now, child, at, rows);
+    removeFrom(at);
   };
   const fetchPage = () => new Promise((resolve, reject) => {
     const ask = new XMLHttpRequest(); // gives a document without making HTML from text here
@@ -513,6 +534,8 @@
       links(document).forEach((link, i) => { if (nextLinks[i]) match(link, nextLinks[i]); });
       drawnAt = Date.now();
     };
+    // Once a minute anyway, for "2 min" to become "3 min".
+    const isOld = async (answer) => (await answer.json()).changed || Date.now() - drawnAt > 60000;
     const check = async () => {
       const answer = await fetch(main.dataset.changed, { redirect: 'manual', cache: 'no-store', signal: AbortSignal.timeout(20000) });
       if (answer.type === 'opaqueredirect') {
@@ -520,8 +543,7 @@
         return;
       }
       if (!answer.ok) throw new Error('not now');
-      // Once a minute anyway, for "2 min" to become "3 min".
-      if ((await answer.json()).changed || Date.now() - drawnAt > 60000) await draw();
+      if (await isOld(answer)) await draw();
     };
     const resting = () => document.hidden || Date.now() - touched > forgotten;
     const plan = (ms) => {
