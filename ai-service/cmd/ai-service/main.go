@@ -4,7 +4,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -277,8 +276,13 @@ func run() error {
 		mux.Handle("/mcp", srvMCP)
 		logger.Info("mcp on", "path", "/mcp")
 	}
+	signIn, err := newPeople(cfg, profiles, logger)
+	if err != nil {
+		return err
+	}
+	var adminPage *admin.Handler // nil while /admin is off
 	if cfg.AdminPassword != "" {
-		(&admin.Handler{
+		adminPage = &admin.Handler{
 			Password: cfg.AdminPassword, Store: store, Switch: completer, Embedder: embedder,
 			Rewrite: rewriteLLM, RewriteModel: cfg.RewriteModel,
 			Knowledge: kb, Profiles: adminProfiles, Images: imageStore, Tester: b, Location: cfg.Location, Timeout: cfg.LLMTimeout,
@@ -297,51 +301,42 @@ func run() error {
 			Inventory: adminInventory(profiles),
 			Ads:       adminAds(adStore),
 			Nudge:     nudgeSettings, NudgeReady: reader != nil,
-		}).Routes(mux)
+			People: signIn,
+		}
+		adminPage.Routes(mux)
 	} else {
 		logger.Info("admin page disabled: set ADMIN_PASSWORD to enable /admin")
 	}
-	srv := &http.Server{
-		Addr:              cfg.ListenAddr,
-		Handler:           mux,
-		ReadHeaderTimeout: 10 * time.Second,
-		ReadTimeout:       30 * time.Second,
-		// The admin test chat waits for a full bot reply (the bot Timeout set above).
-		WriteTimeout: 2*cfg.LLMTimeout + 45*time.Second,
+	servers := []*http.Server{httpServer(cfg, cfg.ListenAddr, mux)}
+	// The config allows APP_LISTEN_ADDR only with sign-in and /admin on.
+	if cfg.AppListenAddr != "" {
+		servers = append(servers, appServer(cfg, adminPage))
+		logger.Info("client address listening", "addr", cfg.AppListenAddr, "public_host", hostOf(cfg.AppPublicURL))
 	}
-
-	errCh := make(chan error, 1)
-	go func() {
-		logger.Info("ai-service listening", "addr", cfg.ListenAddr,
-			"primary_model", current.Primary.Model, "rewrite_model", settings.RewriteSettings(current, cfg.RewriteModel).Primary.Model, "fallback_enabled", current.Fallback.Configured(),
-			"admin_enabled", cfg.AdminPassword != "", "workers", cfg.Workers,
-			"knowledge_enabled", kb != nil, "embedding_model", embedder.Model())
-		errCh <- srv.ListenAndServe()
-	}()
+	listeners, err := listen(servers)
+	if err != nil {
+		return err
+	}
+	logger.Info("ai-service listening", "addr", cfg.ListenAddr,
+		"primary_model", current.Primary.Model, "rewrite_model", settings.RewriteSettings(current, cfg.RewriteModel).Primary.Model, "fallback_enabled", current.Fallback.Configured(),
+		"admin_enabled", cfg.AdminPassword != "", "people_sign_in", signIn != nil, "workers", cfg.Workers,
+		"knowledge_enabled", kb != nil, "embedding_model", embedder.Model())
 
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
-	select {
-	case err := <-errCh:
-		if !errors.Is(err, http.ErrServerClosed) {
-			return err
-		}
-	case sig := <-stop:
-		logger.Info("shutting down", "signal", sig.String())
-	}
-
 	// Stop taking webhooks first, then drain queued jobs.
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	if err := srv.Shutdown(ctx); err != nil {
-		logger.Warn("http shutdown", "error", err)
-	}
+	err = serve(stop, servers, listeners, logger, func(ctx context.Context) error {
+		if signIn == nil {
+			return nil
+		}
+		return signIn.Close(ctx) // the reset emails still being sent
+	})
 	b.Close()
 	if usageWriter != nil {
 		usageWriter.Close() // after the bot, so the last calls are counted
 	}
 	exporter.Close() // after the bot, so the last turns are sent
-	return nil
+	return err
 }
 
 // liveTranscriber builds the transcriber from the saved provider settings on

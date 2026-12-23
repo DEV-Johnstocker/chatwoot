@@ -13,6 +13,9 @@
 //   - a price changes only through a proposal confirmed by a different
 //     person than the one who proposed it (ErrOwnProposal), and only while
 //     the item still has the price the proposal was made against (ErrStale);
+//   - a big price change (BigChangePercent) is confirmed only by someone who
+//     says they checked the price (ErrCheckPrice);
+//   - only the person who proposed a price may withdraw it (ErrNotYours);
 //   - prices are whole baht.
 //
 // Design: "Pronto Inbox + Plots & Prices", stage 1, made generic on
@@ -35,9 +38,40 @@ var (
 	ErrDuplicate    = errors.New("inventory: already exists")
 	ErrNoPerson     = errors.New("inventory: a price change needs a named person, not the shared admin password")
 	ErrOwnProposal  = errors.New("inventory: a price change must be confirmed by someone other than the person who proposed it")
+	ErrNotYours     = errors.New("inventory: only the person who proposed a price change can withdraw it")
 	ErrOpenProposal = errors.New("inventory: this item already has a price change waiting")
 	ErrDecided      = errors.New("inventory: this price change was already decided")
 	ErrStale        = errors.New("inventory: the price changed since this proposal was made")
+	ErrCheckPrice   = errors.New("inventory: a big price change needs the person who confirms it to say they checked the price")
+	// These three are ErrInvalid too; a page has its own words for them.
+	ErrSamePrice  = fmt.Errorf("%w: the new price is the same as the current one", ErrInvalid)
+	ErrUnitLocked = fmt.Errorf("%w: the size unit can only change before any items are added", ErrInvalid)
+	ErrFull       = fmt.Errorf("%w: a collection can have at most %d items", ErrInvalid, MaxItems)
+)
+
+// LengthError is a text that is too long, or empty where it may not be. It is
+// ErrInvalid.
+type LengthError struct {
+	Field    Field
+	Min, Max int
+}
+
+func (e *LengthError) Error() string {
+	return fmt.Sprintf("%v: %s must be %d to %d characters", ErrInvalid, e.Field, e.Min, e.Max)
+}
+
+func (e *LengthError) Unwrap() error { return ErrInvalid }
+
+// Field is a text a length is checked for.
+type Field string
+
+// Fields a person fills in on the page, which has its own words for them.
+const (
+	FieldName       Field = "name"
+	FieldLocation   Field = "location"
+	FieldItemLabel  Field = "item word"
+	FieldGroupLabel Field = "group word"
+	FieldNote       Field = "note"
 )
 
 // Status of an item.
@@ -91,6 +125,7 @@ const (
 	maxLocation   = 500
 	maxLabel      = 30
 	maxCode       = 50
+	MaxItems      = 2000 // in one collection
 	maxGroup      = 50
 	maxNote       = 500
 	maxActor      = 320
@@ -161,6 +196,25 @@ type Proposal struct {
 	DecidedAt  time.Time
 }
 
+// BigChangePercent is the size of a price change, up or down, that needs a
+// second look: a missing or extra zero is the mistake it catches.
+const BigChangePercent = 30
+
+// PriceMove compares a new price with the current one: how many percent it
+// moves (rounded down), whether that is up, and whether it is a big change. A
+// current price of zero has no percentage, so any other price is big.
+func PriceMove(current, next int64) (percent int64, up, big bool) {
+	d := next - current
+	if up = d > 0; !up {
+		d = -d
+	}
+	if current <= 0 {
+		return 0, up, d != 0
+	}
+	percent = d/current*100 + d%current*100/current
+	return percent, up, percent >= BigChangePercent
+}
+
 // Event is one change in an item's history.
 type Event struct {
 	Kind  EventKind
@@ -184,9 +238,9 @@ func invalid(format string, a ...any) error {
 	return fmt.Errorf("%w: "+format, append([]any{ErrInvalid}, a...)...)
 }
 
-func checkLen(field, v string, min, max int) error {
+func checkLen(field Field, v string, min, max int) error {
 	if n := utf8.RuneCountInString(v); n < min || n > max {
-		return invalid("%s must be %d to %d characters", field, min, max)
+		return &LengthError{Field: field, Min: min, Max: max}
 	}
 	return nil
 }
@@ -222,16 +276,16 @@ func cleanCollection(c Collection) (Collection, error) {
 	if c.Kind == "" {
 		c.Kind = KindOther
 	}
-	if err := checkLen("name", c.Name, 1, maxName); err != nil {
+	if err := checkLen(FieldName, c.Name, 1, maxName); err != nil {
 		return c, err
 	}
-	if err := checkLen("location", c.Location, 0, maxLocation); err != nil {
+	if err := checkLen(FieldLocation, c.Location, 0, maxLocation); err != nil {
 		return c, err
 	}
-	if err := checkLen("item word", c.ItemLabel, 0, maxLabel); err != nil {
+	if err := checkLen(FieldItemLabel, c.ItemLabel, 0, maxLabel); err != nil {
 		return c, err
 	}
-	if err := checkLen("group word", c.GroupLabel, 0, maxLabel); err != nil {
+	if err := checkLen(FieldGroupLabel, c.GroupLabel, 0, maxLabel); err != nil {
 		return c, err
 	}
 	if _, err := ParseKind(string(c.Kind)); err != nil {

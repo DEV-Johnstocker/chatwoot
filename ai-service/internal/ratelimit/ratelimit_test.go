@@ -183,6 +183,26 @@ func TestReserve_ConcurrentCallsNeverExceedLimit(t *testing.T) {
 	}
 }
 
+func TestRemaining_IsWhatIsLeftOfTheKeysWindow(t *testing.T) {
+	// Arrange
+	now := time.Unix(1000, 0)
+	l := &Limiter{Period: 10 * time.Minute, now: func() time.Time { return now }}
+	l.Allow("k", 1)
+
+	// Act
+	start := l.Remaining("k")
+	now = now.Add(9 * time.Minute)
+	l.Allow("k", 1) // counting again does not move the window
+	later, unknown := l.Remaining("k"), l.Remaining("x")
+	now = now.Add(time.Minute)
+	over := l.Remaining("k")
+
+	// Assert
+	if start != 10*time.Minute || later != time.Minute || unknown != 0 || over != 0 || len(l.keys) != 1 || l.keys["k"].n != 2 {
+		t.Fatalf("start=%v later=%v unknown=%v over=%v keys=%d n=%d", start, later, unknown, over, len(l.keys), l.keys["k"].n)
+	}
+}
+
 func TestPrefixKey_GroupsIPv6By64(t *testing.T) {
 	cases := map[string]string{
 		"203.0.113.5":          "203.0.113.5",

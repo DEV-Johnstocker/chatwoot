@@ -151,6 +151,22 @@ func (l *Limiter) Reached(key string, limit int) bool {
 	return e != nil && now.Sub(e.start) < l.period() && e.n >= limit
 }
 
+// Remaining is how long key's current window still lasts, 0 when it has none,
+// without counting a call: how long a caller at its limit has to wait.
+func (l *Limiter) Remaining(key string) time.Duration {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := time.Now()
+	if l.now != nil {
+		now = l.now()
+	}
+	e := l.keys[key]
+	if e == nil {
+		return 0
+	}
+	return max(0, l.period()-now.Sub(e.start))
+}
+
 func (l *Limiter) period() time.Duration {
 	if l.Period > 0 {
 		return l.Period

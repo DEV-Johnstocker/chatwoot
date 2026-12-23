@@ -30,9 +30,12 @@ type fakeInventory struct {
 	writes      []string
 	imported    []inventory.Item
 	actors      []string
+	calls       int       // every call, reads included
+	since       time.Time // what Rejections was asked for
 }
 
 func (f *fakeInventory) Collections(_ context.Context, acct int64) ([]inventory.Collection, error) {
+	f.calls++
 	var out []inventory.Collection
 	for _, c := range f.collections {
 		if c.AccountID == acct {
@@ -43,6 +46,7 @@ func (f *fakeInventory) Collections(_ context.Context, acct int64) ([]inventory.
 }
 
 func (f *fakeInventory) AddCollection(_ context.Context, acct int64, c inventory.Collection) (inventory.Collection, error) {
+	f.calls++
 	if strings.TrimSpace(c.Name) == "" {
 		return inventory.Collection{}, inventory.ErrInvalid
 	}
@@ -56,13 +60,14 @@ func (f *fakeInventory) AddCollection(_ context.Context, acct int64, c inventory
 }
 
 func (f *fakeInventory) UpdateCollection(_ context.Context, acct int64, c inventory.Collection) (inventory.Collection, error) {
+	f.calls++
 	for i, old := range f.collections {
 		if old.AccountID != acct || old.ID != c.ID {
 			continue
 		}
 		items, _ := f.Items(context.Background(), acct, c.ID)
 		if old.SizeUnit != c.SizeUnit && len(items) > 0 {
-			return inventory.Collection{}, fmt.Errorf("%w: the size unit can only change before any items are added", inventory.ErrInvalid)
+			return inventory.Collection{}, inventory.ErrUnitLocked
 		}
 		c.AccountID = acct
 		f.collections[i] = c
@@ -73,6 +78,7 @@ func (f *fakeInventory) UpdateCollection(_ context.Context, acct int64, c invent
 }
 
 func (f *fakeInventory) Items(_ context.Context, acct, collection int64) ([]inventory.Item, error) {
+	f.calls++
 	var out []inventory.Item
 	for _, it := range f.items {
 		if it.AccountID == acct && it.CollectionID == collection {
@@ -92,6 +98,7 @@ func (f *fakeInventory) find(acct, id int64) int {
 }
 
 func (f *fakeInventory) SetStatus(_ context.Context, acct int64, ids []int64, st inventory.Status, actor string) (int, error) {
+	f.calls++
 	for _, id := range ids {
 		if f.find(acct, id) < 0 {
 			return 0, inventory.ErrNotFound
@@ -106,9 +113,13 @@ func (f *fakeInventory) SetStatus(_ context.Context, acct int64, ids []int64, st
 }
 
 func (f *fakeInventory) Propose(_ context.Context, acct, plotID, price int64, note, actor string) (inventory.Proposal, error) {
+	f.calls++
 	i := f.find(acct, plotID)
 	if i < 0 {
 		return inventory.Proposal{}, inventory.ErrNotFound
+	}
+	if f.items[i].PriceBaht == price {
+		return inventory.Proposal{}, inventory.ErrSamePrice
 	}
 	pr := inventory.Proposal{ID: int64(len(f.proposals) + 1), AccountID: acct, ItemID: plotID, ItemCode: f.items[i].Code,
 		OldPrice: f.items[i].PriceBaht, NewPrice: price, Note: note, ProposedBy: actor, Status: inventory.ProposalPending, ProposedAt: time.Now()}
@@ -139,15 +150,51 @@ func (f *fakeInventory) decide(acct, id int64, actor string, confirm bool) error
 	return inventory.ErrNotFound
 }
 
-func (f *fakeInventory) Confirm(_ context.Context, acct, id int64, actor string) error {
-	return f.decide(acct, id, actor, true)
+func (f *fakeInventory) Confirm(_ context.Context, acct, id int64, actor string, checked bool) (inventory.Proposal, error) {
+	f.calls++
+	var found inventory.Proposal
+	for _, pr := range f.proposals {
+		if pr.AccountID != acct || pr.ID != id {
+			continue
+		}
+		found = pr
+		_, _, big := inventory.PriceMove(pr.OldPrice, pr.NewPrice)
+		if own := strings.EqualFold(pr.ProposedBy, actor); big && !checked && !own && pr.Status == inventory.ProposalPending {
+			return inventory.Proposal{}, inventory.ErrCheckPrice
+		}
+	}
+	return found, f.decide(acct, id, actor, true)
+}
+
+func (f *fakeInventory) Rejections(_ context.Context, acct int64, since time.Time) ([]inventory.Proposal, error) {
+	f.calls++
+	f.since = since
+	var out []inventory.Proposal
+	for _, pr := range f.proposals {
+		if pr.AccountID == acct && pr.Status == inventory.ProposalRejected && !strings.EqualFold(pr.ProposedBy, pr.DecidedBy) {
+			out = append(out, pr)
+		}
+	}
+	return out, nil
 }
 
 func (f *fakeInventory) Reject(_ context.Context, acct, id int64, actor string) error {
+	f.calls++
+	return f.decide(acct, id, actor, false)
+}
+
+func (f *fakeInventory) Withdraw(_ context.Context, acct, id int64, actor string) error {
+	f.calls++
+	for _, pr := range f.proposals {
+		if pr.AccountID == acct && pr.ID == id && pr.Status == inventory.ProposalPending && !strings.EqualFold(pr.ProposedBy, actor) {
+			return inventory.ErrNotYours
+		}
+	}
 	return f.decide(acct, id, actor, false)
 }
 
 func (f *fakeInventory) Proposals(_ context.Context, acct int64, st inventory.ProposalStatus) ([]inventory.Proposal, error) {
+	f.calls++
 	var out []inventory.Proposal
 	for _, pr := range f.proposals {
 		if pr.AccountID == acct && pr.Status == st {
@@ -158,6 +205,7 @@ func (f *fakeInventory) Proposals(_ context.Context, acct int64, st inventory.Pr
 }
 
 func (f *fakeInventory) Import(_ context.Context, acct, project int64, list []inventory.Item, actor string) (inventory.ImportResult, error) {
+	f.calls++
 	ok := false
 	for _, c := range f.collections {
 		ok = ok || (c.AccountID == acct && c.ID == project)
@@ -372,7 +420,7 @@ func TestInventory_ProposeParsesBahtAndKeepsCurrentPrice(t *testing.T) {
 		t.Fatalf("code %d proposals %+v", rec.Code, fp.proposals)
 	}
 	page := serve(mux, gapGet("/admin/inventory?account=3&collection=1")).Body.String()
-	for _, want := range []string{"Price changes waiting", "฿1,050,000 waiting", "฿60,000 (&#43;6.1%)", "new road", "disabled", "not the shared admin password"} {
+	for _, want := range []string{"Price changes waiting", "฿1,050,000 waiting", "Up ฿60,000 (6.1%)", "new road", "disabled", "Confirming needs someone signed in with their own email, not the shared admin password."} {
 		if !strings.Contains(page, want) {
 			t.Errorf("page lacks %q", want)
 		}
@@ -596,9 +644,6 @@ func TestInventory_Formatting(t *testing.T) {
 	if sizeText(52.5) != "52.5" || sizeText(60) != "60" || sizeText(85000) != "85,000" || sizeText(1234567.25) != "1,234,567.25" {
 		t.Fatal("size format")
 	}
-	if priceChange(1000000, 950000) != "-฿50,000 (-5.0%)" || priceChange(0, 5) != "+฿5" {
-		t.Fatalf("change %q", priceChange(1000000, 950000))
-	}
 }
 
 func TestInventory_SharedPasswordCannotProposeThenConfirmAsEmail(t *testing.T) {
@@ -677,7 +722,7 @@ func TestInventory_CarBranchUsesCarWords(t *testing.T) {
 
 	// Act
 	en := serve(mux, gapGet("/admin/inventory?account=3&collection=3")).Body.String()
-	thReq := gapGet("/admin/inventory?account=3&collection=3&done=status&n=2")
+	thReq := gapGet("/admin/inventory?account=3&collection=3&done=imported&n=2")
 	thReq.Header.Set("Accept-Language", "th")
 	th := serve(mux, thReq).Body.String()
 
@@ -695,7 +740,7 @@ func TestInventory_CarBranchUsesCarWords(t *testing.T) {
 			t.Errorf("car page shows %q", unwanted)
 		}
 	}
-	for _, want := range []string{"เลขไมล์ (กม.)", "รุ่น Civic", "รถทั้งหมด", "เปลี่ยนสถานะแล้ว 2 คัน", "รหัสรถ"} {
+	for _, want := range []string{"เลขไมล์ (กม.)", "รุ่น Civic", "รถทั้งหมด", "นำเข้าแล้ว 2 คัน", "รหัสรถ"} {
 		if !strings.Contains(th, want) {
 			t.Errorf("Thai page lacks %q", want)
 		}
@@ -823,13 +868,31 @@ func TestInventory_CarCSVPreviewKeepsDetails(t *testing.T) {
 
 	// Assert
 	body := rec.Body.String()
-	for _, want := range []string{"Kept as details: ปี, สี", "ปี: 2022 · สี: แดง", "30,000", "Import 1 cars"} {
+	for _, want := range []string{`Kept as details: <span lang="th">ปี</span>, <span lang="th">สี</span>`, `<strong><span lang="th">กข</span>-9999</strong>`, `<span lang="th">ปี</span>: 2022 · <span lang="th">สี</span>: <span lang="th">แดง</span>`, "30,000", "Import 1 cars"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("preview lacks %q", want)
 		}
 	}
 	if len(fi.writes) != 0 {
 		t.Fatal("preview saved something")
+	}
+}
+
+func TestInventory_PreviewMarksThai(t *testing.T) {
+	// Arrange
+	fi := sampleInventory()
+	carBranch(fi)
+	csv := "รถ,รุ่น,เลขไมล์,ราคา,ปี\nกข-1,Jazz,1,429000,2022\nกค-2,ซีวิค,2,ฟรี,2022\nกง-3,ซีวิค,3,500000,2022\n"
+	fi.items = append(fi.items, inventory.Item{ID: 90, AccountID: 3, CollectionID: 3, Code: "กข-1", PriceBaht: 1, Status: inventory.StatusAvailable})
+
+	// Act
+	body := serve(invEnv(t, fi), as(invUploadPost(t, map[string]string{"action": "preview", "account": "3", "collection": "3"}, csv), "staff@example.com")).Body.String()
+
+	// Assert: the file already here, the skipped row, and the new one's group.
+	for _, want := range []string{`<span lang="th">กข</span>-1</p>`, `<span lang="th">กค</span>-2</td>`, `<span lang="th">ซีวิค</span></td>`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("preview lacks %s", want)
+		}
 	}
 }
 
@@ -1059,5 +1122,63 @@ func TestInventory_SharedPasswordImportsOnlyForANewBusiness(t *testing.T) {
 	}
 	if first.Code != http.StatusSeeOther || signed.Code != http.StatusSeeOther || len(fi.imported) != 2 {
 		t.Fatalf("first %d signed %d imported %d", first.Code, signed.Code, len(fi.imported))
+	}
+}
+
+func TestInventory_SharedPasswordCannotWithdraw(t *testing.T) {
+	// Arrange
+	fp := sampleInventory()
+	fp.proposals = []inventory.Proposal{{ID: 1, AccountID: 3, ItemID: 10, ItemCode: "115-01", OldPrice: 990000, NewPrice: 1, ProposedBy: "owner@example.com", Status: inventory.ProposalPending}}
+	mux := invEnv(t, fp)
+
+	// Act
+	rec := serve(mux, invPost(url.Values{"action": {"withdraw"}, "account": {"3"}, "collection": {"1"}, "proposal": {"1"}}))
+
+	// Assert
+	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "not the shared admin password") {
+		t.Fatalf("code %d", rec.Code)
+	}
+	if fp.proposals[0].Status != inventory.ProposalPending || len(fp.writes) != 0 {
+		t.Fatal("a refused withdrawal changed something")
+	}
+}
+
+func TestInventory_OwnProposalOffersWithdrawAnothersReject(t *testing.T) {
+	// Arrange
+	fp := sampleInventory()
+	for i, by := range []string{"me@example.com", "other@example.com"} {
+		fp.proposals = append(fp.proposals, inventory.Proposal{ID: int64(i + 1), AccountID: 3, ItemID: int64(10 + i), ItemCode: "115", OldPrice: 990000, NewPrice: 1, ProposedBy: by, Status: inventory.ProposalPending})
+	}
+	mux := invEnv(t, fp)
+
+	// Act
+	body := serve(mux, as(gapGet("/admin/inventory?account=3&collection=1"), "me@example.com")).Body.String()
+
+	// Assert
+	rows := strings.Split(body, `<div class="change-row">`)
+	if len(rows) != 3 {
+		t.Fatalf("%d rows", len(rows)-1)
+	}
+	for i, want := range []struct{ has, hasNot string }{{`value="withdraw"`, `value="reject"`}, {`value="reject"`, `value="withdraw"`}} {
+		if !strings.Contains(rows[i+1], want.has) || strings.Contains(rows[i+1], want.hasNot) {
+			t.Errorf("proposal %d: want %s and not %s", i+1, want.has, want.hasNot)
+		}
+	}
+}
+
+// The count is empty and hidden until the script fills it in, and the button
+// works without a tick, so the usual message can say what is missing.
+func TestInventory_StatusBarCountsWithScriptOnly(t *testing.T) {
+	// Arrange
+	mux := invEnv(t, sampleInventory())
+
+	// Act
+	body := serve(mux, gapGet("/admin/inventory?account=3&collection=1")).Body.String()
+
+	// Assert
+	bar := body[strings.Index(body, `<form id="bulk"`):]
+	bar = bar[:strings.Index(bar, "</form>")]
+	if !strings.Contains(bar, `<p class="picked" role="status" data-picked="item" data-text="{n} selected" hidden></p>`) || strings.Contains(bar, "disabled") {
+		t.Fatalf("bar: %s", bar)
 	}
 }

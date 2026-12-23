@@ -2,9 +2,13 @@ package admin
 
 import (
 	"fmt"
+	"html/template"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 // The admin pages speak English or Thai. The English text is the key: tr
@@ -60,6 +64,12 @@ func (h *Handler) setLang(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid form", http.StatusBadRequest)
 		return
 	}
+	saveLang(w, r)
+	http.Redirect(w, r, backTo(r.PostForm.Get("back"), r.PostForm.Get("account")), http.StatusSeeOther)
+}
+
+// saveLang keeps the parsed form's language choice in a cookie.
+func saveLang(w http.ResponseWriter, r *http.Request) {
 	c := &http.Cookie{Name: langCookie, Path: "/admin", HttpOnly: true, Secure: r.TLS != nil, SameSite: http.SameSiteStrictMode}
 	switch v := r.PostForm.Get("lang"); v {
 	case langEN, langTH:
@@ -68,7 +78,6 @@ func (h *Handler) setLang(w http.ResponseWriter, r *http.Request) {
 		c.MaxAge = -1
 	}
 	http.SetCookie(w, c)
-	http.Redirect(w, r, backTo(r.PostForm.Get("back"), r.PostForm.Get("account")), http.StatusSeeOther)
 }
 
 // tr translates one English line into lang and fills in args (fmt verbs).
@@ -81,10 +90,98 @@ func tr(lang, english string, args ...any) string {
 			s = t
 		}
 	}
-	if len(args) > 0 {
-		return fmt.Sprintf(s, args...)
+	switch {
+	case len(args) == 0:
+		return s
+	case lang == langTH:
+		s = spacedThai(s, args)
+	default:
+		s = fmt.Sprintf(s, args...)
 	}
-	return s
+	return strings.ReplaceAll(s, "\x00", "") // a value may hold one, a page may not
+}
+
+// verb is one fmt verb as our lines use them: no argument numbers, no stars.
+var verb = regexp.MustCompile(`%[-+# 0-9.]*[a-zA-Z%]`)
+
+// spacedThai fills args into a Thai line. Thai is written without spaces
+// between words, but a Latin word or a number next to Thai letters gets one:
+// "เลือกแปลงในตาราง", "เลือก Plot ในตาราง". A business's own words decide which
+// it is, so the line itself cannot. Only text values are spaced.
+func spacedThai(format string, args []any) string {
+	var b strings.Builder
+	var last rune // the last letter written
+	edge := false // a text value starts or ends here
+	add := func(s string) {
+		if s == "" {
+			return
+		}
+		if first, _ := utf8.DecodeRuneInString(s); edge && needsSpace(last, first) {
+			b.WriteByte(' ')
+		}
+		b.WriteString(s)
+		last, _ = utf8.DecodeLastRuneInString(s)
+		edge = false
+	}
+	end := 0
+	for _, at := range verb.FindAllStringIndex(format, -1) {
+		add(format[end:at[0]])
+		end = at[1]
+		v := format[at[0]:at[1]]
+		if strings.HasSuffix(v, "%") {
+			add("%")
+			continue
+		}
+		var arg []any
+		if len(args) > 0 {
+			arg, args = args[:1], args[1:]
+		}
+		value := fmt.Sprintf(v, arg...)
+		isText := false
+		if len(arg) == 1 {
+			_, isText = arg[0].(string)
+		}
+		edge = edge || isText
+		add(value)
+		edge = edge || isText
+	}
+	add(format[end:])
+	return b.String()
+}
+
+// needsSpace reports a Thai letter next to a letter or number of another script.
+func needsSpace(a, b rune) bool {
+	thai := func(r rune) bool { return unicode.Is(unicode.Thai, r) }
+	other := func(r rune) bool { return !thai(r) && (unicode.IsLetter(r) || unicode.IsDigit(r)) }
+	return thai(a) && other(b) || other(a) && thai(b)
+}
+
+// thaiRun is Thai text with the spaces inside it.
+var thaiRun = regexp.MustCompile(`\p{Thai}+(?:\s+\p{Thai}+)*`)
+
+// markThai is s as HTML, escaped, with its Thai marked as Thai on an English
+// page: a screen reader then reads a business's own words with a Thai voice.
+func markThai(lang, s string) template.HTML {
+	if lang == langTH {
+		return template.HTML(template.HTMLEscapeString(s))
+	}
+	var b strings.Builder
+	end := 0
+	for _, at := range thaiRun.FindAllStringIndex(s, -1) {
+		b.WriteString(template.HTMLEscapeString(s[end:at[0]]))
+		b.WriteString(`<span lang="th">` + template.HTMLEscapeString(s[at[0]:at[1]]) + `</span>`)
+		end = at[1]
+	}
+	b.WriteString(template.HTMLEscapeString(s[end:]))
+	return template.HTML(b.String())
+}
+
+// thaiAttr marks a whole element, for one that can hold no other: an option.
+func thaiAttr(lang, s string) template.HTMLAttr {
+	if lang != langTH && thaiRun.MatchString(s) {
+		return `lang="th"`
+	}
+	return ""
 }
 
 var thaiMonths = [...]string{"ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."}
@@ -105,6 +202,15 @@ func (h *Handler) dayIn(lang string, t time.Time) string {
 		return t.Format("2 Jan 2006")
 	}
 	return fmt.Sprintf("%d %s %d", t.Day(), thaiMonths[t.Month()-1], t.Year()+543)
+}
+
+// dayMonthIn is a day of the last weeks, without the year: "23 Dec", "23 ธ.ค.".
+func (h *Handler) dayMonthIn(lang string, t time.Time) string {
+	t = t.In(h.loc())
+	if lang != langTH {
+		return t.Format("2 Jan")
+	}
+	return fmt.Sprintf("%d %s", t.Day(), thaiMonths[t.Month()-1])
 }
 
 // whenIn is a date and time.

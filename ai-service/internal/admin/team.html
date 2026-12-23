@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="{{lang}}"{{with theme}} data-theme="{{.}}"{{end}}>
+<head>
+{{template "head"}}
+<title>{{T "Team · Pronto"}}</title>
+<style>
+  .team-invite { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+  .team-invite > div { flex: 1 1 220px; min-width: 0; }
+  .team-invite > .hint { flex-basis: 100%; margin: -4px 0 0; }
+  .team-invite input, .team-invite select { height: 46px; }
+  table.team td { overflow-wrap: anywhere; }
+  .team-email { display: block; color: var(--muted); font-size: .85rem; font-weight: 400; }
+  .team-acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; align-items: flex-start; }
+  .team-acts details form { display: grid; gap: 8px; margin-top: 4px; max-width: 280px; }
+  .team-acts details .hint { margin: 0; }
+  /* Wide screens: one line per row, and an opened confirmation floats over the
+     table instead of pushing the other actions around. */
+  @media (min-width: 1100px) { table.team :is(td.team-role, td.team-seen) { white-space: nowrap; } }
+  @media (min-width: 861px) {
+    .team-acts { flex-wrap: nowrap; align-items: center; min-height: 44px; }
+    .team-acts summary { white-space: nowrap; }
+    .team-acts details { position: relative; }
+    .team-acts details form { position: absolute; top: 100%; right: 0; z-index: 2; width: 280px; margin: 0; padding: 12px; background: var(--card); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 8px 24px rgb(0 0 0 / .18); }
+  }
+  @media (max-width: 860px) { details.menu > summary, .menu-panel .seg button { min-height: 44px; } }
+</style>
+</head>
+<body>
+<div class="shell">
+{{template "nav" "team"}}
+<main id="main">
+  <div class="page-head">
+    <div>
+      <h1>{{T "Team"}}</h1>
+      <p class="lead">{{T "Who can sign in to this business, and what each person can do."}}</p>
+    </div>
+    {{template "account-picker" (dict "Action" "/admin/team" "Current" .AccountID "Business" true)}}
+  </div>
+
+  {{if .Error}}<div class="alert err" role="alert">{{.Error}}</div>{{end}}
+  {{if eq .Done "sent"}}<div class="alert ok" role="status" data-flash>{{T "Invitation sent"}}</div>{{end}}
+  {{if eq .Done "added"}}<div class="alert ok" role="status" data-flash>{{T "They already have an account. This business was added."}}</div>{{end}}
+  {{if eq .Done "known"}}<div class="alert ok" role="status" data-flash>{{T "They already have an account."}}</div>{{end}}
+  {{if eq .Done "removed"}}<div class="alert ok" role="status" data-flash>{{T "Removed from this business."}}</div>{{end}}
+  {{if eq .Done "disabled"}}<div class="alert ok" role="status" data-flash>{{T "Disabled. They are signed out."}}</div>{{end}}
+  {{if eq .Done "code"}}<div class="alert ok" role="status" data-flash>{{T "Code reset. They set up a new code at the next sign-in."}}</div>{{end}}
+
+  {{if .Link}}
+  <section class="card newtoken" aria-labelledby="link-h">
+    <h2 class="card-title" id="link-h">{{T "Invitation link"}}</h2>
+    {{if .MailFailed}}<div class="alert warn" role="alert">{{T "The email could not be sent."}}</div>{{end}}
+    <p id="link-hint">{{T "Copy this link and send it to them. It works once, for 7 days."}}</p>
+    <div class="copy-field"><input id="invite-link" class="mono" aria-labelledby="link-h" aria-describedby="link-hint" readonly value="{{.Link}}"><button type="button" data-copy="invite-link" hidden>{{T "Copy"}}</button></div>
+  </section>
+  {{end}}
+
+  {{if .CanInvite}}
+  <section class="card" aria-labelledby="inv-h">
+    <h2 class="card-title" id="inv-h">{{T "Invite someone"}}</h2>
+    <form method="post" action="/admin/team" class="team-invite">
+      <input type="hidden" name="action" value="invite">
+      <input type="hidden" name="account" value="{{.AccountID}}">
+      <div>
+        <label for="invite-email">{{T "Email"}}</label>
+        <input id="invite-email" name="email" type="email" autocomplete="off" required maxlength="320" value="{{.Email}}">
+      </div>
+      <div>
+        <label for="invite-role">{{T "Role"}}</label>
+        <select id="invite-role" name="role" aria-describedby="role-hint">{{range .Roles}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select>
+      </div>
+      <button type="submit" class="primary">{{T "Send invitation"}}</button>
+      <p class="hint" id="role-hint">{{T "Pronto team can open every business, whichever one is selected."}}</p>
+    </form>
+  </section>
+  {{else if .SignInHint}}
+  <p class="hint">{{T "Sign in as yourself to invite people."}}</p>
+  {{end}}
+
+  <section class="card">
+    <table class="team">
+      <thead><tr><th scope="col">{{T "Person"}}</th><th scope="col">{{T "Role"}}</th><th scope="col">{{T "Can do"}}</th><th scope="col">{{T "Last seen"}}</th><th scope="col"><span class="visually-hidden">{{T "Actions"}}</span></th></tr></thead>
+      <tbody>
+      {{range .Rows}}
+        <tr>
+          <td><strong>{{th (or .Name .Email)}}</strong>{{if .Name}}<span class="team-email">{{.Email}}</span>{{end}}{{if .You}} <span class="badge">{{T "You"}}</span>{{end}}{{if .Expired}} <span class="badge expired">{{T "Invitation expired"}}</span>{{else if .Invited}} <span class="badge scheduled">{{T "Invited"}}</span>{{end}}</td>
+          <td class="team-role" data-label="{{T "Role"}}">{{.Role}}</td>
+          <td data-label="{{T "Can do"}}">{{.Does}}</td>
+          <td class="team-seen" data-label="{{T "Last seen"}}">{{.LastSeen}}</td>
+          <td>
+            <div class="team-acts">
+              {{if .Resend}}
+              <form method="post" action="/admin/team">
+                <input type="hidden" name="action" value="resend"><input type="hidden" name="account" value="{{$.AccountID}}"><input type="hidden" name="person" value="{{.ID}}">
+                <button type="submit">{{T "Resend"}}<span class="visually-hidden">: {{.Email}}</span></button>
+              </form>
+              {{end}}
+              {{if .CodeLost}}
+              <details name="team-confirm">
+                <summary>{{T "Reset code"}}<span class="visually-hidden">: {{.Email}}</span></summary>
+                <form method="post" action="/admin/team">
+                  <input type="hidden" name="action" value="reset_code"><input type="hidden" name="account" value="{{$.AccountID}}"><input type="hidden" name="person" value="{{.ID}}">
+                  <p class="hint">{{T "For a lost phone. They are signed out, and set up a new code at the next sign-in."}}</p>
+                  <button type="submit" class="danger">{{T "Yes, reset the code"}}</button>
+                </form>
+              </details>
+              {{end}}
+              {{if .Remove}}
+              <details name="team-confirm">
+                <summary>{{T "Remove"}}<span class="visually-hidden">: {{.Email}}</span></summary>
+                <form method="post" action="/admin/team">
+                  <input type="hidden" name="action" value="remove"><input type="hidden" name="account" value="{{$.AccountID}}"><input type="hidden" name="person" value="{{.ID}}">
+                  <p class="hint">{{T "They can no longer open this business. Their other businesses stay."}}</p>
+                  <button type="submit" class="danger">{{T "Yes, remove them"}}</button>
+                </form>
+              </details>
+              {{end}}
+              {{if .Disable}}
+              <details name="team-confirm">
+                <summary>{{T "Disable"}}<span class="visually-hidden">: {{.Email}}</span></summary>
+                <form method="post" action="/admin/team">
+                  <input type="hidden" name="action" value="disable"><input type="hidden" name="account" value="{{$.AccountID}}"><input type="hidden" name="person" value="{{.ID}}"><input type="hidden" name="confirm" value="yes">
+                  <p class="hint">{{T "Ends their access to every business and signs them out."}}</p>
+                  <button type="submit" class="danger">{{T "Yes, disable them"}}</button>
+                </form>
+              </details>
+              {{end}}
+            </div>
+          </td>
+        </tr>
+      {{end}}
+      </tbody>
+    </table>
+  </section>
+</main>
+</div>
+</body>
+</html>

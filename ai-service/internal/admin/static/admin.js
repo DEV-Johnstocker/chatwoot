@@ -1,6 +1,6 @@
 // fallow-ignore-file unused-file -- loaded by layout.html, embedded with go:embed
 // Small enhancements for the ai-service admin pages. Every page works
-// without this file; it only adds Copy buttons, "are you sure?" checks, text previews,
+// without this file; it only adds Copy and Show password buttons, "are you sure?" checks, text previews,
 // Enter-to-send, a "bot is replying" state in the test chat and folding menu groups.
 // Rules: never build HTML from strings, no eval, no inline handlers (the CSP allows
 // only this file and enforces Trusted Types).
@@ -15,6 +15,10 @@
     'Attached:': 'แนบ:',
     'Bot is replying': 'บอตกำลังตอบ',
     'Unsaved changes': 'ยังไม่ได้บันทึก',
+    'Show': 'แสดง',
+    'Hide': 'ซ่อน',
+    'Show password': 'แสดงรหัสผ่าน',
+    'Hide password': 'ซ่อนรหัสผ่าน',
   };
   const t = (text) => (document.documentElement.lang === 'th' && thai[text]) || text;
   const status = document.createElement('p');
@@ -47,6 +51,56 @@
         }
       });
     }
+  }
+
+  // <button type="button" data-show-password="ID" hidden> shows and hides what
+  // is typed in the password field with that id. It is hidden again when the
+  // form is sent, so the browser saves it as a password, and when Back brings
+  // the page up as it was left.
+  for (const button of document.querySelectorAll('button[data-show-password]')) {
+    const box = document.getElementById(button.dataset.showPassword);
+    if (!box) continue;
+    const show = (on) => {
+      box.type = on ? 'text' : 'password';
+      button.textContent = t(on ? 'Hide' : 'Show');
+      button.setAttribute('aria-label', t(on ? 'Hide password' : 'Show password'));
+    };
+    show(false);
+    button.hidden = false;
+    button.addEventListener('click', () => show(box.type === 'password'));
+    box.form?.addEventListener('submit', () => show(false));
+    window.addEventListener('pageshow', () => show(false));
+  }
+
+  // <p role="status" data-picked="NAME" data-text="{n} selected" hidden> in a
+  // form counts the form's ticked boxes of that name, wherever they are. The
+  // form's button stands out only once there is something to send; it works
+  // before that too, and the page then says what is missing.
+  for (const count of document.querySelectorAll('[data-picked]')) {
+    const form = count.closest('form');
+    const button = form.querySelector('button[type=submit]');
+    const show = () => {
+      const n = [...form.elements].filter((box) => box.name === count.dataset.picked && box.checked).length;
+      const text = count.dataset.text.replace('{n}', String(n));
+      if (count.textContent !== text) count.textContent = text; // else it is read out again
+      button.classList.toggle('primary', n > 0);
+    };
+    show();
+    count.hidden = false;
+    document.addEventListener('change', show);
+    window.addEventListener('pageshow', show); // Back brings the ticks back
+  }
+
+  // The bar that stays at the bottom of the window (.bulk-bar): tell the items
+  // above it how tall it is, so a focused one is scrolled clear of it. A bar
+  // that would fill most of the window (large text) does not stay.
+  for (const bar of document.querySelectorAll('.pick-area .bulk-bar')) {
+    const fit = () => {
+      bar.closest('.pick-area').style.setProperty('--bar', bar.offsetHeight + 'px');
+      bar.classList.toggle('tall', bar.offsetHeight > window.innerHeight * 0.4);
+    };
+    new ResizeObserver(fit).observe(bar);
+    window.addEventListener('resize', fit);
   }
 
   // <textarea data-enter-send>: Enter sends the form, Shift+Enter adds a new
@@ -138,16 +192,26 @@
     for (const node of document.querySelectorAll('.bubble.pending')) node.remove();
   });
 
-  // Phone menu (<details class="menu">): close it when focus moves on to the
-  // page below, so nothing focused hides under the open panel, and on Escape.
-  for (const menu of document.querySelectorAll('details.menu')) {
+  // <div role="alert" data-focus>: what went wrong is where the keyboard and a
+  // screen reader start, not the top of the page.
+  const focusOn = (box) => {
+    box.tabIndex = -1;
+    box.focus();
+  };
+  document.querySelectorAll('[data-focus]').forEach(focusOn); // a page has one at most
+
+  // The phone menu, a Team confirmation and a floating price form: close it
+  // when focus moves on, so nothing focused hides under it, and on Escape. A
+  // price form drawn in its card covers nothing, and stays.
+  for (const menu of document.querySelectorAll('details.menu, details[name=team-confirm], details.price-form')) {
+    const covers = () => !menu.matches('.price-form') || getComputedStyle(menu.querySelector('form')).position === 'absolute';
     menu.addEventListener('focusout', (event) => {
       // relatedTarget is null for taps that do not move focus (Safari): keep it open then.
-      if (menu.open && event.relatedTarget && !menu.contains(event.relatedTarget)) menu.open = false;
+      if (menu.open && event.relatedTarget && !menu.contains(event.relatedTarget) && covers()) menu.open = false;
     });
     // Focus that lands outside it without leaving it first (a tap on the page) closes it too.
     document.addEventListener('focusin', (event) => {
-      if (menu.open && !menu.contains(event.target)) menu.open = false;
+      if (menu.open && !menu.contains(event.target) && covers()) menu.open = false;
     });
     menu.addEventListener('keydown', (event) => {
       if (event.key !== 'Escape' || !menu.open) return;
@@ -208,23 +272,26 @@
   // so the item just clicked jumped out of sight (owner, 2026-11-23). Keep
   // where it was for this tab; without a saved place (a bookmark, a new tab)
   // scroll just far enough to show the open page's item.
-  const sidebar = document.querySelector('.sidebar');
   const navScrollKey = 'admin_nav_scroll';
-  if (sidebar) {
-    let saved = null;
-    try { saved = sessionStorage.getItem(navScrollKey); } catch (_) { /* storage blocked */ }
+  const savedPlace = () => {
+    try { return sessionStorage.getItem(navScrollKey); } catch (_) { return null; /* storage blocked */ }
+  };
+  const scrollToShow = (sidebar, link) => {
+    const item = link.getBoundingClientRect();
+    const box = sidebar.getBoundingClientRect();
+    if (item.bottom > box.bottom) sidebar.scrollTop += item.bottom - box.bottom + 16;
+    else if (item.top < box.top) sidebar.scrollTop -= box.top - item.top + 16;
+  };
+  const keepMenuPlace = (sidebar) => {
+    const saved = savedPlace();
     if (saved !== null) sidebar.scrollTop = Number(saved) || 0;
     const current = document.querySelector('.sidebar [aria-current="page"]');
-    if (current) {
-      const item = current.getBoundingClientRect();
-      const box = sidebar.getBoundingClientRect();
-      if (item.bottom > box.bottom) sidebar.scrollTop += item.bottom - box.bottom + 16;
-      else if (item.top < box.top) sidebar.scrollTop -= box.top - item.top + 16;
-    }
+    if (current) scrollToShow(sidebar, current);
     window.addEventListener('pagehide', () => {
       try { sessionStorage.setItem(navScrollKey, String(sidebar.scrollTop)); } catch (_) { /* storage blocked */ }
     });
-  }
+  };
+  document.querySelectorAll('.sidebar').forEach(keepMenuPlace);
 
   // The account dropdown opens the picked account at once; its Open button
   // stays only for browsers without scripts.
@@ -246,6 +313,8 @@
     .filter((form) => form.querySelector(fillable));
   const drawn = new Map(savingForms.map((form) => [form, fieldsOf(form)]));
   const formAfter = (alert) => {
+    const own = alert.closest('form');
+    if (own) return savingForms.includes(own) ? own : undefined;
     const area = alert.closest('section, .card') || alert.parentElement;
     return savingForms.find((form) => area.contains(form) && (alert.compareDocumentPosition(form) & Node.DOCUMENT_POSITION_FOLLOWING));
   };
@@ -296,7 +365,7 @@
   const dropDoneFromAddress = () => {
     const address = new URL(location.href);
     if (!address.searchParams.has('done') && !address.searchParams.has('saved')) return;
-    for (const key of ['done', 'saved', 'chunks', 'count', 'outcome']) address.searchParams.delete(key);
+    for (const key of ['done', 'saved', 'chunks', 'count', 'outcome', 'items', 'to', 'n']) address.searchParams.delete(key);
     history.replaceState(history.state, '', address);
   };
   const floatIfOutOfSight = () => {

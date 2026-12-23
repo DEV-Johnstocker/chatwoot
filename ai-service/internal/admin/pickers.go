@@ -31,12 +31,17 @@ type pickers struct {
 	lang     string // the page language, for "Account 3" and "Inbox 5"
 	h        *Handler
 	accounts []places.Place
+	only     []int64 // a client's own businesses; nil lists every one
 	loaded   bool
 	inboxes  map[int64][]places.Place
 }
 
 func (h *Handler) newPickers(r *http.Request) *pickers {
-	return &pickers{ctx: r.Context(), lang: langOf(r), h: h, inboxes: map[int64][]places.Place{}}
+	p := &pickers{ctx: r.Context(), lang: langOf(r), h: h, inboxes: map[int64][]places.Place{}}
+	if c, ok := clientOf(r); ok {
+		p.only = append([]int64{}, c.Accounts...) // never nil
+	}
+	return p
 }
 
 // accountOptions lists known accounts with current selected; current is
@@ -53,8 +58,31 @@ func (p *pickers) accountOptions(current int64) []option {
 			}
 			p.accounts = list
 		}
+		if p.only != nil {
+			p.accounts = onlyPlaces(p.accounts, p.only)
+		}
 	}
-	return options(p.accounts, strconv.FormatInt(current, 10), tr(p.lang, "Account"))
+	name := numbered(tr(p.lang, "Account"))
+	if p.only != nil {
+		name = nameOnly(tr(p.lang, "Business"))
+	}
+	return options(p.accounts, strconv.FormatInt(current, 10), name)
+}
+
+// onlyPlaces is the places with these ids, in their order; one that is not
+// known yet has no name.
+func onlyPlaces(list []places.Place, ids []int64) []places.Place {
+	out := make([]places.Place, 0, len(ids))
+	for _, id := range ids {
+		pl := places.Place{ID: id}
+		for _, known := range list {
+			if known.ID == id {
+				pl = known
+			}
+		}
+		out = append(out, pl)
+	}
+	return out
 }
 
 // inboxOptions lists the account's known inboxes; current ("" = all) is
@@ -71,29 +99,43 @@ func (p *pickers) inboxOptions(account int64, current string) []option {
 		}
 		p.inboxes[account] = list
 	}
-	return options(list, strings.TrimSpace(current), tr(p.lang, "Inbox"))
+	return options(list, strings.TrimSpace(current), numbered(tr(p.lang, "Inbox")))
 }
 
-func options(list []places.Place, current, noun string) []option {
+func options(list []places.Place, current string, label func(places.Place) string) []option {
 	out := make([]option, 0, len(list)+1)
 	found := false
 	for _, pl := range list {
 		v := strconv.FormatInt(pl.ID, 10)
 		sel := v == current
 		found = found || sel
-		out = append(out, option{Value: v, Label: label(pl, noun), Selected: sel})
+		out = append(out, option{Value: v, Label: label(pl), Selected: sel})
 	}
 	if n, err := strconv.ParseInt(current, 10, 64); err == nil && n > 0 && !found {
-		out = append(out, option{Value: current, Label: label(places.Place{ID: n}, noun), Selected: true})
+		out = append(out, option{Value: current, Label: label(places.Place{ID: n}), Selected: true})
 	}
 	return out
 }
 
-// label is "Name (#3)", or "Inbox 3" when the name is not known.
-func label(pl places.Place, noun string) string {
-	id := strconv.FormatInt(pl.ID, 10)
-	if pl.Name == "" {
-		return noun + " " + id
+// numbered labels a place "Name (#3)", or "Inbox 3" when the name is not
+// known.
+func numbered(noun string) func(places.Place) string {
+	return func(pl places.Place) string {
+		id := strconv.FormatInt(pl.ID, 10)
+		if pl.Name == "" {
+			return noun + " " + id
+		}
+		return pl.Name + " (#" + id + ")"
 	}
-	return pl.Name + " (#" + id + ")"
+}
+
+// nameOnly is for clients, to whom our numbers mean nothing: the name, and the
+// number only when there is no name.
+func nameOnly(noun string) func(places.Place) string {
+	return func(pl places.Place) string {
+		if pl.Name == "" {
+			return numbered(noun)(pl)
+		}
+		return pl.Name
+	}
 }

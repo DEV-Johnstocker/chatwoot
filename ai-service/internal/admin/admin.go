@@ -2,9 +2,10 @@
 // fallback + embeddings), the knowledge base, and each account's business
 // profile, all applied without restarting ai-service.
 //
-// Security: HTTP Basic Auth (RFC 7617) with ADMIN_PASSWORD, constant-time
-// compare; cross-origin form posts are rejected (net/http CrossOriginProtection);
-// API keys are write-only (only the last 4 characters are ever rendered).
+// Security: people sign in as themselves (signin.go) when People is set; HTTP
+// Basic Auth (RFC 7617) with ADMIN_PASSWORD, constant-time compare; cross-origin
+// form posts are rejected (net/http CrossOriginProtection); API keys are
+// write-only (only the last 4 characters are ever rendered).
 // Serve it over HTTPS outside localhost.
 package admin
 
@@ -20,6 +21,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -33,6 +35,7 @@ import (
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/mcp"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/oauth"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/pending"
+	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/people"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/profile"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/ratelimit"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/ratings"
@@ -57,10 +60,20 @@ var pages = template.Must(template.New("pages").Funcs(template.FuncMap{
 	"theme":    func() string { return "" }, // replaced per request in renderPage
 	// lang and T are the page language and its translator (lang.go); replaced per request.
 	"lang": func() string { return langEN },
+	// person names who is signed in as themselves, for the menu; replaced per request.
+	"person": func() string { return "" },
+	// client is a page for a client's own staff: their menu, no team links
+	// (approutes.go). canSwitch offers the business picker. Replaced per request.
+	"client":    func() bool { return false },
+	"canSwitch": func() bool { return true },
 	// pageAccount is the ?account= of the page, carried by the theme and
 	// language switches; replaced per request.
 	"pageAccount": func() string { return "" },
 	"T":           func(s string, args ...any) string { return tr(langEN, s, args...) },
+	// th shows a business's own words, thaiAttr marks an option holding them
+	// (lang.go); replaced per request.
+	"th":       func(s string) template.HTML { return markThai(langEN, s) },
+	"thaiAttr": func(s string) template.HTMLAttr { return thaiAttr(langEN, s) },
 	// accounts and inboxes fill the dropdowns; replaced per request in renderPage.
 	"accounts": func(int64) []option { return nil },
 	"inboxes":  func(int64, string) []option { return nil },
@@ -76,6 +89,7 @@ var pages = template.Must(template.New("pages").Funcs(template.FuncMap{
 	"navAccount":      func() int64 { return 1 },
 	"navHref":         navHrefFunc(1),
 	"navSwitchAction": navSwitchAction,
+	"hasTeam":         func() bool { return false }, // replaced per request
 	"dict": func(kv ...any) map[string]any {
 		m := make(map[string]any, len(kv)/2)
 		for i := 0; i+1 < len(kv); i += 2 {
@@ -187,15 +201,47 @@ type Handler struct {
 	// ProbeEmbedding embeds one word with an embeddings provider. Nil uses a real call.
 	ProbeEmbedding func(ctx context.Context, p settings.Provider) error
 
-	// loginFails counts password attempts per client IP (an IPv6 /64), and
-	// loginFailsAll across all addresses (QA F-A-02). goodIPs are addresses
-	// that signed in with the right password recently.
-	loginFails, loginFailsAll ratelimit.Limiter
-	goodMu                    sync.Mutex
-	goodIPs                   map[string]time.Time
+	// People keeps each person's own sign-in (signin.go). Nil: /admin is
+	// opened by Cloudflare Access or the shared password only.
+	People *people.Service
+	// firstTeam lets the shared password make only one team person (team.go).
+	firstTeam sync.Mutex
+
+	// Tries are counted apart for the two addresses, so that strangers on the
+	// client one cannot use up the allowance that guards /admin. The embedded
+	// one is the team side's, shared with the shared password.
+	loginLimiter
+	clientLogins loginLimiter
 
 	// nav caches the menu badge counts per account (navmenu.go).
 	nav navCache
+}
+
+// loginLimiter counts one side's sign-in tries. loginFails counts password
+// attempts per client IP (an IPv6 /64), and loginFailsAll across all addresses
+// (QA F-A-02). goodIPs are addresses that signed in with the right password
+// recently. The forgot counters limit requests for a reset link.
+type loginLimiter struct {
+	periods                   sync.Once
+	loginFails, loginFailsAll ratelimit.Limiter
+	forgotFrom, forgotAll     ratelimit.Limiter
+	goodMu                    sync.Mutex
+	goodIPs                   map[string]time.Time
+}
+
+func (l *loginLimiter) setPeriods() {
+	l.periods.Do(func() {
+		l.loginFails.Period, l.loginFailsAll.Period = loginWindow, time.Minute
+		l.forgotFrom.Period, l.forgotAll.Period = loginWindow, time.Minute
+	})
+}
+
+// loginsFor is the side's own counts.
+func (h *Handler) loginsFor(side people.Side) *loginLimiter {
+	if side == people.SideClient {
+		return &h.clientLogins
+	}
+	return &h.loginLimiter
 }
 
 // Wrong /admin passwords are slowed down twice over:
@@ -213,6 +259,8 @@ const (
 	loginMaxFailsAll = 30
 	goodIPTTL        = 24 * time.Hour
 	maxGoodIPs       = 256
+	maxForgotFrom    = 5  // reset links asked from one address per loginWindow
+	maxForgotAll     = 30 // and from all addresses per minute
 )
 
 // Routes registers the admin endpoints on mux.
@@ -226,7 +274,9 @@ func (h *Handler) Routes(mux *http.ServeMux) {
 	mux.Handle("POST /admin/providers", wrap(h.submit))
 	mux.Handle("POST /admin/theme", wrap(h.setTheme))
 	mux.Handle("POST /admin/lang", wrap(h.setLang))
-	mux.Handle("GET /admin/static/admin.js", wrap(serveScript))
+	if h.People == nil { // else the open sign-in pages serve it (signin.go)
+		mux.Handle("GET /admin/static/admin.js", wrap(serveScript))
+	}
 	mux.Handle("GET /admin/connections", wrap(h.keepAccount(h.showConnections)))
 	mux.Handle("POST /admin/connections", wrap(h.submitConnections))
 	mux.Handle("GET /admin/test", wrap(h.keepAccount(h.showTest)))
@@ -261,6 +311,11 @@ func (h *Handler) Routes(mux *http.ServeMux) {
 	mux.Handle("GET /admin/promotions", wrap(h.keepAccount(h.showPromos)))
 	mux.Handle("GET /admin/inventory", wrap(h.keepAccount(h.showInventory)))
 	mux.Handle("POST /admin/inventory", wrap(h.submitInventory))
+	if h.People != nil {
+		mux.Handle("GET /admin/team", wrap(h.keepAccount(h.showTeam)))
+		mux.Handle("POST /admin/team", wrap(h.submitTeam))
+		h.signInRoutes(mux, people.SideTeam)
+	}
 }
 
 type providerView struct {
@@ -502,14 +557,28 @@ func (h *Handler) render(w http.ResponseWriter, r *http.Request, status int, dat
 func (h *Handler) renderPage(w http.ResponseWriter, r *http.Request, status int, name string, data any) {
 	theme, lang, pageAcct := themeOf(r), langOf(r), r.URL.Query().Get("account")
 	acct := currentAccount(r) // the menu's account: this page's, else the remembered one
+	client, isClient := clientOf(r)
 	t, err := pages.Clone()
 	if err == nil {
 		pk := h.newPickers(r)
 		t.Funcs(template.FuncMap{"theme": func() string { return theme }, "accounts": pk.accountOptions, "inboxes": pk.inboxOptions,
-			"lang": func() string { return lang }, "T": func(s string, args ...any) string { return tr(lang, s, args...) },
-			"pageAccount": func() string { return pageAcct }, "spendWarnings": func() []capView { return h.spendWarnings(lang) },
+			"lang": func() string { return lang }, "person": func() string { return personName(r) }, "T": func(s string, args ...any) string { return tr(lang, s, args...) },
+			"th": func(s string) template.HTML { return markThai(lang, s) }, "thaiAttr": func(s string) template.HTMLAttr { return thaiAttr(lang, s) },
+			"pageAccount": func() string { return pageAcct }, "spendWarnings": func() []capView {
+				if isClient { // caps are Pronto's, and name other businesses
+					return nil
+				}
+				return h.spendWarnings(lang)
+			},
 			// The menu is drawn twice (sidebar and phone menu); count once.
-			"navCounts":  sync.OnceValue(func() navCounts { return h.menuCounts(r.Context(), acct) }),
+			"navCounts": sync.OnceValue(func() navCounts {
+				if isClient { // the counts are of pages clients do not have
+					return navCounts{}
+				}
+				return h.menuCounts(r.Context(), acct)
+			}),
+			"hasTeam": func() bool { return h.People != nil },
+			"client":  func() bool { return isClient }, "canSwitch": func() bool { return !isClient || len(client.Accounts) > 1 },
 			"navAccount": func() int64 { return acct }, "navHref": navHrefFunc(acct),
 			"navOpen": navOpenFunc(foldedGroups(r))})
 		var buf bytes.Buffer
@@ -546,8 +615,8 @@ func (h *Handler) record(r *http.Request, acct int64, action, summary string, be
 // names no person.
 const sharedActor = "admin password" // same as inventory.SharedActor (TestInventory_SharedActorMatchesStore)
 
-// actor is who made a change: the owner's email when signed in through
-// Cloudflare Access, else sharedActor.
+// actor is who made a change: the email of the person signed in as themselves
+// or through Cloudflare Access, else sharedActor.
 func actor(r *http.Request) string {
 	if a, ok := r.Context().Value(actorKey{}).(string); ok && a != "" {
 		return a
@@ -564,16 +633,23 @@ func (h *Handler) isOwner(email string) bool {
 	return false
 }
 
-// requireAuth admits the owner. With Cloudflare Access in front of /admin
-// (AdminAccess set), a verified Access sign-in for an owner email is enough:
-// no password. A request without the Access header (e.g. through the SSH
-// tunnel) still needs the Basic Auth password. A present but invalid Access
-// token, or a signed-in person who is not an owner, is refused.
+// requireAuth admits the Pronto team, in this order:
+//   - With Cloudflare Access in front of /admin (AdminAccess set), a verified
+//     Access sign-in for an owner email: no password. A present but invalid
+//     Access token is refused.
+//   - A personal session (People set) that has passed its code.
+//   - The shared password over Basic Auth, e.g. through the SSH tunnel.
+//
+// A person verified by Access who is not an owner is refused, or with People
+// set may go on only with their own session: never with the shared password.
+// With People set, a browser opening a page or posting a form without a password
+// is sent to sign in: a password prompt after a post would collect the person's
+// own password. /admin?basic=1 still asks for the shared one. A session that
+// cannot be read admits nobody.
 func (h *Handler) requireAuth(next http.Handler) http.Handler {
 	want := sha256.Sum256([]byte(h.Password))
-	h.loginFails.Period = loginWindow // set while routes are registered, before serving
-	h.loginFailsAll.Period = time.Minute
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		outsider := false
 		if h.AdminAccess != nil {
 			if tok := r.Header.Get(cfaccess.Header); tok != "" {
 				id, err := h.AdminAccess.Verify(r.Context(), tok)
@@ -582,20 +658,46 @@ func (h *Handler) requireAuth(next http.Handler) http.Handler {
 					h.Logger.Warn("admin: invalid cloudflare access token", "remote_addr", r.RemoteAddr)
 					http.Error(w, "your Cloudflare sign-in could not be verified; reload the page", http.StatusForbidden)
 					return
-				case !h.isOwner(id.Email):
+				case h.isOwner(id.Email):
+					next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), actorKey{}, id.Email)))
+					return
+				case h.People == nil:
 					h.Logger.Warn("admin: signed-in person is not an owner", "remote_addr", r.RemoteAddr)
 					http.Error(w, id.Email+" is not an owner of this admin page", http.StatusForbidden)
 					return
 				}
-				next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), actorKey{}, id.Email)))
-				return
+				outsider = true
 			}
 		}
 		user, pass, ok := r.BasicAuth()
+		if h.People != nil {
+			sess, signedIn, err := h.sessionFor(r, people.SideTeam)
+			if err != nil {
+				unreadable(w)
+				return
+			}
+			asksPassword := r.Method == http.MethodGet && r.URL.Path == "/admin" && r.URL.Query().Get("basic") == "1"
+			switch {
+			case signedIn && sess.CodeOK:
+				next.ServeHTTP(w, withPerson(r, sess.Person))
+				return
+			case outsider:
+				h.Logger.Warn("admin: signed-in person is not an owner", "remote_addr", r.RemoteAddr)
+				http.Redirect(w, r, signInPath, http.StatusSeeOther)
+				return
+			case !asksPassword && (opensPage(r) || postsWithoutPassword(r)):
+				to := signInPath
+				if signedIn {
+					to = codeStepPath(sess.Person)
+				}
+				http.Redirect(w, r, to, http.StatusSeeOther)
+				return
+			}
+		}
 		// Each attempt is reserved before the password is compared, under the
 		// limiter's lock, so parallel guesses cannot pass the limit. A right
 		// password gives the attempt back.
-		var done func(good bool)
+		var done func(attempt)
 		if ok {
 			var retry int
 			if done, retry = h.reserveLogin(ratelimit.PrefixKey(ratelimit.ClientIP(r))); done == nil {
@@ -606,8 +708,12 @@ func (h *Handler) requireAuth(next http.Handler) http.Handler {
 		}
 		got := sha256.Sum256([]byte(pass))
 		good := ok && user == Username && subtle.ConstantTimeCompare(got[:], want[:]) == 1
-		if done != nil {
-			done(good)
+		switch {
+		case done == nil:
+		case good:
+			done(attemptRight)
+		default:
+			done(attemptWrong)
 		}
 		if !good {
 			if ok {
@@ -621,23 +727,42 @@ func (h *Handler) requireAuth(next http.Handler) http.Handler {
 	})
 }
 
+// opensPage reports a browser asking to see a page, with no password offered.
+func opensPage(r *http.Request) bool {
+	return r.Method == http.MethodGet && r.Header.Get("Authorization") == "" && strings.Contains(r.Header.Get("Accept"), "text/html")
+}
+
+// postsWithoutPassword reports a form sent with no password offered.
+func postsWithoutPassword(r *http.Request) bool {
+	return r.Method == http.MethodPost && r.Header.Get("Authorization") == ""
+}
+
+// attempt is how one reserved sign-in try ended.
+type attempt int
+
+const (
+	attemptWrong     attempt = iota // the password was wrong: it stays counted
+	attemptRight                    // given back, and the address is remembered
+	attemptUnchecked                // no password was checked: given back only
+)
+
 // reserveLogin takes one password attempt for the address key before the
-// password is compared. done reports the outcome: a right password gives
-// the attempts back and remembers the address. done is nil when the attempt
-// is refused; retry is then the Retry-After in seconds.
+// password is compared. done reports the outcome (see attempt). done is nil
+// when the attempt is refused; retry is then the Retry-After in seconds.
 //
 // When the per-address table is full (an attacker filled it with other
 // addresses), the address is not tracked: its password is still checked,
 // so the owner gets in, and a wrong one is bounded by the all-address cap
 // below, which is one key and always tracked.
-func (h *Handler) reserveLogin(key string) (done func(good bool), retry int) {
+func (h *loginLimiter) reserveLogin(key string) (done func(attempt), retry int) {
+	h.setPeriods()
 	undoIP, err := h.loginFails.Reserve(key, loginMaxFails)
 	tracked := err == nil
 	switch {
 	case errors.Is(err, ratelimit.ErrFull):
 		undoIP = func() {}
 	case err != nil:
-		return nil, int(loginWindow.Seconds())
+		return nil, retryAfter(&h.loginFails, key)
 	}
 	// Only a tracked known address skips the all-address cap: an untracked
 	// one has no per-address limit, so it must always pay into the cap
@@ -646,23 +771,32 @@ func (h *Handler) reserveLogin(key string) (done func(good bool), retry int) {
 	if !tracked || !h.knownGood(key) {
 		if undoAll, err = h.loginFailsAll.Reserve("all", loginMaxFailsAll); err != nil {
 			undoIP() // this attempt was never checked
-			return nil, int(time.Minute.Seconds())
+			return nil, retryAfter(&h.loginFailsAll, "all")
 		}
 	}
-	return func(good bool) {
-		if !good {
+	return func(outcome attempt) {
+		if outcome == attemptWrong {
 			return
 		}
 		undoIP()
 		if undoAll != nil {
 			undoAll()
 		}
-		h.rememberGood(key)
+		if outcome == attemptRight {
+			h.rememberGood(key)
+		}
 	}, 0
 }
 
+// retryAfter is the whole seconds left for a key that is at its limit, rounded
+// up so that whoever waits them gets in. At least 1: the window may have ended
+// since the refusal.
+func retryAfter(l *ratelimit.Limiter, key string) int {
+	return max(1, int((l.Remaining(key)+time.Second-1)/time.Second))
+}
+
 // knownGood reports whether key signed in with the right password within goodIPTTL.
-func (h *Handler) knownGood(key string) bool {
+func (h *loginLimiter) knownGood(key string) bool {
 	h.goodMu.Lock()
 	defer h.goodMu.Unlock()
 	at, ok := h.goodIPs[key]
@@ -671,7 +805,7 @@ func (h *Handler) knownGood(key string) bool {
 
 // rememberGood records a right password from key. Only right passwords add
 // to the list, and it keeps at most maxGoodIPs (the oldest goes first).
-func (h *Handler) rememberGood(key string) {
+func (h *loginLimiter) rememberGood(key string) {
 	h.goodMu.Lock()
 	defer h.goodMu.Unlock()
 	if h.goodIPs == nil {
@@ -687,6 +821,24 @@ func (h *Handler) rememberGood(key string) {
 		delete(h.goodIPs, oldest)
 	}
 	h.goodIPs[key] = time.Now()
+}
+
+// reserveForgot counts one request for a reset link; ok is false when there
+// were too many, with the Retry-After in seconds.
+func (l *loginLimiter) reserveForgot(key string) (retry int, ok bool) {
+	l.setPeriods()
+	undo, err := l.forgotFrom.Reserve(key, maxForgotFrom)
+	switch {
+	case errors.Is(err, ratelimit.ErrFull):
+		undo = func() {} // not tracked: the overall count still bounds it
+	case err != nil:
+		return retryAfter(&l.forgotFrom, key), false
+	}
+	if _, err := l.forgotAll.Reserve("all", maxForgotAll); err != nil {
+		undo()
+		return retryAfter(&l.forgotAll, "all"), false
+	}
+	return 0, true
 }
 
 // csp allows only our own script file (no inline scripts, no eval) and

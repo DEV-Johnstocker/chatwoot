@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -19,7 +20,7 @@ type Postgres struct {
 }
 
 // listLimit caps list reads; a collection page shows a few hundred items at most.
-const listLimit = 2000
+const listLimit = MaxItems
 
 func pgCode(err error) string {
 	var pg *pgconn.PgError
@@ -108,7 +109,7 @@ func (p *Postgres) UpdateCollection(ctx context.Context, acct int64, c Collectio
 			return err
 		}
 		if Unit(unit) != c.SizeUnit && items > 0 {
-			return invalid("the size unit can only change before any items are added")
+			return ErrUnitLocked
 		}
 		_, err = tx.Exec(ctx, `
 			UPDATE inventory_collections SET name = $3, location = $4, kind = $5, item_label = $6, group_label = $7, size_unit = $8
@@ -313,7 +314,7 @@ func (p *Postgres) Propose(ctx context.Context, acct, itemID, newPrice int64, no
 	if newPrice < 0 {
 		return Proposal{}, invalid("price must not be negative")
 	}
-	if err := checkLen("note", note, 0, maxNote); err != nil {
+	if err := checkLen(FieldNote, note, 0, maxNote); err != nil {
 		return Proposal{}, err
 	}
 	if err := checkPerson(actor); err != nil {
@@ -329,7 +330,7 @@ func (p *Postgres) Propose(ctx context.Context, acct, itemID, newPrice int64, no
 			return err
 		}
 		if pr.OldPrice == newPrice {
-			return invalid("the new price is the same as the current one")
+			return ErrSamePrice
 		}
 		err = tx.QueryRow(ctx, `
 			INSERT INTO inventory_price_proposals (account_id, item_id, old_price, new_price, note, proposed_by)
@@ -376,16 +377,19 @@ func decide(ctx context.Context, tx pgx.Tx, acct, id int64, st ProposalStatus, a
 	return err
 }
 
-// Confirm applies a pending price change. The person who proposed it cannot
-// confirm it. If the item's price moved since the proposal, the proposal is
-// marked stale, the price stays, and ErrStale is returned.
-func (p *Postgres) Confirm(ctx context.Context, acct, id int64, actor string) error {
+// Confirm applies a pending price change and returns it. The person who
+// proposed it cannot confirm it. If the item's price moved since the proposal,
+// the proposal is marked stale, the price stays, and ErrStale is returned. A
+// big change needs checked, the person's word that they looked at the price;
+// it is measured against the locked price, so the answer cannot be out of date.
+func (p *Postgres) Confirm(ctx context.Context, acct, id int64, actor string, checked bool) (Proposal, error) {
 	if err := checkPerson(actor); err != nil {
-		return err
+		return Proposal{}, err
 	}
-	return p.inTx(ctx, func(tx pgx.Tx) error {
-		pr, err := lockPending(ctx, tx, acct, id)
-		if err != nil {
+	var pr Proposal
+	err := p.inTx(ctx, func(tx pgx.Tx) error {
+		var err error
+		if pr, err = lockPending(ctx, tx, acct, id); err != nil {
 			return err
 		}
 		if samePerson(pr.ProposedBy, actor) {
@@ -401,6 +405,10 @@ func (p *Postgres) Confirm(ctx context.Context, acct, id int64, actor string) er
 			}
 			return &keepErr{ErrStale}
 		}
+		if _, _, big := PriceMove(price, pr.NewPrice); big && !checked {
+			return ErrCheckPrice
+		}
+
 		if _, err := tx.Exec(ctx, `UPDATE inventory_items SET price_baht = $3, version = version + 1, updated_by = $4, updated_at = now() WHERE account_id = $1 AND id = $2`,
 			acct, pr.ItemID, pr.NewPrice, actor); err != nil {
 			return err
@@ -410,10 +418,33 @@ func (p *Postgres) Confirm(ctx context.Context, acct, id int64, actor string) er
 		}
 		return decide(ctx, tx, acct, id, ProposalConfirmed, actor)
 	})
+	if err != nil {
+		return Proposal{}, err
+	}
+	return pr, nil
 }
 
-// Reject closes a pending price change without applying it. Anyone may
-// reject, the proposer included (withdrawing it).
+// Withdraw closes a pending price change for the person who proposed it. It is
+// apart from Reject because a role may be allowed this and not that. The row
+// keeps the status "rejected", decided by the person who proposed it.
+func (p *Postgres) Withdraw(ctx context.Context, acct, id int64, actor string) error {
+	if err := checkPerson(actor); err != nil {
+		return err
+	}
+	return p.inTx(ctx, func(tx pgx.Tx) error {
+		pr, err := lockPending(ctx, tx, acct, id)
+		if err != nil {
+			return err
+		}
+		if !samePerson(pr.ProposedBy, actor) {
+			return ErrNotYours
+		}
+		return decide(ctx, tx, acct, id, ProposalRejected, actor)
+	})
+}
+
+// Reject closes a pending price change without applying it. It does not ask
+// who proposed it; which roles may reject is the page's rule.
 func (p *Postgres) Reject(ctx context.Context, acct, id int64, actor string) error {
 	if err := checkActor(actor); err != nil {
 		return err
@@ -426,22 +457,42 @@ func (p *Postgres) Reject(ctx context.Context, acct, id int64, actor string) err
 	})
 }
 
+// proposalColumns is the start of every proposal list, in scanProposal's order.
+const proposalColumns = `pp.id, pp.account_id, pp.item_id, it.code, pp.old_price, pp.new_price, pp.note, pp.proposed_by, pp.proposed_at,
+		       pp.status, pp.decided_by, coalesce(pp.decided_at, 'epoch')
+		FROM inventory_price_proposals pp JOIN inventory_items it ON it.account_id = pp.account_id AND it.id = pp.item_id`
+
+func scanProposal(r pgx.CollectableRow) (Proposal, error) {
+	var pr Proposal
+	var s string
+	err := r.Scan(&pr.ID, &pr.AccountID, &pr.ItemID, &pr.ItemCode, &pr.OldPrice, &pr.NewPrice, &pr.Note, &pr.ProposedBy, &pr.ProposedAt,
+		&s, &pr.DecidedBy, &pr.DecidedAt)
+	pr.Status = ProposalStatus(s)
+	return pr, err
+}
+
 // Proposals lists the business's price changes in one status, newest first.
 func (p *Postgres) Proposals(ctx context.Context, acct int64, st ProposalStatus) ([]Proposal, error) {
 	rows, _ := p.Pool.Query(ctx, `
-		SELECT pp.id, pp.account_id, pp.item_id, it.code, pp.old_price, pp.new_price, pp.note, pp.proposed_by, pp.proposed_at,
-		       pp.status, pp.decided_by, coalesce(pp.decided_at, 'epoch')
-		FROM inventory_price_proposals pp JOIN inventory_items it ON it.account_id = pp.account_id AND it.id = pp.item_id
+		SELECT `+proposalColumns+`
 		WHERE pp.account_id = $1 AND pp.status = $2
 		ORDER BY pp.proposed_at DESC, pp.id DESC LIMIT $3`, acct, string(st), listLimit)
-	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Proposal, error) {
-		var pr Proposal
-		var s string
-		err := r.Scan(&pr.ID, &pr.AccountID, &pr.ItemID, &pr.ItemCode, &pr.OldPrice, &pr.NewPrice, &pr.Note, &pr.ProposedBy, &pr.ProposedAt,
-			&s, &pr.DecidedBy, &pr.DecidedAt)
-		pr.Status = ProposalStatus(s)
-		return pr, err
-	})
+	return pgx.CollectRows(rows, scanProposal)
+}
+
+// Rejections lists the price changes someone turned down since then, only the
+// newest proposal of each item: a later one, whatever became of it, is what
+// people look at now. A withdrawn proposal is not among them; the person who
+// proposed it took it back (see Withdraw).
+func (p *Postgres) Rejections(ctx context.Context, acct int64, since time.Time) ([]Proposal, error) {
+	rows, _ := p.Pool.Query(ctx, `
+		SELECT `+proposalColumns+`
+		WHERE pp.account_id = $1 AND pp.status = $2 AND pp.decided_at >= $3
+		  AND NOT EXISTS (SELECT 1 FROM inventory_price_proposals newer
+		                  WHERE newer.account_id = pp.account_id AND newer.item_id = pp.item_id AND newer.id > pp.id)
+		ORDER BY pp.id DESC LIMIT $4`, acct, string(ProposalRejected), since, listLimit)
+	list, err := pgx.CollectRows(rows, scanProposal)
+	return slices.DeleteFunc(list, func(pr Proposal) bool { return samePerson(pr.ProposedBy, pr.DecidedBy) }), err
 }
 
 // Events lists an item's history, newest first.
@@ -554,7 +605,7 @@ func (p *Postgres) Import(ctx context.Context, acct, collectionID int64, list []
 			res.Added++
 		}
 		if have+res.Added > listLimit {
-			return invalid("a collection can have at most %d items", listLimit)
+			return ErrFull
 		}
 		return nil
 	})

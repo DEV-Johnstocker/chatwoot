@@ -8,8 +8,9 @@ Chatwoot's enterprise/ directory.
 Third-party code
 ----------------
 None yet. No source file is adapted from another project. Library
-dependencies (for example github.com/jackc/pgx/v5, MIT) are listed in go.mod
-and are not third-party code in this sense.
+dependencies (for example github.com/jackc/pgx/v5, MIT, and rsc.io/qr,
+BSD-3-Clause) are listed in go.mod and are not third-party code in this
+sense.
 
 Ideas, not code: .github/workflows/ai-service.yml (SHA-pinned actions and
 checksummed tools) and the AGENTS.md layout follow patterns from

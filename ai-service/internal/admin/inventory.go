@@ -14,8 +14,10 @@ import (
 	"context"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -31,8 +33,10 @@ type InventoryBook interface {
 	Items(ctx context.Context, acct, collectionID int64) ([]inventory.Item, error)
 	SetStatus(ctx context.Context, acct int64, ids []int64, st inventory.Status, actor string) (int, error)
 	Propose(ctx context.Context, acct, itemID, newPrice int64, note, actor string) (inventory.Proposal, error)
-	Confirm(ctx context.Context, acct, id int64, actor string) error
+	Confirm(ctx context.Context, acct, id int64, actor string, checked bool) (inventory.Proposal, error)
 	Reject(ctx context.Context, acct, id int64, actor string) error
+	Withdraw(ctx context.Context, acct, id int64, actor string) error
+	Rejections(ctx context.Context, acct int64, since time.Time) ([]inventory.Proposal, error)
 	Proposals(ctx context.Context, acct int64, st inventory.ProposalStatus) ([]inventory.Proposal, error)
 	Import(ctx context.Context, acct, collectionID int64, list []inventory.Item, actor string) (inventory.ImportResult, error)
 }
@@ -45,6 +49,13 @@ const (
 	// maxPreviewProblems caps the bad rows listed; the count says the rest.
 	maxPreviewProblems = 50
 	invPath            = "/admin/inventory"
+	// importActor is stored for items loaded by a script, not by a person.
+	importActor = "import"
+	// rejectionShown is how long a rejected price stays on its item, so staff
+	// who proposed it can see what became of it.
+	rejectionShown = 14 * 24 * time.Hour
+	// maxNamed is how many items a success message names one by one.
+	maxNamed = 5
 )
 
 type invOption struct {
@@ -80,6 +91,8 @@ type invRow struct {
 	ChangedBy   string
 	ChangedAt   string
 	Waiting     string // proposed new price waiting for a second person
+	Rejected    string // "Proposed ฿2,900,000 was rejected (23 Dec)"
+	Picked      bool   // ticked, after a refused status change
 	// Open keeps the price form open with what was typed, after a refusal.
 	Open      bool
 	PriceText string
@@ -91,11 +104,14 @@ type proposalRow struct {
 	Label  string // "Plot A-01"
 	Old    string
 	New    string
-	Change string // "+50,000 (+12.8%)"
+	Change string // "Up ฿50,000 (12.8%)"
 	Note   string
 	By     string
 	At     string
-	Mine   bool // proposed by the person viewing: they cannot confirm it
+	Mine   bool // proposed by the person viewing: they cannot confirm it, only withdraw it
+	Decide bool // the person viewing can confirm it
+	Big    bool // a big change: confirming it needs the tick
+	Warn   string
 }
 
 type previewRow struct {
@@ -135,6 +151,7 @@ type invWords struct {
 	SizeHead, PerUnitHead     string
 	HasSize, PerUnit          bool
 	ByStatus, All, NoneYet    string
+	NoneClient                string // NoneYet for someone who cannot import
 	NoMatch, ShowAll          string
 	ChangeTicked, TickHint    string
 	ImportHead                string
@@ -178,11 +195,20 @@ type invData struct {
 	ImportShut  bool // shared password, and the business already has items: it cannot import
 	Done        string
 	Error       string
+	BarError    string // about the status change; shown in its bar
+	PriceError  string // about a proposed price; shown in the item's open form
 	Preview     *invPreview
 	// Form values kept after a refused change.
 	Form invForm
 	Edit invForm
+	// may says what the person viewing may do; see May.
+	may func(action string) bool
+	// items are all of the collection's, whatever the view shows.
+	items []inventory.Item
 }
+
+// May reports whether the page offers the action (approutes.go).
+func (d invData) May(action string) bool { return d.may(action) }
 
 // invFilter is the page's view: which collection, group and status.
 type invFilter struct {
@@ -217,10 +243,18 @@ func readInvFilter(q url.Values, statusKey string) invFilter {
 }
 
 func (h *Handler) showInventory(w http.ResponseWriter, r *http.Request) {
+	if !inventoryAllowed(r, "view") {
+		inventoryRefused(w, r)
+		return
+	}
 	acct := accountParam(r.URL.Query().Get("account"))
 	data := h.loadInventory(r, acct, readInvFilter(r.URL.Query(), "status"))
-	data.Done = invDone(langOf(r), r.URL.Query(), data.Collection.Words())
+	data.Done = invDone(langOf(r), r.URL.Query(), data.Collection.Words(), data.items)
 	h.renderPage(w, r, http.StatusOK, "inventory.html", data)
+}
+
+func inventoryRefused(w http.ResponseWriter, r *http.Request) {
+	http.Error(w, tr(langOf(r), "Your role cannot do this."), http.StatusForbidden)
 }
 
 // inEN lower-cases a word in the middle of an English sentence; Thai has no
@@ -232,8 +266,54 @@ func inEN(lang, s string) string {
 	return strings.ToLower(s)
 }
 
+// statusDone names the items that now have a status. The address gives only ids
+// and a count: the codes and the status come from the business's own items, and
+// an id that is not among them, or does not have that status, is left out.
+func statusDone(lang string, q url.Values, w inventory.Words, items []inventory.Item) string {
+	st, err := inventory.ParseStatus(q.Get("to"))
+	if err != nil {
+		return ""
+	}
+	// We name at most maxNamed, so a longer list was not made by us.
+	ids := strings.SplitN(q.Get("items"), ",", maxNamed+1)
+	ids = ids[:min(len(ids), maxNamed)]
+	var codes []string
+	have := 0
+	for _, it := range items {
+		if it.Status != st {
+			continue
+		}
+		have++
+		if len(codes) < maxNamed && slices.Contains(ids, strconv.FormatInt(it.ID, 10)) {
+			codes = append(codes, it.Code)
+		}
+	}
+	if len(codes) == 0 {
+		return ""
+	}
+	names := strings.Join(codes, ", ")
+	n, _ := strconv.Atoi(q.Get("n"))
+	if more := min(n, have) - maxNamed; len(codes) == maxNamed && more > 0 {
+		names = tr(lang, "%s and %d more", names, more)
+	}
+	if len(codes) == 1 {
+		return tr(lang, "%s is now %s. The bot uses it from the next message.", names, w.StatusLabel(st, lang))
+	}
+	return tr(lang, "%s are now %s. The bot uses it from the next message.", names, w.StatusLabel(st, lang))
+}
+
+// priceDone names the item whose price was confirmed, read like statusDone.
+func priceDone(lang string, q url.Values, items []inventory.Item) string {
+	for _, it := range items {
+		if strconv.FormatInt(it.ID, 10) == q.Get("items") {
+			return tr(lang, "%s is now %s. The bot quotes it from the next message.", it.Code, wholeBaht(it.PriceBaht))
+		}
+	}
+	return ""
+}
+
 // invDone is the line shown after a change went through.
-func invDone(lang string, q url.Values, w inventory.Words) string {
+func invDone(lang string, q url.Values, w inventory.Words, items []inventory.Item) string {
 	n, _ := strconv.Atoi(q.Get("n"))
 	count := w.Item.Count(lang)
 	switch q.Get("done") {
@@ -242,13 +322,15 @@ func invDone(lang string, q url.Values, w inventory.Words) string {
 	case "settings":
 		return tr(lang, "Settings saved.")
 	case "status":
-		return tr(lang, "Status changed for %d %s. The bot uses it from the next message.", n, count)
+		return statusDone(lang, q, w, items)
 	case "proposed":
 		return tr(lang, "Price change proposed. Someone else must confirm it; until then the bot quotes the current price.")
 	case "confirmed":
-		return tr(lang, "Price change confirmed. The bot quotes the new price from the next message.")
+		return priceDone(lang, q, items)
 	case "rejected":
 		return tr(lang, "Price change rejected. The price stays as it was.")
+	case "withdrawn":
+		return tr(lang, "Price change withdrawn. The price stays as it was.")
 	case "imported":
 		return tr(lang, "Imported %d %s.", n, count)
 	}
@@ -266,6 +348,7 @@ func pageWords(lang string, c inventory.Collection) invWords {
 		ByStatus:     tr(lang, "%s by status", items),
 		All:          tr(lang, "All %s", lower),
 		NoneYet:      tr(lang, "No %s here yet. Import them from a CSV file below.", lower),
+		NoneClient:   tr(lang, "No %s here yet. The Pronto team adds them.", lower),
 		NoMatch:      tr(lang, "No %s match this filter.", lower),
 		ShowAll:      tr(lang, "Show all %s", lower),
 		ChangeTicked: tr(lang, "Change the ticked %s to", lower),
@@ -352,7 +435,12 @@ func (h *Handler) anyItems(ctx context.Context, acct int64, list []inventory.Col
 func (h *Handler) loadInventory(r *http.Request, acct int64, f invFilter) invData {
 	lang := langOf(r)
 	me := actor(r)
-	data := invData{Enabled: h.Inventory != nil, AccountID: acct, Me: me, SharedPass: me == sharedActor}
+	data := invData{Enabled: h.Inventory != nil, AccountID: acct, Me: me, SharedPass: me == sharedActor,
+		may: func(action string) bool { return inventoryAllowed(r, action) }}
+	unread := tr(lang, "Could not read the inventory. Check the database connection.")
+	if _, ok := clientOf(r); ok {
+		unread = tr(lang, "Something went wrong. Try again in a moment.")
+	}
 	data.Form = invForm{Kind: inventory.KindLand, Unit: "default"}
 	data.Kinds, data.Units = kindOptions(lang, data.Form.Kind), unitOptions(lang, data.Form.Unit, true)
 	data.W = pageWords(lang, data.Collection)
@@ -364,7 +452,7 @@ func (h *Handler) loadInventory(r *http.Request, acct int64, f invFilter) invDat
 	list, err := h.Inventory.Collections(ctx, acct)
 	if err != nil {
 		h.Logger.Error("list inventory collections", "account_id", acct, "error", err)
-		data.Error = tr(lang, "Could not read the inventory. Check the database connection.")
+		data.Error = unread
 		return data
 	}
 	data.Collections = list
@@ -388,16 +476,74 @@ func (h *Handler) loadInventory(r *http.Request, acct int64, f invFilter) invDat
 	items, err := h.Inventory.Items(ctx, acct, c.ID)
 	if err != nil {
 		h.Logger.Error("list inventory items", "account_id", acct, "error", err)
-		data.Error = tr(lang, "Could not read the inventory. Check the database connection.")
+		data.Error = unread
 		return data
 	}
 	pending, err := h.Inventory.Proposals(ctx, acct, inventory.ProposalPending)
 	if err != nil {
 		h.Logger.Error("list price changes", "account_id", acct, "error", err)
-		data.Error = tr(lang, "Could not read the inventory. Check the database connection.")
+		data.Error = unread
 	}
-	h.fillInventory(lang, &data, f, items, pending)
+	rejected, err := h.Inventory.Rejections(ctx, acct, time.Now().Add(-rejectionShown))
+	if err != nil {
+		h.Logger.Error("list rejected prices", "account_id", acct, "error", err)
+		data.Error = unread
+	}
+	data.items = items
+	h.fillInventory(lang, &data, f, items, pending, h.nameFor(ctx, r, acct, items, pending))
+	for i, row := range data.Rows {
+		for _, pr := range rejected {
+			if pr.ItemID == row.ID && row.Waiting == "" {
+				data.Rows[i].Rejected = tr(lang, "Proposed %s was rejected (%s)", wholeBaht(pr.NewPrice), h.dayMonthIn(lang, pr.DecidedAt))
+			}
+		}
+	}
 	return data
+}
+
+// nameFor says how the page writes who changed or proposed something. The team
+// sees what is stored. A client sees the email of a client person only: anyone
+// else, known to us or not, is "Pronto team", so an email of ours never
+// reaches their browser. When we cannot tell, the name is left out. Items
+// loaded by a script name no person.
+func (h *Handler) nameFor(ctx context.Context, r *http.Request, acct int64, items []inventory.Item, pending []inventory.Proposal) func(string) string {
+	imported := tr(langOf(r), "Imported from file")
+	if _, ok := clientOf(r); !ok {
+		return func(name string) string {
+			if name == importActor {
+				return imported
+			}
+			return name
+		}
+	}
+	key := func(name string) string { return strings.ToLower(strings.TrimSpace(name)) }
+	seen := map[string]bool{}
+	for _, it := range items {
+		seen[key(it.UpdatedBy)] = true
+	}
+	for _, pr := range pending {
+		seen[key(pr.ProposedBy)] = true
+	}
+	clients, err := h.People.Store.ClientEmails(ctx, slices.Collect(maps.Keys(seen)))
+	if err != nil {
+		h.Logger.Error("inventory: names not read", "account_id", acct, "error", err)
+		return func(name string) string {
+			if name == importActor {
+				return imported
+			}
+			return ""
+		}
+	}
+	team := tr(langOf(r), "Pronto team")
+	return func(name string) string {
+		if name == importActor {
+			return imported
+		}
+		if name == "" || slices.Contains(clients, key(name)) {
+			return name
+		}
+		return team
+	}
 }
 
 // detailLine joins an item's details for the table: "Facing: North · Year: 2019".
@@ -410,7 +556,7 @@ func detailLine(ds []inventory.Detail) string {
 }
 
 // fillInventory builds the summary, chips, rows and waiting changes.
-func (h *Handler) fillInventory(lang string, data *invData, f invFilter, list []inventory.Item, pending []inventory.Proposal) {
+func (h *Handler) fillInventory(lang string, data *invData, f invFilter, list []inventory.Item, pending []inventory.Proposal, name func(string) string) {
 	acct := data.AccountID
 	words := data.Collection.Words()
 	counts := map[inventory.Status]int{}
@@ -453,10 +599,13 @@ func (h *Handler) fillInventory(lang string, data *invData, f invFilter, list []
 			continue
 		}
 		waiting[pr.ItemID] = pr.NewPrice
-		data.Pending = append(data.Pending, proposalRow{ID: pr.ID, Label: words.Item.Name(lang) + " " + pr.ItemCode,
-			Old: wholeBaht(pr.OldPrice), New: wholeBaht(pr.NewPrice), Change: priceChange(pr.OldPrice, pr.NewPrice), Note: pr.Note,
-			By: pr.ProposedBy, At: h.stampIn(lang, pr.ProposedAt),
-			Mine: strings.EqualFold(strings.TrimSpace(pr.ProposedBy), strings.TrimSpace(data.Me))})
+		row := proposalRow{ID: pr.ID, Label: words.Item.Name(lang) + " " + pr.ItemCode,
+			Old: wholeBaht(pr.OldPrice), New: wholeBaht(pr.NewPrice), Change: priceChange(lang, pr.OldPrice, pr.NewPrice), Note: pr.Note,
+			By: name(pr.ProposedBy), At: h.stampIn(lang, pr.ProposedAt),
+			Mine: strings.EqualFold(strings.TrimSpace(pr.ProposedBy), strings.TrimSpace(data.Me))}
+		row.Decide = data.May("confirm") && !row.Mine && !data.SharedPass
+		row.Warn, row.Big = priceWarning(lang, pr.OldPrice, pr.NewPrice, row.Decide)
+		data.Pending = append(data.Pending, row)
 	}
 	data.Filtered = f.Group != "" || f.Status != ""
 	data.Group, data.View = f.Group, f.Status
@@ -465,7 +614,7 @@ func (h *Handler) fillInventory(lang string, data *invData, f invFilter, list []
 			continue
 		}
 		row := invRow{ID: it.ID, Code: it.Code, Group: it.Group, Details: detailLine(it.Details), Price: wholeBaht(it.PriceBaht),
-			Status: it.Status, StatusLabel: words.StatusLabel(it.Status, lang), ChangedBy: it.UpdatedBy, ChangedAt: h.stampIn(lang, it.UpdatedAt)}
+			Status: it.Status, StatusLabel: words.StatusLabel(it.Status, lang), ChangedBy: name(it.UpdatedBy), ChangedAt: h.stampIn(lang, it.UpdatedAt)}
 		if it.Size > 0 {
 			row.Size = sizeText(it.Size)
 		}
@@ -500,26 +649,50 @@ func sizeText(f float64) string {
 	return b.String()
 }
 
-// priceChange is the difference shown next to a proposal: "+50,000 (+12.8%)".
-func priceChange(old, new int64) string {
-	d := new - old
-	sign := "+"
+// priceChange is the difference shown next to a proposal, in words so that a
+// minus sign cannot be missed: "Down ฿90,000 (3.0%)".
+func priceChange(lang string, old, new int64) string {
+	d, way := new-old, tr(lang, "Up")
 	if d < 0 {
-		sign = "-"
-		d = -d
+		d, way = -d, tr(lang, "Down")
 	}
-	s := sign + wholeBaht(d)
+	s := way + " " + wholeBaht(d)
 	if old > 0 {
-		s += " (" + sign + strconv.FormatFloat(float64(d)*100/float64(old), 'f', 1, 64) + "%)"
+		s += " (" + strconv.FormatFloat(float64(d)*100/float64(old), 'f', 1, 64) + "%)"
 	}
 	return s
+}
+
+// priceWarning is the line for a big price change, "" and false for any other.
+// decides says the reader can confirm it.
+func priceWarning(lang string, old, new int64, decides bool) (string, bool) {
+	percent, up, big := inventory.PriceMove(old, new)
+	switch {
+	case !big:
+		return "", false
+	case old == 0 && decides:
+		return tr(lang, "The current price is ฿0. Check the new price before you confirm."), true
+	case old == 0:
+		return tr(lang, "The current price is ฿0. Check the new price."), true
+	case up && decides:
+		return tr(lang, "The new price is %d%% higher. Check the zeros before you confirm.", percent), true
+	case up:
+		return tr(lang, "The new price is %d%% higher. Check the zeros.", percent), true
+	case decides:
+		return tr(lang, "The new price is %d%% lower. Check the zeros before you confirm.", percent), true
+	}
+	return tr(lang, "The new price is %d%% lower. Check the zeros.", percent), true
 }
 
 // submitInventory handles every change on the page; the account and
 // collection come from the form, and the store refuses another business's rows.
 func (h *Handler) submitInventory(w http.ResponseWriter, r *http.Request) {
 	if h.Inventory == nil {
-		http.Error(w, "inventory disabled: set DATABASE_URL", http.StatusServiceUnavailable)
+		msg := "inventory disabled: set DATABASE_URL"
+		if _, ok := clientOf(r); ok { // a client is not told how we are set up
+			msg = tr(langOf(r), "Something went wrong. Try again in a moment.")
+		}
+		http.Error(w, msg, http.StatusServiceUnavailable)
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxInvForm)
@@ -529,6 +702,10 @@ func (h *Handler) submitInventory(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.MultipartForm != nil {
 		defer func() { _ = r.MultipartForm.RemoveAll() }()
+	}
+	if !inventoryAllowed(r, r.FormValue("action")) {
+		inventoryRefused(w, r)
+		return
 	}
 	acct, err := strconv.ParseInt(strings.TrimSpace(r.FormValue("account")), 10, 64)
 	if err != nil || acct < 1 {
@@ -548,7 +725,7 @@ func (h *Handler) submitInventory(w http.ResponseWriter, r *http.Request) {
 		h.invSetStatus(w, r, acct, f)
 	case "propose":
 		h.invPropose(w, r, acct, f)
-	case "confirm", "reject":
+	case "confirm", "reject", "withdraw":
 		h.invDecide(w, r, acct, f)
 	case "preview":
 		h.invPreview(w, r, acct, f)
@@ -567,12 +744,14 @@ func parseInvForm(r *http.Request) error {
 	return r.ParseForm()
 }
 
-func (h *Handler) invDoneRedirect(w http.ResponseWriter, r *http.Request, acct int64, f invFilter, done string, n int) {
-	u := f.url(acct) + "&done=" + done
-	if n > 0 {
-		u += "&n=" + strconv.Itoa(n)
+// invDoneRedirect opens the page again after a change. more are extra address
+// values in pairs; they hold ids and counts only (see statusDone).
+func (h *Handler) invDoneRedirect(w http.ResponseWriter, r *http.Request, acct int64, f invFilter, done string, more ...string) {
+	q := url.Values{"done": {done}}
+	for i := 0; i+1 < len(more); i += 2 {
+		q.Set(more[i], more[i+1])
 	}
-	http.Redirect(w, r, u, http.StatusSeeOther)
+	http.Redirect(w, r, f.url(acct)+"&"+q.Encode(), http.StatusSeeOther)
 }
 
 // invFailed shows the page again with the error and the typed values.
@@ -615,7 +794,7 @@ func (h *Handler) invAddCollection(w http.ResponseWriter, r *http.Request, acct 
 		return
 	}
 	h.record(r, acct, "inventory collection added", c.Name+" ("+string(c.Kind)+")", nil)
-	h.invDoneRedirect(w, r, acct, invFilter{Collection: c.ID}, "collection", 0)
+	h.invDoneRedirect(w, r, acct, invFilter{Collection: c.ID}, "collection")
 }
 
 func (h *Handler) invEditCollection(w http.ResponseWriter, r *http.Request, acct int64, f invFilter) {
@@ -632,7 +811,7 @@ func (h *Handler) invEditCollection(w http.ResponseWriter, r *http.Request, acct
 		return
 	}
 	h.record(r, acct, "inventory collection changed", c.Name+" ("+string(c.Kind)+")", nil)
-	h.invDoneRedirect(w, r, acct, invFilter{Collection: c.ID}, "settings", 0)
+	h.invDoneRedirect(w, r, acct, invFilter{Collection: c.ID}, "settings")
 }
 
 // itemIDs reads the ticked item ids; ok is false for a malformed id.
@@ -664,28 +843,50 @@ func (h *Handler) formWords(r *http.Request, acct int64, f invFilter) inventory.
 func (h *Handler) invSetStatus(w http.ResponseWriter, r *http.Request, acct int64, f invFilter) {
 	lang := langOf(r)
 	words := h.formWords(r, acct, f)
-	st, err := inventory.ParseStatus(r.FormValue("status"))
-	if err != nil {
-		h.invFailed(w, r, f, tr(lang, "Choose the new status."), nil)
-		return
-	}
 	ids, ok := itemIDs(r.Form["item"])
 	if !ok {
 		http.Error(w, "item must be a positive number", http.StatusBadRequest)
 		return
 	}
+	st, err := inventory.ParseStatus(r.FormValue("status"))
+	// A refusal is said in the bar, next to the button that was pressed, with
+	// the choice and the ticks kept.
+	refuse := func(msg string) {
+		h.invFailed(w, r, f, msg, func(d *invData) {
+			if len(d.Rows) == 0 {
+				return // no bar on the page: the message stays at the top
+			}
+			d.Error, d.BarError = "", msg
+			for i := range d.Statuses {
+				d.Statuses[i].Selected = d.Statuses[i].Value == string(st)
+			}
+			for i := range d.Rows {
+				d.Rows[i].Picked = slices.Contains(ids, d.Rows[i].ID)
+			}
+		})
+	}
+	if err != nil {
+		refuse(tr(lang, "Choose the new status."))
+		return
+	}
 	if len(ids) == 0 {
-		h.invFailed(w, r, f, tr(lang, "Tick at least one %s first.", inEN(lang, words.Item.Name(lang))), nil)
+		refuse(tr(lang, "Tick at least one %s first.", inEN(lang, words.Item.Name(lang))))
 		return
 	}
 	n, err := h.Inventory.SetStatus(r.Context(), acct, ids, st, actor(r))
 	if err != nil {
 		h.Logger.Warn("set item status failed", "account_id", acct, "error", err)
-		h.invFailed(w, r, f, invError(lang, words, err), nil)
+		refuse(invError(lang, words, err))
 		return
 	}
 	h.record(r, acct, "inventory status changed", strconv.Itoa(n)+" items → "+string(st), nil)
-	h.invDoneRedirect(w, r, acct, f, "status", n)
+	slices.Sort(ids)
+	ids = slices.Compact(ids)
+	var named []string
+	for _, id := range ids[:min(len(ids), maxNamed)] {
+		named = append(named, strconv.FormatInt(id, 10))
+	}
+	h.invDoneRedirect(w, r, acct, f, "status", "to", string(st), "items", strings.Join(named, ","), "n", strconv.Itoa(len(ids)))
 }
 
 func (h *Handler) invPropose(w http.ResponseWriter, r *http.Request, acct int64, f invFilter) {
@@ -705,7 +906,9 @@ func (h *Handler) invPropose(w http.ResponseWriter, r *http.Request, acct int64,
 	}
 	keep := func(d *invData) {
 		for i := range d.Rows {
-			if d.Rows[i].ID == id {
+			// A row without a form (a price is waiting) leaves the message at the top.
+			if d.Rows[i].ID == id && d.Rows[i].Waiting == "" {
+				d.Error, d.PriceError = "", d.Error
 				d.Rows[i].Open, d.Rows[i].PriceText, d.Rows[i].NoteText = true, rawPrice, note
 			}
 		}
@@ -722,7 +925,7 @@ func (h *Handler) invPropose(w http.ResponseWriter, r *http.Request, acct int64,
 		return
 	}
 	h.record(r, acct, "inventory price proposed", "item "+pr.ItemCode, nil)
-	h.invDoneRedirect(w, r, acct, f, "proposed", 0)
+	h.invDoneRedirect(w, r, acct, f, "proposed")
 }
 
 func (h *Handler) invDecide(w http.ResponseWriter, r *http.Request, acct int64, f invFilter) {
@@ -732,24 +935,33 @@ func (h *Handler) invDecide(w http.ResponseWriter, r *http.Request, acct int64, 
 		return
 	}
 	action := r.FormValue("action")
-	if action == "confirm" && actor(r) == sharedActor {
+	if action != "reject" && actor(r) == sharedActor {
 		// The shared password names no person, so it cannot be the second
 		// person: someone could propose with their email and confirm with it.
+		// Nor can it be the person who proposed.
 		h.invFailed(w, r, f, tr(langOf(r), "Price changes need someone signed in with their own email, not the shared admin password."), nil)
 		return
 	}
-	if action == "confirm" {
-		err = h.Inventory.Confirm(r.Context(), acct, id, actor(r))
-	} else {
-		err = h.Inventory.Reject(r.Context(), acct, id, actor(r))
+	var done string
+	var more []string
+	switch action {
+	case "confirm":
+		done = "confirmed"
+		var pr inventory.Proposal
+		pr, err = h.Inventory.Confirm(r.Context(), acct, id, actor(r), r.FormValue("checked") == "1")
+		more = []string{"items", strconv.FormatInt(pr.ItemID, 10)}
+	case "withdraw":
+		done, err = "withdrawn", h.Inventory.Withdraw(r.Context(), acct, id, actor(r))
+	default:
+		done, err = "rejected", h.Inventory.Reject(r.Context(), acct, id, actor(r))
 	}
 	if err != nil {
 		h.Logger.Warn("decide price failed", "account_id", acct, "action", action, "error", err)
 		h.invFailed(w, r, f, invError(langOf(r), h.formWords(r, acct, f), err), nil)
 		return
 	}
-	h.record(r, acct, "inventory price "+action+"ed", "proposal "+strconv.FormatInt(id, 10), nil)
-	h.invDoneRedirect(w, r, acct, f, action+"ed", 0)
+	h.record(r, acct, "inventory price "+done, "proposal "+strconv.FormatInt(id, 10), nil)
+	h.invDoneRedirect(w, r, acct, f, done, more...)
 }
 
 // invUpload reads the CSV from the file field (preview) or the carried text
@@ -853,7 +1065,7 @@ func (h *Handler) invImport(w http.ResponseWriter, r *http.Request, acct int64, 
 		return
 	}
 	h.record(r, acct, "inventory imported", strconv.Itoa(res.Added)+" added, "+strconv.Itoa(res.Existing)+" already there", nil)
-	h.invDoneRedirect(w, r, acct, invFilter{Collection: f.Collection}, "imported", res.Added)
+	h.invDoneRedirect(w, r, acct, invFilter{Collection: f.Collection}, "imported", "n", strconv.Itoa(res.Added))
 }
 
 // shortName keeps a file name for the page: no folders, at most 80 runes.
@@ -907,6 +1119,24 @@ func missingColumns(lang string, w inventory.Words, cols []string) string {
 	return strings.Join(names, ", ")
 }
 
+// fieldName is what the page calls a field the store refused; "" for one
+// nobody fills in here.
+func fieldName(lang string, f inventory.Field) string {
+	switch f {
+	case inventory.FieldName:
+		return tr(lang, "Name")
+	case inventory.FieldLocation:
+		return tr(lang, "Location")
+	case inventory.FieldItemLabel:
+		return tr(lang, "Your word for one item")
+	case inventory.FieldGroupLabel:
+		return tr(lang, "Your word for a group")
+	case inventory.FieldNote:
+		return tr(lang, "Reason")
+	}
+	return ""
+}
+
 // invError is a message the person can act on.
 func invError(lang string, w inventory.Words, err error) string {
 	item := inEN(lang, w.Item.Name(lang))
@@ -925,11 +1155,21 @@ func invError(lang string, w inventory.Words, err error) string {
 	case errors.Is(err, inventory.ErrCSVBroken):
 		return tr(lang, "The file could not be read as CSV. Save it again as CSV and try once more.")
 	case errors.Is(err, inventory.ErrNoPerson):
-		return tr(lang, "Adding %s once the business has items needs someone signed in with their own email (Cloudflare Access), not the shared admin password. Only the very first import may use it.", inEN(lang, w.Item.Plural(lang)))
+		return tr(lang, "Adding %s once the business has items needs someone signed in with their own email, not the shared admin password. Only the very first import may use it.", inEN(lang, w.Item.Plural(lang)))
 	case errors.Is(err, inventory.ErrOwnProposal):
 		return tr(lang, "You proposed this price change, so someone else must confirm it.")
+	case errors.Is(err, inventory.ErrNotYours):
+		return tr(lang, "Only the person who proposed this price change can withdraw it.")
 	case errors.Is(err, inventory.ErrOpenProposal):
-		return tr(lang, "This %s already has a price change waiting. Confirm or reject it first.", item)
+		return tr(lang, "This %s already has a price change waiting. It must be decided or withdrawn first.", item)
+	case errors.Is(err, inventory.ErrCheckPrice):
+		return tr(lang, "Nothing changed yet: the new price is %d%% or more away from the current one. Check the zeros, tick “I checked the price”, then confirm.", inventory.BigChangePercent)
+	case errors.Is(err, inventory.ErrSamePrice):
+		return tr(lang, "The new price is the same as the current one. Enter a different price.")
+	case errors.Is(err, inventory.ErrUnitLocked):
+		return tr(lang, "The size unit can change only before any items are added.")
+	case errors.Is(err, inventory.ErrFull):
+		return tr(lang, "That is too many: one list can have at most %d items.", inventory.MaxItems)
 	case errors.Is(err, inventory.ErrStale):
 		return tr(lang, "The price changed after this proposal was made, so it was closed. Propose again if it is still needed.")
 	case errors.Is(err, inventory.ErrDecided):
@@ -939,12 +1179,17 @@ func invError(lang string, w inventory.Words, err error) string {
 	case errors.Is(err, inventory.ErrNotFound):
 		return tr(lang, "That no longer exists. Reload the page.")
 	case errors.Is(err, inventory.ErrInvalid):
-		why := strings.TrimPrefix(err.Error(), inventory.ErrInvalid.Error()+": ")
-		if why == err.Error() || strings.ContainsAny(why, "\n") {
-			// A database refusal: its text names tables and constraints.
-			return tr(lang, "Some values are not valid. Check them and try again.")
+		var le *inventory.LengthError
+		if errors.As(err, &le) {
+			if name := fieldName(lang, le.Field); name != "" {
+				if le.Min == 0 {
+					return tr(lang, "%s: at most %d characters.", name, le.Max)
+				}
+				return tr(lang, "%s: write %d to %d characters.", name, le.Min, le.Max)
+			}
 		}
-		return tr(lang, "Some values are not valid: %s.", why)
+		// The store's own words are English and may name tables: not shown.
+		return tr(lang, "Some values are not valid. Check them and try again.")
 	}
 	return tr(lang, "Could not save the change. Try again.")
 }

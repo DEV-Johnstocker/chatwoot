@@ -62,6 +62,11 @@ var RequiredTables = []string{
 	"bot_images_removed",
 	"team_members",
 	"web_sources",
+	"pronto_users",
+	"pronto_user_accounts",
+	"pronto_sessions",
+	"pronto_links",
+	"pronto_backup_codes",
 }
 
 // Report is the outcome of one restore check. It holds counts, never content.

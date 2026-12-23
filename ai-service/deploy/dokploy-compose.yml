@@ -96,7 +96,8 @@ services:
     build: ..
     restart: unless-stopped
     depends_on: [rails]
-    expose: ['8080']
+    # 8090 is the client address; no port of it is published.
+    expose: ['8080', '8090']
     # Loopback only, for /admin over an SSH tunnel:
     #   ssh -N -L 8081:127.0.0.1:18080 llmopshostinger  →  http://localhost:8081/admin
     # Traefik exposes only /webhooks/chatwoot publicly.
@@ -119,6 +120,22 @@ services:
       CHATWOOT_BOT_TOKEN: ${CHATWOOT_BOT_TOKEN:-}
       CHATWOOT_WEBHOOK_SECRET: ${CHATWOOT_WEBHOOK_SECRET:-}
       ADMIN_PASSWORD: ${AI_ADMIN_PASSWORD:-}
+      # Each person's own sign-in (deploy/README.md, "Sign-in"). Off until
+      # PRONTO_SECRET_KEY is set; losing or changing it means everybody sets up
+      # their one-time code again. APP_* is the address clients use: a tunnel
+      # hostname of its own, without an Access application, to port 8090.
+      PRONTO_SECRET_KEY: ${PRONTO_SECRET_KEY:-}
+      APP_LISTEN_ADDR: ${APP_LISTEN_ADDR:-}
+      APP_PUBLIC_URL: ${APP_PUBLIC_URL:-}
+      ADMIN_PUBLIC_URL: ${ADMIN_PUBLIC_URL:-}
+      # Invitations and password resets; read only with sign-in on. The SMTP_*
+      # values are the ones Chatwoot above uses, and so is the sender unless
+      # MAIL_FROM is set.
+      SMTP_ADDRESS: ${SMTP_ADDRESS:-}
+      SMTP_PORT: ${SMTP_PORT:-}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      MAIL_FROM: ${MAIL_FROM:-${MAILER_SENDER_EMAIL:-}}
       DATABASE_URL: ${AI_DATABASE_URL:-}
       # MCP for AI apps (#60): their edits wait on /admin/approvals. /mcp has no
       # public route (only /admin and the webhook are routed), so this exposes
@@ -195,7 +212,7 @@ services:
       REPLY_LIMIT_WINDOW: ${REPLY_LIMIT_WINDOW:-1h}
 
   # /admin from a browser: Cloudflare Tunnel → https://ai-admin.johnstockeraistudio.com,
-  # behind a Cloudflare Access app (owner emails only). The tunnel's ingress rules
+  # behind a Cloudflare Access app (owners, and invited Pronto team people). The tunnel's ingress rules
   # live in Cloudflare and forward only ^/admin to ai-service:8080; every other path
   # gets 404. The connection is outbound, so no port opens on the VPS, and ai-service's
   # Basic Auth (ADMIN_PASSWORD) still applies behind Access.

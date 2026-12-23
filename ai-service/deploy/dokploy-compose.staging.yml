@@ -139,7 +139,8 @@ services:
         condition: service_healthy
       stg-rails:
         condition: service_started
-    expose: ['8080']
+    # 8090 is the client address; no port of it is published.
+    expose: ['8080', '8090']
     # Loopback only (production uses 18080): /admin over an SSH tunnel.
     ports: ['127.0.0.1:18081:8080']
     volumes:
@@ -162,6 +163,22 @@ services:
       CHATWOOT_BOT_TOKEN: ${CHATWOOT_BOT_TOKEN:?set in Dokploy}
       CHATWOOT_WEBHOOK_SECRET: ${CHATWOOT_WEBHOOK_SECRET:?set in Dokploy}
       ADMIN_PASSWORD: ${AI_ADMIN_PASSWORD:?set in Dokploy}
+      # Each person's own sign-in (deploy/README.md, "Sign-in"). Off until
+      # PRONTO_SECRET_KEY is set; losing or changing it means everybody sets up
+      # their one-time code again. APP_* is the address clients use: a tunnel
+      # hostname of its own, without an Access application, to port 8090.
+      PRONTO_SECRET_KEY: ${PRONTO_SECRET_KEY:-}
+      APP_LISTEN_ADDR: ${APP_LISTEN_ADDR:-}
+      APP_PUBLIC_URL: ${APP_PUBLIC_URL:-}
+      ADMIN_PUBLIC_URL: ${ADMIN_PUBLIC_URL:-}
+      # Invitations and password resets; read only with sign-in on. The SMTP_*
+      # values are the ones Chatwoot above uses, and so is the sender unless
+      # MAIL_FROM is set.
+      SMTP_ADDRESS: ${SMTP_ADDRESS:-}
+      SMTP_PORT: ${SMTP_PORT:-}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      MAIL_FROM: ${MAIL_FROM:-${MAILER_SENDER_EMAIL:-}}
       DATABASE_URL: postgres://ai_service:${AI_DB_PASSWORD:?set in Dokploy}@stg-postgres:5432/ai_service?sslmode=disable
       # MCP for AI apps (#60): their edits wait on /admin/approvals. /mcp has no
       # public route (only /admin and the webhook are routed), so this exposes

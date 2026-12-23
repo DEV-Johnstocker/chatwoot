@@ -18,8 +18,8 @@ never picks up develop commits nobody approved.
 | `rails` | always | Chatwoot `v4.19.1`; runs `db:chatwoot_prepare` then Puma. Healthy when `/api` answers |
 | `sidekiq` | always | Starts after `rails` is healthy, so jobs never meet an unmigrated schema |
 | `redis` | always | Password in a private config file; append-only |
-| `ai-service` | `ai` | Built from `ai-service/`; VPS loopback `127.0.0.1:18080` for `/admin` over SSH |
-| `cloudflared` | `admin` | Cloudflare Tunnel for `https://ai-admin.johnstockeraistudio.com`; ingress forwards only `^/admin` |
+| `ai-service` | `ai` | Built from `ai-service/`; VPS loopback `127.0.0.1:18080` for `/admin` over SSH. With sign-in on, port 8090 (not published) is the client address |
+| `cloudflared` | `admin` | Cloudflare Tunnel for `https://ai-admin.johnstockeraistudio.com`; ingress forwards only `^/admin`. With sign-in on, also the client hostname (see "Sign-in") |
 
 Production sets `COMPOSE_PROFILES=ai,admin`. There is no Postgres service:
 both apps use Supabase.
@@ -87,11 +87,120 @@ a chat.
   bot serves. Chatwoot stores a label the bot adds either way, but shows it
   on the chat and in filters only once the label exists there.
 - Tunnel: `CF_TUNNEL_TOKEN`.
+- Sign-in (all optional, see "Sign-in"): `PRONTO_SECRET_KEY`,
+  `APP_LISTEN_ADDR`, `APP_PUBLIC_URL`, `ADMIN_PUBLIC_URL`, `MAIL_FROM`. It
+  sends mail with Chatwoot's `SMTP_*` values above, from
+  `MAILER_SENDER_EMAIL` when `MAIL_FROM` is empty.
 - GitHub Actions secrets (not Dokploy) for the nightly answer smoke check:
   `SMOKE_LLM_BASE_URL`, `SMOKE_LLM_API_KEY`, `SMOKE_LLM_MODEL`,
   `SMOKE_EMBED_BASE_URL`, `SMOKE_EMBED_API_KEY`, `SMOKE_EMBED_MODEL`. Use a
   separate, spend-limited key; it never touches production.
 - Compose: `COMPOSE_PROFILES=ai,admin`, `COMPOSE_BAKE=false`.
+
+## Sign-in
+
+Each person's own sign-in is off until `PRONTO_SECRET_KEY` is set. Do the
+steps in this order, on STAGING first and then on PRODUCTION, naming the
+environment at each one. `example.com` stands for the real hostnames.
+
+1. **Release schema v30 with sign-in off.** Set none of the sign-in variables
+   yet. STAGING releases when `develop` deploys; after that deploy check that
+   the five tables below and the `vector` extension exist. PRODUCTION: release by hand
+   ("Release a change by hand": the promote refuses schema changes), taking the
+   backup first and rebuilding `restore-check`; `Migrate` applies v30 when the
+   new version starts. Then check that `pronto_users`, `pronto_user_accounts`,
+   `pronto_sessions`, `pronto_links` and `pronto_backup_codes` and the
+   `vector` extension exist, and that `/admin` is as before.
+2. **Tunnel hostname (owner).** Cloudflare Zero Trust → the environment's
+   tunnel → *Public hostnames* → add the client hostname, path
+   `^/(admin.*)?$`, service `http://ai-service:8090` (STAGING:
+   `http://stg-ai-service:8090`). **Do not add an Access application for it**,
+   and check that no wildcard one covers it: clients cannot pass Access. The
+   existing `/admin` hostname keeps its Access application and port 8080. The
+   new hostname answers an error until step 4.
+3. **Variables, all in one single save (owner).** Run
+   `openssl rand -base64 32`, keep the output in a password manager, and enter
+   these in the app's Dokploy environment, saving once:
+   - `PRONTO_SECRET_KEY`: that output. Never in git or a chat. STAGING and
+     PRODUCTION get different keys. Losing or changing it means everybody sets
+     up their one-time code again (see "Getting back in").
+   - `APP_LISTEN_ADDR=:8090`
+   - `APP_PUBLIC_URL=https://app.example.com` (the client hostname)
+   - `ADMIN_PUBLIC_URL=https://team.example.com` (the existing `/admin`
+     hostname)
+
+   **Never save `PRONTO_SECRET_KEY` or `APP_LISTEN_ADDR` alone:** either one
+   without the rest stops ai-service at start, so the bot stops too, and a
+   deploy can come at any time (STAGING deploys itself after a green push to
+   `develop`). The log line names the variable at fault.
+
+   Mail needs nothing new where Chatwoot's `SMTP_*` and `MAILER_SENDER_EMAIL`
+   are set; set `MAIL_FROM` only for another sender. With `SMTP_ADDRESS` empty,
+   as on STAGING by default, invitation links are shown to the inviter.
+   Before saving, check that `MAILER_SENDER_EMAIL` is a valid address such as
+   `"Pronto <no-reply@example.com>"`, and that the SMTP username and password
+   are not set without `SMTP_ADDRESS`, since either stops the start once the
+   key is set.
+4. **Redeploy and check.** `https://app.example.com/admin/signin` answers 200
+   without an Access prompt, `/healthz` and `/admin/team` there answer 404, and
+   the `/admin` hostname still asks for Access.
+5. **Let team people through Access (owner), before inviting them.** The
+   `/admin` hostname admits only the emails its Access *Allow* policy names, so
+   a Pronto team person whose email is not in it cannot open their link. Add
+   the email to that policy, and remove it again after you disable the person.
+   (On STAGING that one Access application also covers the Chatwoot hostname.)
+   Passing Access does not sign anybody in to ai-service: they still meet the
+   personal sign-in page. The one exception is an owner shortcut, where
+   `CF_ACCESS_ADMIN_AUD` and `ADMIN_EMAILS` are configured; the compose files
+   do not pass them.
+6. **First Pronto team person, straight away.** Open `/admin?basic=1` on the
+   `/admin` hostname (or over the SSH tunnel) and give the shared password.
+   Do this in a private window and close it afterwards: a browser keeps
+   sending the shared password, and later work would be recorded as "admin
+   password".
+   Then *Team* → invite yourself as *Pronto team*, open the link, set your
+   password, sign in and set up the one-time code. Until this is done, whoever
+   holds the shared password can do it. Wrong address: disable it on *Team* and
+   invite the right one.
+7. **Everybody else.** Sign in as that person, then invite them. The shared
+   password gets a refusal. Clients need no Access step. Invite a **second
+   Pronto team person** straight away: the only team person cannot be disabled
+   and, with mail off, cannot get a new password.
+
+**Switch it off:** remove `PRONTO_SECRET_KEY` **and** `APP_LISTEN_ADDR` in one
+save (the listener without the key stops the start), redeploy, and `/admin` is
+as before. Remove the client hostname from the tunnel, and from the Access
+policy any email added for a team person. The tables stay, so setting the same
+key again brings every sign-in back.
+
+**Getting back in.**
+
+- *Forgotten password, mail on:* "Forgot your password?" on the sign-in page.
+- *Forgotten password, mail off:* on *Team*, **Disable** the person, then
+  invite them again. This drops their other businesses, so invite them to each
+  one again. It does not work for the only Pronto team person (see step 7).
+- *`PRONTO_SECRET_KEY` lost or changed:* codes from the authenticator apps
+  stop working with an error. Backup codes still work. On *Team*, use **Reset
+  code** for each person; if nobody can sign in, do it with the shared
+  password (in a private window, as in step 6).
+
+**After restoring a real backup**, sessions and links that were ended or used
+since the backup work again. End them all:
+
+```sql
+DELETE FROM pronto_sessions;
+UPDATE pronto_links SET used_at = now() WHERE used_at IS NULL;
+```
+
+People disabled since the backup are enabled again too: check who was disabled
+since (your own records and the history of the old database, if it can still
+be read) and disable them again on *Team*.
+
+**Client addresses.** The per-address try limits read `CF-Connecting-IP`, and
+only from a private or loopback peer, which the tunnel connector is; Cloudflare
+sets that header itself on the requests it forwards. Never publish port 8090 or
+give it a Dokploy domain. Another container on the same Docker network could
+send its own header; the limits across all addresses still hold.
 
 ## Staging
 
@@ -100,14 +209,16 @@ A second Dokploy app on the same VPS runs `deploy/dokploy-compose.staging.yml`
 Postgres 17 + pgvector container instead of Supabase, memory and CPU caps
 (about 2.3 GB in total; about 1 GB in use when idle), services named `stg-*`,
 and no public route: one Cloudflare Tunnel serves both hostnames behind
-Cloudflare Access. **Never add a Dokploy domain to the staging app**, and keep
+Cloudflare Access, plus, with sign-in on, a client hostname without Access.
+**Never add a Dokploy domain to the staging app**, and keep
 its *Isolated Deployment* on, so staging never shares a network with
 production.
 
 | Hostname | Goes to | Access |
 |---|---|---|
 | `pronto-staging.johnstockeraistudio.com` | `stg-rails:3000`, except `/webhooks/chatwoot` → `stg-ai-service:8080` | owner emails; `/webhooks/chatwoot` bypasses Access (HMAC-signed), added only after the real webhook secret is set |
-| `ai-admin-staging.johnstockeraistudio.com` | `stg-ai-service:8080`, only `^/admin` | owner emails |
+| `ai-admin-staging.johnstockeraistudio.com` | `stg-ai-service:8080`, only `^/admin` | owner emails, and invited Pronto team people |
+| `app-staging.example.com` (the client hostname, see "Sign-in") | `stg-ai-service:8090`, only `^/(admin.*)?$` | **none**: clients sign in themselves |
 
 The old staging host `chat-staging.johnstockeraistudio.com` redirects (308)
 to `pronto-staging` through the same Cloudflare redirect rule set.

@@ -77,6 +77,10 @@ It keeps every rule from part 1:
   - A change is proposed for one item. While it is open, the item has one
     open proposal at most.
   - The proposer cannot confirm their own proposal.
+  - A change of 30% or more, up or down (`BigChangePercent`), is confirmed
+    only with the "I checked the price" tick. `Confirm` measures it from the
+    locked price inside its transaction and refuses with `ErrCheckPrice`
+    before writing anything. From a price of 0, every change counts as big.
   - A proposal goes stale if the item's price moved after it was made.
   - No delete cascades.
 - **New in part 2:**
@@ -123,6 +127,12 @@ It keeps every rule from part 1:
   - The shared admin password can change status, reject a price change, and
     make a business's very first import. Any later import needs a named
     person (owner decision 2026-12-11).
+  - The person who proposed a price can withdraw it while it waits, client
+    staff included. This is an action of its own: the store checks the person
+    (`ErrNotYours`), and the shared admin password cannot use it. It is stored
+    as "rejected", decided by the person who proposed it.
+- **Names:** on the client address, anyone who is not a client person is shown
+  as "Pronto team"; `/admin` shows the email.
 - Uploads are refused when they are over 576 KB, sent from another site, or
   sent without signing in.
 

@@ -1,9 +1,17 @@
 {{define "head"}}
+{{template "head-meta"}}
+<script src="/admin/static/admin.js" defer></script>
+{{template "head-style"}}
+{{end}}
+
+{{define "head-meta"}}
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <link rel="icon" type="image/svg+xml" href="{{favicon}}">
-<script src="/admin/static/admin.js" defer></script>
+{{end}}
+
+{{define "head-style"}}
 <style>
   :root {
     color-scheme: light dark;
@@ -235,6 +243,9 @@
   label.check input { width: 22px; height: 22px; min-height: 0; margin: 2px 0 0; flex: none; accent-color: var(--accent); }
   label.check strong { display: block; }
   .visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  /* The way past the menu, seen when the keyboard reaches it. */
+  .skip { position: fixed; top: 8px; left: 8px; z-index: 10; padding: 10px 16px; border-radius: 8px; background: var(--accent); color: var(--accent-text); font-weight: 600; }
+  .skip:not(:focus) { width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
   h2 { font-weight: 650; }
   @media (max-width: 640px) {
     .grid2 { grid-template-columns: 1fr; }
@@ -264,11 +275,15 @@
   details.menu[open] > summary::before { content: "✕"; content: "✕" / ""; }
   .menu-panel { position: absolute; left: 0; right: 0; top: 100%; background: var(--card); border-bottom: 1px solid var(--border);
     padding: 8px 12px 16px; border-bottom-color: var(--field-border); box-shadow: 0 16px 32px rgb(0 0 0 / .45); max-height: calc(100vh - 56px); overflow-y: auto; }
-  .menu-panel form.theme { margin: 16px 12px 0; }
+  .menu-panel form.theme, .menu-panel form.who { margin: 16px 12px 0; }
   @media (max-width: 480px) {
     .actions, .card-foot { flex-direction: column; align-items: stretch; }
     .actions > *, .card-foot > *, .row button, .row a.btn { width: 100%; }
   }
+  /* Who is signed in, above the theme switch. */
+  form.who { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin: 24px 12px 0; }
+  .who-name { font-weight: 600; font-size: .9rem; min-width: 0; overflow-wrap: anywhere; }
+  .menu-panel form.who button { min-height: 44px; }
   /* Theme switch: a small segmented control under the menu */
   form.theme { margin: 24px 12px 0; }
   form.theme + form.theme { margin-top: 14px; }
@@ -287,6 +302,15 @@
   .seg a:last-child { border-radius: 0 7px 7px 0; }
   .seg a + a { border-left: 1px solid var(--border); }
   .seg a[aria-current="true"] { background: var(--accent); color: var(--accent-text); }
+  /* High contrast drops our backgrounds, which are all that marks the chosen one. */
+  @media (forced-colors: active) {
+    .seg [aria-pressed="true"], .seg [aria-current="true"], .stats a[aria-current="true"], nav a[aria-current="page"] {
+      forced-color-adjust: none; background: Highlight !important; color: HighlightText !important; border-color: Highlight; }
+    :is(.stats a[aria-current="true"], nav a[aria-current="page"]) * { color: inherit !important; }
+  }
+  /* A client's staff work on phones: every target is at least 44 px. */
+  .client .seg button, .client .seg a, .client .sidebar nav a, .client button.small, .client details.menu > summary { min-height: 44px; }
+  .client .seg button, .client .seg a { min-width: 44px; }
   .seg a:focus-visible { outline-offset: 2px; position: relative; z-index: 1; }
   .stats { list-style: none; margin: 16px 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 136px), 1fr)); gap: 8px; }
   .stats a { display: flex; flex-direction: column; gap: 2px; height: 100%; min-height: 44px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 8px; color: var(--text); text-decoration: none; }
@@ -433,7 +457,7 @@
   .bubble { max-width: min(80%, 60ch); padding: 10px 14px; border-radius: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
   .bubble.user { align-self: flex-end; background: var(--accent); color: var(--accent-text); border-bottom-right-radius: 4px; }
   .bubble.assistant { align-self: flex-start; background: var(--bg); border: 1px solid var(--border); border-bottom-left-radius: 4px; }
-  .who { display: block; font-size: .75rem; font-weight: 600; opacity: .8; margin-bottom: 2px; }
+  .bubble .who { display: block; font-size: .75rem; font-weight: 600; opacity: .8; margin-bottom: 2px; }
   form[aria-busy="true"] button[type=submit]:disabled { opacity: .7; cursor: progress; }
   form[aria-busy="true"] textarea { cursor: progress; }
   .bubble.typing { color: var(--muted); display: flex; gap: 8px; align-items: center; }
@@ -479,15 +503,15 @@
 
 {{define "account-picker"}}
 <div class="acct-pick">
-  <p class="acct-one"><span>{{T "Account"}}</span> <strong>{{range accounts .Current}}{{if .Selected}}{{.Label}}{{end}}{{end}}</strong></p>
+  <p class="acct-one"><span>{{if .Business}}{{T "Business"}}{{else}}{{T "Account"}}{{end}}</span> <strong>{{range accounts .Current}}{{if .Selected}}{{th .Label}}{{end}}{{end}}</strong></p>
 </div>
 {{end}}
 
 {{define "acct-switch"}}
 <form class="acct-switch" method="get" action="{{navSwitchAction .page}}">
-  <label for="acct-sel-{{.id}}">{{T "Account"}}</label>
+  <label for="acct-sel-{{.id}}">{{if or client (eq .page "team" "inventory")}}{{T "Business"}}{{else}}{{T "Account"}}{{end}}</label>
   <select id="acct-sel-{{.id}}" name="account" data-autosubmit>
-    {{range accounts navAccount}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}
+    {{range accounts navAccount}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}{{with thaiAttr .Label}} {{.}}{{end}}>{{.Label}}</option>{{end}}
   </select>
   <button type="submit" class="acct-go">{{T "Open"}}</button>
 </form>
@@ -505,7 +529,9 @@
 
 {{define "nav-sum"}}{{with .}}<span class="nav-count nav-sum">{{.}}<span class="visually-hidden"> {{T "waiting"}}</span></span>{{end}}{{end}}
 
-{{define "nav-links"}}{{$p := .}}{{$c := navCounts}}
+{{define "nav-links"}}{{$p := .}}{{$c := navCounts}}{{if client}}
+    {{template "nav-link" dict "page" $p "key" "inventory" "label" (T "Inventory & prices")}}
+{{else}}
     {{template "nav-link" dict "page" $p "key" "home" "label" (T "Home")}}
     <details class="nav-group" data-group="bot"{{if navOpen "bot" $p}} open{{end}}>
       <summary class="nav-head">{{T "Bot"}}</summary>
@@ -544,6 +570,7 @@
     <details class="nav-group" data-group="settings"{{if navOpen "settings" $p}} open{{end}}>
       <summary class="nav-head">{{T "Settings"}}</summary>
       <div class="nav-items" role="group" aria-label="{{T "Settings"}}">
+      {{if hasTeam}}{{template "nav-link" dict "page" $p "key" "team" "label" (T "Team")}}{{end}}
       {{template "nav-link" dict "page" $p "key" "alerts" "label" (T "Alerts")}}
       {{template "nav-link" dict "page" $p "key" "spend" "label" (T "AI spend")}}
       {{template "nav-link" dict "page" $p "key" "providers" "label" (T "AI providers")}}
@@ -551,9 +578,9 @@
       {{template "nav-link" dict "page" $p "key" "history" "label" (T "History")}}
       </div>
     </details>
-{{end}}
+{{end}}{{end}}
 
-{{define "page-name"}}{{if eq . "home"}}{{T "Home"}}{{else if eq . "test"}}{{T "Test bot"}}{{else if eq . "business"}}{{T "Business profile"}}{{else if eq . "knowledge"}}{{T "Knowledge base"}}{{else if eq . "images"}}{{T "Bot images"}}{{else if eq . "approvals"}}{{T "AI approvals"}}{{else if eq . "history"}}{{T "History"}}{{else if eq . "comments"}}{{T "Comment leads"}}{{else if eq . "connections"}}{{T "Connect AI tools"}}{{else if eq . "spend"}}{{T "AI spend"}}{{else if eq . "providers"}}{{T "AI providers"}}{{else if eq . "nudge"}}{{T "Follow-up"}}{{else if eq . "inventory"}}{{T "Inventory & prices"}}{{end}}{{end}}
+{{define "page-name"}}{{if eq . "home"}}{{T "Home"}}{{else if eq . "test"}}{{T "Test bot"}}{{else if eq . "business"}}{{T "Business profile"}}{{else if eq . "knowledge"}}{{T "Knowledge base"}}{{else if eq . "images"}}{{T "Bot images"}}{{else if eq . "approvals"}}{{T "AI approvals"}}{{else if eq . "history"}}{{T "History"}}{{else if eq . "comments"}}{{T "Comment leads"}}{{else if eq . "connections"}}{{T "Connect AI tools"}}{{else if eq . "spend"}}{{T "AI spend"}}{{else if eq . "providers"}}{{T "AI providers"}}{{else if eq . "nudge"}}{{T "Follow-up"}}{{else if eq . "inventory"}}{{T "Inventory & prices"}}{{else if eq . "team"}}{{T "Team"}}{{end}}{{end}}
 
 {{define "spend-banner"}}
 {{range spendWarnings}}
@@ -572,10 +599,10 @@
       <button name="theme" value="dark" aria-pressed="{{if eq theme "dark"}}true{{else}}false{{end}}">{{T "Dark"}}</button>
     </span>
   </form>
-  <form class="theme" method="post" action="/admin/lang" aria-label="ภาษา / Language">
+  <form class="theme" method="post" action="/admin/lang" aria-label="{{T "Language"}}">
     <input type="hidden" name="back" value="{{if eq . "home"}}/admin{{else}}/admin/{{.}}{{end}}">
     {{with pageAccount}}<input type="hidden" name="account" value="{{.}}" data-switch>{{end}}
-    <span class="theme-label">ภาษา / Language</span>
+    <span class="theme-label"><span lang="th">ภาษา</span> / <span lang="en">Language</span></span>
     <span class="seg">
       <button name="lang" value="th" lang="th" aria-pressed="{{if eq lang "th"}}true{{else}}false{{end}}">ไทย</button>
       <button name="lang" value="en" lang="en" aria-pressed="{{if eq lang "en"}}true{{else}}false{{end}}">English</button>
@@ -583,11 +610,20 @@
   </form>
 {{end}}
 
+{{define "who"}}{{with person}}
+  <form class="who" method="post" action="/admin/signout">
+    <span class="who-name">{{th .}}</span>
+    <button type="submit" class="small">{{T "Sign out"}}</button>
+  </form>
+{{end}}{{end}}
+
 {{define "nav"}}
+<a class="skip" href="#main">{{T "Skip to content"}}</a>
 <aside class="sidebar">
-  <p class="brand">{{wordmark}}<span>AI admin</span></p>
-  {{template "acct-switch" (dict "page" . "id" "side")}}
+  <p class="brand">{{wordmark}}{{if not client}}<span>AI admin</span>{{end}}</p>
+  {{if canSwitch}}{{template "acct-switch" (dict "page" . "id" "side")}}{{end}}
   <nav aria-label="{{T "Admin sections"}}" lang="{{lang}}">{{template "nav-links" .}}</nav>
+  {{template "who"}}
   {{template "theme-form" .}}
 </aside>
 <header class="topbar">
@@ -596,8 +632,9 @@
   <details class="menu">
     <summary>{{T "Menu"}}{{with navCounts.Total}} <span class="nav-count">{{.}}<span class="visually-hidden"> {{T "waiting"}}</span></span>{{end}}{{with spendWarnings}} <span class="badge nav-alert">{{(index . 0).Level}}%+<span class="visually-hidden"> {{T "of a cap used"}}</span></span>{{end}}</summary>
     <div class="menu-panel">
-      {{template "acct-switch" (dict "page" . "id" "menu")}}
+      {{if canSwitch}}{{template "acct-switch" (dict "page" . "id" "menu")}}{{end}}
       <nav aria-label="{{T "Admin sections"}}" lang="{{lang}}">{{template "nav-links" .}}</nav>
+      {{template "who"}}
       {{template "theme-form" .}}
     </div>
   </details>
