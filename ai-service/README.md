@@ -211,7 +211,7 @@ and are stored in `SETTINGS_PATH` (default `/data/settings.json`, file mode
 Set `PRONTO_SECRET_KEY` (with `DATABASE_URL`, `ADMIN_PASSWORD` and
 `ADMIN_PUBLIC_URL`) and people sign in as themselves; the shared password
 keeps working. Three roles: **Pronto team** (everything, every business, with
-a one-time code), **client owner** (sees inventory, approves price changes)
+a one-time code), **client owner** (sees inventory, confirms price changes)
 and **client staff** (changes item status, proposes prices, withdraws their own
 proposals).
 

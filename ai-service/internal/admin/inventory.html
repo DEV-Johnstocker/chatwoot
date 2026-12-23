@@ -37,6 +37,7 @@
      at the bottom of the window while they scroll. Nothing that takes focus
      may end up behind it: --bar is its height, kept exact by admin.js. */
   .pick-area { --bar: 104px; }
+  @media (max-width: 380px) { .pick-area { --bar: 152px; } }
   .pick-area .bulk-bar { position: sticky; bottom: 0; z-index: 4; margin: 12px 0 0; }
   .pick-area table.items :is(input, summary, button) { scroll-margin: 72px 0 calc(var(--bar) + 16px); }
   .pick-area .bulk-bar.tall { position: static; } /* it would hide most of the window */
@@ -44,7 +45,6 @@
   .bulk-bar .unsaved-note { display: none; } /* the count says it */
   .picked { margin: 0; min-height: 44px; display: flex; align-items: center; font-weight: 600; font-variant-numeric: tabular-nums; }
   table.items td.num, table.items th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-  table.items th.num { white-space: normal; }
   table.items td.row-actions details { margin-top: -10px; } /* in line with the row's text */
   table.items td.pick { width: 44px; min-width: 44px; padding-inline: 0; }
   table.items td.pick input { width: 20px; height: 20px; min-height: 0; margin: 0; accent-color: var(--accent); }
@@ -82,7 +82,7 @@
     details.price-form form { position: absolute; top: 100%; right: 0; z-index: 5; width: 260px; margin: 0; padding: 12px; background: var(--card); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 8px 24px rgb(0 0 0 / .18); }
     table.items tr:nth-last-child(-n+3):nth-child(n+4) details.price-form form { top: auto; bottom: 100%; }
   }
-  @media (min-width: 1101px) and (max-width: 1240px) { table.items :is(th, td) { padding-inline: 5px; } }
+  @media (min-width: 1101px) and (max-width: 1279px) { table.items :is(th, td) { padding-inline: 5px; } table.items th.num { white-space: normal; } }
   /* Below that the table has no room for its columns: each item is a card. */
   @media (max-width: 1100px) {
     table.items, table.items tbody { display: block; }
