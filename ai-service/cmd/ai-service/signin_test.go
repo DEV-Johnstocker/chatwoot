@@ -104,10 +104,10 @@ func TestIdentity_OnlyWithTokenAndSignIn(t *testing.T) {
 	logger := slog.New(slog.NewJSONHandler(&logs, nil))
 
 	// Act
-	service := newIdentity(on, &profile.Postgres{}, logger)
-	offs := []any{newIdentity(noToken, &profile.Postgres{}, logger) == nil, newIdentity(noSignIn, &profile.Postgres{}, logger) == nil, newIdentity(on, nil, logger) == nil}
+	service := newIdentity(on, &profile.Postgres{}, nil, logger)
+	offs := []any{newIdentity(noToken, &profile.Postgres{}, nil, logger) == nil, newIdentity(noSignIn, &profile.Postgres{}, nil, logger) == nil, newIdentity(on, nil, nil, logger) == nil}
 
-	reading := newIdentity(withReader, &profile.Postgres{}, logger)
+	reading := newIdentity(withReader, &profile.Postgres{}, nil, logger)
 
 	// Assert
 	if reading.Inboxes == nil || service.Inboxes != nil {
@@ -137,7 +137,7 @@ func TestReaderInboxes(t *testing.T) {
 		_, _ = w.Write([]byte(body))
 	}))
 	defer cw.Close()
-	list := readerInboxes(config.Config{ChatwootBaseURL: cw.URL, ChatwootReaderToken: "reader-secret"})
+	list := readerInboxes(config.Config{ChatwootBaseURL: cw.URL, ChatwootReaderToken: "reader-secret"}, nil)
 
 	// Act
 	ids, err := list(context.Background(), 3)

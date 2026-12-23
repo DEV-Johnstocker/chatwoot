@@ -93,6 +93,9 @@ a chat.
   `APP_LISTEN_ADDR`, `APP_PUBLIC_URL`, `ADMIN_PUBLIC_URL`, `MAIL_FROM`. It
   sends mail with Chatwoot's `SMTP_*` values above, from
   `MAILER_SENDER_EMAIL` when `MAIL_FROM` is empty.
+- `CHATWOOT_WEB_THREADS` is set in the compose file, always to the same number
+  as `RAILS_MAX_THREADS` (a test compares them): the Inbox leaves 2 of 5
+  threads, or 1 of 3, to the bot. Not for Dokploy's environment.
 - `CHATWOOT_PLATFORM_TOKEN` (optional, needs sign-in): the token of a Chatwoot
   Platform App made for this environment and given each business. People then
   answer chats under their own names; empty means a read-only Inbox. It can act

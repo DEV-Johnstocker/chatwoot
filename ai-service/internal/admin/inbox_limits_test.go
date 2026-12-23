@@ -86,7 +86,8 @@ func TestInbox_TheReadersTokenIsAnOutage(t *testing.T) {
 func TestInbox_NotesOfStaff(t *testing.T) {
 	// Arrange
 	e := newInboxEnv(t)
-	e.src.messages[41] = append(e.src.messages[41], inbox.Message{ID: 405, From: inbox.Note, Who: "คุณนก", Text: "ลูกค้าเก่า <b>ใจดี</b>", At: time.Now(),
+	e.h.Inbox.Users = fakeChatUsers{12345: 80}
+	e.src.messages[41] = append(e.src.messages[41], inbox.Message{ID: 405, From: inbox.Note, By: 80, Who: "คุณนก", Text: "ลูกค้าเก่า <b>ใจดี</b>", At: time.Now(),
 		Files: []inbox.File{{ID: 6, Kind: "file", Name: "x.pdf", URL: store + "doc"}}},
 		inbox.Message{ID: 406, From: inbox.Customer, Text: "ยาวมาก", Cut: true, At: time.Now()})
 
@@ -250,38 +251,6 @@ func TestInbox_ALargeFileOutlivesTheServersLimits(t *testing.T) {
 	// Assert
 	if err != nil || n != size || res.StatusCode != 200 {
 		t.Fatalf("%d, %d of %d bytes, %v", res.StatusCode, n, size, err)
-	}
-}
-
-func TestInbox_LargeFilesLeaveRoomForPictures(t *testing.T) {
-	// Arrange: one person is loading a large file that does not end.
-	e := newInboxEnv(t)
-	wait := make(chan struct{})
-	e.files.body = func() io.ReadCloser { return &slowBody{size: readAhead + 1, wait: wait} }
-	owner, staff := e.owner(), e.staff()
-	ownerIn, staffIn := e.session(t, owner, true), e.session(t, staff, true)
-	const large, picture = "/admin/inbox/41/files/403/2", "/admin/inbox/41/files/403/1"
-	first := make(chan int, 2)
-	go func() { first <- serve(e.app, signed(page(large), ownerIn)).Code }()
-	for e.h.Inbox.files.loading() == 0 {
-		time.Sleep(time.Millisecond)
-	}
-
-	// Act
-	again := serve(e.app, signed(page(large), ownerIn))
-	small := serve(e.app, signed(page(picture), ownerIn))
-	go func() { first <- serve(e.app, signed(page(large), staffIn)).Code }()
-	for e.h.Inbox.files.loading() < maxLarge {
-		time.Sleep(time.Millisecond)
-	}
-	close(wait)
-
-	// Assert
-	if again.Code != http.StatusServiceUnavailable || again.Header().Get("Retry-After") == "" || small.Code != 200 {
-		t.Fatalf("a second large file %d, a picture meanwhile %d", again.Code, small.Code)
-	}
-	if a, b := <-first, <-first; a != 200 || b != 200 || e.h.Inbox.files.loading() != 0 {
-		t.Fatalf("%d %d, %d still counted", a, b, e.h.Inbox.files.loading())
 	}
 }
 

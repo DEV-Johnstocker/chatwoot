@@ -3,8 +3,8 @@
 //
 // Chatwoot counts the requests of one address, 3000 a minute, and ai-service is
 // one address: the Inbox and the bot share them. It also answers only a few
-// requests at a time (five threads in PRODUCTION). So a crowd in the Inbox
-// waits, or is told "not now", before the bot is.
+// requests at a time (internal/turns). So a crowd in the Inbox waits, or is
+// told "not now", before the bot is, and one business before the others are.
 // Issue: DEV-Johnstocker/chatwoot#1
 package chatwoot
 
@@ -12,21 +12,26 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
-	"net/http"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/inbox"
-	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/ratelimit"
+	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/turns"
 )
 
 const (
-	// maxReads is how many answers are read at once, for all businesses.
-	maxReads = 3
 	// inboxBudget is the requests of one minute, files included. Our minute
 	// and Chatwoot's do not begin together, so two of ours can fall into one
 	// of its: 2400 of the 3000.
 	inboxBudget = 1200
+	// businessBudget is one business's part of it, so that whatever its people
+	// do, the others still have the rest.
+	businessBudget = 800
+	// turnWait is how long a question waits for its turn, if its asker does.
+	turnWait = 15 * time.Second
 	// maxAnswer bounds one answer, and maxPiece one chat or message of it. The
 	// longest message is 150,000 letters, 450 KB in Thai, and a list holds the
 	// last one of 25 chats several times.
@@ -37,23 +42,13 @@ const (
 	maxPreviewText = 1_000
 )
 
-// gate lets a few through at once.
-type gate chan struct{}
-
-func (g gate) enter(ctx context.Context) error {
-	select {
-	case g <- struct{}{}:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-}
-
-func (g gate) leave() { <-g }
-
-// spend takes n requests out of this minute's.
-func (r *InboxReader) spend(n int) error {
+// spend takes n requests out of this minute's, first of the business's own: a
+// business that has none left costs the others nothing.
+func (r *InboxReader) spend(acct int64, n int) error {
 	for range n {
+		if _, err := r.spent.Reserve(strconv.FormatInt(acct, 10), r.share); err != nil {
+			return inbox.ErrBusy
+		}
 		if _, err := r.spent.Reserve("all", r.budget); err != nil {
 			return inbox.ErrBusy
 		}
@@ -62,14 +57,19 @@ func (r *InboxReader) spend(n int) error {
 }
 
 // read asks for path and gives the answer's fields to those who want them.
-func (r *InboxReader) read(ctx context.Context, path string, body any, want fields) error {
-	if err := r.reads.enter(ctx); err != nil {
+func (r *InboxReader) read(ctx context.Context, acct int64, class turns.Class, path string, body any, want fields) error {
+	ctx, leave, err := r.turns.Enter(turns.InBusiness(ctx, acct), class, turnWait)
+	if errors.Is(err, turns.ErrBusy) {
+		return inbox.ErrBusy
+	}
+	if err != nil {
 		return err
 	}
-	defer r.reads.leave()
-	if err := r.spend(1); err != nil {
+	defer leave()
+	if err := r.spend(acct, 1); err != nil {
 		return err
 	}
+	path = fmt.Sprintf("/api/v1/accounts/%d/%s", acct, path)
 	return r.r.ask(ctx, path, body, func(answer io.Reader) error {
 		in := &capped{from: answer, left: maxAnswer, piece: maxPiece}
 		return object(&pieces{json.NewDecoder(in), in}, want)
@@ -206,9 +206,4 @@ func tokenRefused(body string) bool {
 		Error string `json:"error"`
 	}
 	return json.Unmarshal([]byte(body), &said) != nil || said.Error == "" || said.Error == "Invalid Access Token"
-}
-
-func newInboxReader(baseURL, token string, client *http.Client) *InboxReader {
-	return &InboxReader{r: NewReader(baseURL, token, client), budget: inboxBudget, spent: &ratelimit.Limiter{},
-		reads: make(gate, maxReads), finds: make(gate, 1)}
 }

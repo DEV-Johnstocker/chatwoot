@@ -85,6 +85,9 @@ func (f *Fetcher) ask(ctx context.Context, link string) (*http.Response, error) 
 	if f.Client != nil && f.Client.Transport != nil {
 		client.Transport = f.Client.Transport
 	}
+	if f.Through != nil {
+		client.Transport = f.Through(client.Transport)
+	}
 	res, err := client.Do(req)
 	if err != nil {
 		return nil, errors.New("file could not be read") // the raw error carries the address

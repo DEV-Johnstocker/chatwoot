@@ -435,19 +435,20 @@ func (s *Service) Thread(ctx context.Context, acct, chat, before int64) (Thread,
 	})
 }
 
-// File returns a file of a message of a chat, or ErrNotFound. It is asked
-// afresh: Chatwoot's addresses run out.
-func (s *Service) File(ctx context.Context, acct, chat, message, file int64) (File, error) {
+// File returns a file and its message in a chat, or ErrNotFound. It is asked
+// afresh: Chatwoot's addresses run out. The caller decides who may see that
+// message (Message.By).
+func (s *Service) File(ctx context.Context, acct, chat, message, file int64) (Message, File, error) {
 	ctx, cancel := context.WithTimeout(ctx, loadTimeout)
 	defer cancel()
 	m, err := s.src.Message(ctx, acct, chat, message)
 	if err != nil {
-		return File{}, err
+		return Message{}, File{}, err
 	}
 	for _, f := range m.Files {
 		if f.ID == file {
-			return f, nil
+			return m, f, nil
 		}
 	}
-	return File{}, ErrNotFound
+	return Message{}, File{}, ErrNotFound
 }

@@ -4,7 +4,8 @@
 // Everything that is written into Chatwoot for a person goes through visit and
 // write, and so does the look at the chat before it. Both use the person's own
 // Chatwoot user, not the Inbox's reader: Chatwoot checks them too, and a used
-// up reading budget stops no reply. A limit on calls belongs into visit.
+// up reading budget stops no reply. A visit takes one turn at Chatwoot's threads
+// (internal/turns) for all it asks; a place is kept for those without a file.
 //
 // The chat is looked at afresh each time, one action at a time per chat, and
 // looked at again afterwards: what Chatwoot has then is what happened, whatever
@@ -22,6 +23,7 @@ import (
 
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/chatwoot"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/inbox"
+	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/turns"
 )
 
 // What an action is refused with. Nothing was written then, except for
@@ -118,11 +120,17 @@ type Sends interface {
 const (
 	lockWait = 15 * time.Second // longer than one text takes
 	endLimit = 5 * time.Second
+	// How long an action waits for its turn. A file may have to wait for
+	// another one that is on its way.
+	turnWait = 15 * time.Second
+	fileWait = time.Minute
 )
 
 // Desk is ready with Sends set.
 type Desk struct {
 	Sends Sends
+	// Turns shares Chatwoot's threads; nil for no limit.
+	Turns *turns.Pool
 
 	mu    sync.Mutex
 	locks map[place]*lock
@@ -177,10 +185,20 @@ type visit struct {
 	wrote bool       // Chatwoot was asked to change something
 }
 
-// visit has the chat to itself: the caller holds its lock.
-func (d *Desk) visit(ctx context.Context, w Who, chat int64, do func(*visit) error) (*visit, error) {
+// visit has the chat to itself: the caller holds its lock. do gets the context
+// that has the turn.
+func (d *Desk) visit(ctx context.Context, w Who, chat int64, class turns.Class, do func(context.Context, *visit) error) (*visit, error) {
 	v := &visit{who: w, id: chat}
-	err := v.come(ctx, false)
+	wait := turnWait
+	if class == turns.Upload {
+		wait = fileWait
+	}
+	ctx, leave, err := d.Turns.Enter(turns.WithPerson(turns.InBusiness(ctx, w.Account), w.Person), class, wait)
+	if err != nil {
+		return v, err
+	}
+	defer leave()
+	err = v.come(ctx, false)
 	if chatwoot.Why(err) == chatwoot.NotAllowed {
 		err = v.come(ctx, true)
 	}
@@ -190,7 +208,7 @@ func (d *Desk) visit(ctx context.Context, w Who, chat int64, do func(*visit) err
 	if w.Limited && !v.chat.MaySee(v.me) {
 		return v, inbox.ErrNotFound
 	}
-	return v, do(v)
+	return v, do(ctx, v)
 }
 
 func (v *visit) come(ctx context.Context, again bool) (err error) {
@@ -257,13 +275,13 @@ func (v *visit) taken() error {
 	return &TakenError{By: v.chat.Assignee}
 }
 
-func (d *Desk) alone(ctx context.Context, w Who, chat int64, do func(*visit) error) error {
+func (d *Desk) alone(ctx context.Context, w Who, chat int64, do func(context.Context, *visit) error) error {
 	unlock, err := d.lock(ctx, place{w.Account, chat})
 	if err != nil {
 		return err
 	}
 	defer unlock()
-	_, err = d.visit(ctx, w, chat, do)
+	_, err = d.visit(ctx, w, chat, turns.Reply, do)
 	return err
 }
 
@@ -271,7 +289,7 @@ func (d *Desk) alone(ctx context.Context, w Who, chat int64, do func(*visit) err
 // they looked at: a colleague who has it since then keeps it, while one whom
 // they saw there is relieved on purpose.
 func (d *Desk) Take(ctx context.Context, w Who, chat int64, from string) error {
-	return d.alone(ctx, w, chat, func(v *visit) error {
+	return d.alone(ctx, w, chat, func(ctx context.Context, v *visit) error {
 		if v.chat.Has(v.me) {
 			return nil
 		}
@@ -307,7 +325,7 @@ func (v *visit) take(ctx context.Context) error {
 // message. A pending chat without the bot as its assignee would be answered
 // too, but stay in the person's own list.
 func (d *Desk) Give(ctx context.Context, w Who, chat int64) error {
-	return d.alone(ctx, w, chat, func(v *visit) error {
+	return d.alone(ctx, w, chat, func(ctx context.Context, v *visit) error {
 		if v.chat.Status == inbox.Pending {
 			return nil
 		}
@@ -328,7 +346,7 @@ func (d *Desk) Give(ctx context.Context, w Who, chat int64) error {
 
 // Close resolves the chat.
 func (d *Desk) Close(ctx context.Context, w Who, chat int64) error {
-	return d.alone(ctx, w, chat, func(v *visit) error {
+	return d.alone(ctx, w, chat, func(ctx context.Context, v *visit) error {
 		if v.chat.Status == inbox.Resolved {
 			return nil
 		}
@@ -361,7 +379,11 @@ func (d *Desk) Send(ctx context.Context, w Who, chat int64, m Message) error {
 	case state != inbox.ToSend: // another process, or one that died at it
 		return ErrUnsure
 	}
-	v, err := d.visit(ctx, w, chat, func(v *visit) error { return v.send(ctx, m) })
+	class := turns.Reply
+	if m.File != nil {
+		class = turns.Upload
+	}
+	v, err := d.visit(ctx, w, chat, class, func(ctx context.Context, v *visit) error { return v.send(ctx, m) })
 	state = inbox.NotSent
 	switch {
 	case err == nil:

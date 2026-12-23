@@ -57,6 +57,13 @@ func NewPlatform(baseURL, token string) *Platform {
 	return &Platform{baseURL: baseURL, token: token, http: noRedirects()}
 }
 
+// Through sends every call by way of what wrap makes of the transport, also the
+// calls as the people this Platform speaks for.
+func (p *Platform) Through(wrap func(http.RoundTripper) http.RoundTripper) *Platform {
+	p.http.Transport = wrap(http.DefaultTransport)
+	return p
+}
+
 // As returns a Client that acts as the user the token belongs to.
 func (p *Platform) As(userToken string) *Client {
 	return New(p.baseURL, userToken, p.http)

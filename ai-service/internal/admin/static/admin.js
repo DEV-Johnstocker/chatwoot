@@ -644,7 +644,8 @@
     const ask = new XMLHttpRequest(); // gives a document without making HTML from text here
     ask.responseType = 'document';
     ask.timeout = 20000;
-    ask.onload = () => (ask.status < 500 && ask.response ? resolve(ask.response) : reject(new Error('no page')));
+    // "Too many pages" is no page to draw over an open chat either.
+    ask.onload = () => (ask.status < 500 && ask.status !== 429 && ask.response ? resolve(ask.response) : reject(new Error('no page')));
     ask.onerror = ask.ontimeout = reject;
     ask.open('GET', location.href);
     ask.setRequestHeader('X-Pronto-Refresh', '1');

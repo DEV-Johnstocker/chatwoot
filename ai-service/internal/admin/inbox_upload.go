@@ -79,8 +79,11 @@ type posted struct {
 	problem string
 	args    []any
 	status  int
-	seen    []string
-	closers []func()
+	hadFile bool // one was chosen, also when it was not received
+	// aboutFile: problem already says what to do about it.
+	aboutFile bool
+	seen      []string
+	closers   []func()
 }
 
 func (f *posted) close() {
@@ -182,22 +185,19 @@ func (h *Handler) readFile(f *posted, part *multipart.Part, who string) {
 	if part.FileName() == "" {
 		return
 	}
+	f.hadFile = true
 	done, ok := h.Inbox.uploads.start(who)
 	if !ok {
 		f.refuse(http.StatusServiceUnavailable, "Other files are being sent right now. Nothing was sent. Try again in a moment.")
 		return
 	}
 	f.closers = append(f.closers, done)
-	file, err := os.CreateTemp("", "pronto-inbox-")
+	file, err := unnamedFile()
 	if err != nil {
 		h.fileNotKept(f, err)
 		return
 	}
 	f.closers = append(f.closers, func() { _ = file.Close() })
-	if err := os.Remove(file.Name()); err != nil { // it goes when it is closed, whatever happens
-		h.fileNotKept(f, err)
-		return
-	}
 	sum := sha256.New()
 	n, err := io.Copy(io.MultiWriter(file, sum), io.LimitReader(part, inbox.MaxFile+1))
 	switch {
@@ -205,8 +205,10 @@ func (h *Handler) readFile(f *posted, part *multipart.Part, who string) {
 		h.fileNotKept(f, err)
 	case n > inbox.MaxFile:
 		f.refuse(http.StatusRequestEntityTooLarge, "Files can have up to %s. Nothing was sent.", fileSize(inbox.MaxFile))
+		f.aboutFile = true
 	case n == 0:
 		f.refuse(http.StatusUnprocessableEntity, emptyFile)
+		f.aboutFile = true
 	default:
 		h.attach(f, part, file, n, hex.EncodeToString(sum.Sum(nil)))
 	}
@@ -243,6 +245,7 @@ func (h *Handler) fileNotKept(f *posted, err error) {
 	}
 	h.Logger.Warn("inbox: file not received", "error", err)
 	f.refuse(http.StatusBadGateway, "The file could not be received. Nothing was sent. Choose it again.")
+	f.aboutFile = true
 }
 
 // vague are the types that say little about a file; then what the browser says

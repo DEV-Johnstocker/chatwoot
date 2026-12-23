@@ -87,10 +87,10 @@ Scope and gates: `../pronto-signin.contract.md`.
 | Business | Every read names the business that the person's sign-in allows; anything Chatwoot returns for another one is dropped. Another business's chat and one that does not exist are the same 404 page | The token belongs to several businesses |
 | Client staff | See open chats and their own; a chat the bot has or a closed one is not found. Owners and the team see all | Staff answer what is with people |
 | Limits | The 200 longest-waiting open chats are sorted into views; more are shown as "200+" and found by search | A page view must stay cheap for Chatwoot |
-| Chatwoot's own limits | Channel counts are kept for a minute, and the last known one is shown when Chatwoot refuses. The Inbox makes at most 1200 requests a minute. Numbers: `../pronto-inbox.contract.md` | The reader is one user for all; the bot needs the same allowance |
+| Chatwoot's own limits | Channel counts are kept for a minute, and the last known one is shown when Chatwoot refuses. The Inbox makes at most 1200 requests a minute, 800 for one business. It holds at most 3 of PRODUCTION's 5 web threads and 2 of STAGING's 3 (`internal/turns`, `CHATWOOT_WEB_THREADS`). Numbers: `../pronto-inbox.contract.md` | The reader is one user for all; the bot needs the same allowance |
 | New messages | The page asks its own server every 5 seconds, not while hidden, less often after failures, and not after two hours untouched. What was read is shared for 4 seconds, or 15 when a business has many open chats. Asking is no use of the session | No open connections to keep; a forgotten tab does not keep a sign-in alive |
 | Files | Passed on by ai-service through their message, up to 40 MB, from Chatwoot's own address with `/proxy/`: Chatwoot reads its storage itself. JPEG, PNG, GIF and WebP, known by their first bytes, are shown; the rest are downloads | Files from strangers must not run on our address, and no storage host has to be allowed |
-| Notes | Staff's private notes are shown as "Only your team sees this"; the bot's technical ones are not | They are written for the team; the bot's are for its own use |
+| Notes | Staff's private notes are shown as "Only your team sees this"; the bot's technical ones are not. A client's people see only those written by a person of Pronto (a user in `pronto_chatwoot_users`); the Pronto team sees all | They are written for the team; the bot's are for its own use. Notes written directly in Chatwoot were never meant for the client |
 | Left out | A field without data (Budget), and customer pictures that stay with the channel | The page must not guess |
 
 ## Inbox: answering chats (2026-12-24)
@@ -100,7 +100,7 @@ Code: `internal/desk`, `internal/inbox/acting.go` and `sends.go`, schema v32.
 | Topic | Decision | Why |
 |---|---|---|
 | Who may write to the customer | One at a time: the person who has the chat. The bot's chat and a colleague's must be taken over first; the second of two people is told who has it | A customer who gets two answers, from the bot or from two people, trusts neither. Taking over is one click and shows the colleague who has the chat now |
-| Private notes | Anybody who may see the chat, also while the bot has it | They are for the team, and disturb no answer |
+| Private notes | Anybody who may see the chat, also while the bot has it | They are for the team. In a chat the bot has, a note makes it drop the reply it is still writing, as any staff note has since #67; it answers the customer's next message, and the note box says so |
 | Before each change | The person's session, role and business are read again, and the chat as Chatwoot has it at that moment, with the person's own token | The page may be old, and a cache must not decide who writes to a customer |
 | Without a person | The shared password, and an environment without `CHATWOOT_PLATFORM_TOKEN`, only read; the page says why | A message must carry somebody's name |
 | One form, one message | Each form has a random id. Its hash with the person, chat, kind and content is stored before Chatwoot is asked (`pronto_inbox_sends`: no text) | A double click, Back, and a reload repeat the same request |

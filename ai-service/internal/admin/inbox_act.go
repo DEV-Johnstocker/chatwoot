@@ -25,6 +25,7 @@ import (
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/identity"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/inbox"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/people"
+	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/turns"
 )
 
 const (
@@ -32,7 +33,7 @@ const (
 	maxActs = 60
 	// actTime bounds an action, and fileActTime one that passes on a file.
 	actTime     = 40 * time.Second
-	fileActTime = 2 * time.Minute
+	fileActTime = 3 * time.Minute
 )
 
 // errSignedOut: the session ended between opening the page and writing.
@@ -67,6 +68,7 @@ type inboxSay struct {
 	Error     string
 	Kind      desk.Kind // whose text it is, "" for none
 	Text      string
+	FileGone  bool // a file was attached, and a page cannot give it back
 	NameError string
 	Name      string
 }
@@ -268,6 +270,7 @@ func (h *Handler) sendMessage(w http.ResponseWriter, r *http.Request) {
 		say = inboxSay{Status: http.StatusUnprocessableEntity, Error: tr(lang, "Say who you are first. Nothing was sent.")}
 	}
 	say.Kind, say.Text = form.Kind, form.Text
+	say.FileGone = form.hadFile && !form.aboutFile
 	if say.Error != "" {
 		h.showInboxSaying(w, r, say)
 		return
@@ -311,6 +314,7 @@ func (h *Handler) notDone(w http.ResponseWriter, r *http.Request, a inboxAsk, ev
 	h.Logger.Log(context.Background(), level, "inbox: not done", "action", event, "user_id", p.ID, "account_id", a.acct, "conversation_id", a.chat, "error", err)
 	say.Status = why.status
 	say.Error = why.words(langOf(r), say.Kind != "")
+	say.FileGone = say.FileGone && !why.aboutFile
 	h.showInboxSaying(w, r, say)
 }
 
@@ -318,8 +322,12 @@ func (h *Handler) notDone(w http.ResponseWriter, r *http.Request, a inboxAsk, ev
 type refusal struct {
 	status int
 	fault  bool // somebody has to look at it
-	words  func(lang string, message bool) string
+	// aboutFile: the words already say what to do about the file.
+	aboutFile bool
+	words     func(lang string, message bool) string
 }
+
+func (f refusal) ofFile() refusal { f.aboutFile = true; return f }
 
 func saying(status int, text string) refusal {
 	return refusal{status: status, words: func(lang string, _ bool) string { return tr(lang, text) }}
@@ -337,8 +345,9 @@ var refusals = []struct {
 	{desk.ErrOnHold, saying(http.StatusConflict, "This chat is on hold. Take over first.")},
 	{desk.ErrNoBot, saying(http.StatusConflict, "No bot answers in this channel, so the chat stays with you.")},
 	{desk.ErrBusy, saying(http.StatusServiceUnavailable, "Somebody is busy with this chat right now. Nothing was sent. Try again in a moment.")},
+	{turns.ErrBusy, refusal{status: http.StatusServiceUnavailable, fault: true, words: failedWords}},
 	{desk.ErrEmpty, saying(http.StatusUnprocessableEntity, "Write a message or attach a file first.")},
-	{desk.ErrEmptyFile, saying(http.StatusUnprocessableEntity, emptyFile)},
+	{desk.ErrEmptyFile, saying(http.StatusUnprocessableEntity, emptyFile).ofFile()},
 	{identity.ErrNotAllowed, saying(http.StatusForbidden, identity.Reason(identity.ErrNotAllowed))},
 	{identity.ErrNotConnected, saying(http.StatusBadGateway, identity.Reason(identity.ErrNotConnected))},
 	{identity.ErrRefused, saying(http.StatusBadGateway, identity.Reason(identity.ErrRefused))},
@@ -347,7 +356,7 @@ var refusals = []struct {
 // chatwootRefusals are its reasons that a person can do something about.
 var chatwootRefusals = map[chatwoot.Refusal]refusal{
 	chatwoot.TooMany:     saying(http.StatusTooManyRequests, "Very many messages were sent in this chat. Yours was not sent. Wait a minute and try again."),
-	chatwoot.FileRefused: saying(http.StatusUnprocessableEntity, "This file cannot be sent. Try another kind or a smaller one."),
+	chatwoot.FileRefused: saying(http.StatusUnprocessableEntity, "This file cannot be sent. Try another kind or a smaller one.").ofFile(),
 	chatwoot.NotAllowed:  saying(http.StatusForbidden, "You cannot write in this channel. Ask the Pronto team."),
 }
 
@@ -396,7 +405,7 @@ func failedWords(lang string, message bool) string {
 func limitRefusal(l *desk.LimitError) refusal {
 	name := channelLooks[l.Channel].name
 	if errors.Is(l, desk.ErrFileTooBig) {
-		return refusal{status: http.StatusRequestEntityTooLarge, words: func(lang string, _ bool) string {
+		return refusal{status: http.StatusRequestEntityTooLarge, aboutFile: true, words: func(lang string, _ bool) string {
 			return tr(lang, "%s takes files up to %s. Nothing was sent.", tr(lang, name), fileSize(l.Max))
 		}}
 	}
@@ -431,6 +440,7 @@ type inboxWrite struct {
 	Take, Give, Close string // addresses, "" when not offered
 	From              string // who had the chat when the page was drawn
 	Done, Error       string
+	FileGone          bool
 	Why               string // the whole box is this
 	SignInURL         string
 	NameURL           string // asks for a name first
@@ -453,6 +463,7 @@ type inboxBox struct {
 	Draft       string // names the draft kept in the browser
 	Text        string
 	Label, Hint string
+	About       string // the id of a line that explains the box
 	Button      string
 	Busy        string
 	MaxFile     int64
@@ -461,7 +472,7 @@ type inboxBox struct {
 
 func (h *Handler) writeView(r *http.Request, lang string, a inboxAsk, d inboxRead, say inboxSay) *inboxWrite {
 	c := *d.Chat
-	v := &inboxWrite{Error: say.Error}
+	v := &inboxWrite{Error: say.Error, FileGone: say.FileGone}
 	if why := h.readOnly(r); why != "" {
 		v.Why = tr(lang, why)
 		if say.Status == http.StatusForbidden {
@@ -498,7 +509,9 @@ func (h *Handler) writeView(r *http.Request, lang string, a inboxAsk, d inboxRea
 	} else if v.NoReplyDraft = draftName(p, a, desk.Reply); say.Kind == desk.Reply {
 		v.Kept = say.Text
 	}
-	v.BotIcon = c.Status == inbox.Pending
+	if v.BotIcon = c.Status == inbox.Pending; v.BotIcon {
+		v.Note.About = "note-bot"
+	}
 	return v
 }
 

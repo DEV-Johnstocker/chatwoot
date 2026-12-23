@@ -112,6 +112,7 @@
   .inbox-panel form { padding: 10px 14px; margin: 0; }
   .inbox-panel textarea { display: block; width: 100%; box-sizing: border-box; min-height: 58px; height: 58px; max-height: 200px; field-sizing: content; padding: 0; border: 0; background: transparent; color: var(--text); font: inherit; font-size: .875rem; line-height: 22px; resize: none; }
   .inbox-panel textarea:focus { outline: none; box-shadow: none; }
+  .inbox-bot-waits { margin: 0; padding: 10px 14px 0; color: var(--warn-text); font-size: .8125rem; line-height: 1.45; }
   .inbox-panel.note textarea::placeholder { color: var(--warn-text); opacity: 1; }
   @supports (field-sizing: content) { .inbox-panel textarea { height: auto; } }
   .inbox-send { display: flex; align-items: center; gap: 8px; }
@@ -190,6 +191,7 @@
     /* One row: a button for the other box, a file, the text and Send. */
     .inbox-box { display: flex; gap: 8px; align-items: flex-end; }
     .inbox-panel { flex: 1; min-width: 0; }
+    .inbox-bot-waits { padding: 0 4px 8px; }
     .inbox-tabs { padding: 0; border: 0; gap: 0; }
     .inbox-tabs label { justify-content: center; width: 44px; height: 44px; padding: 0; border: 1px solid var(--border); border-radius: 50%; background: var(--card); }
     .inbox-tabs svg { display: block; width: 20px; height: 20px; }
@@ -358,7 +360,7 @@
 {{define "inbox-write"}}
     <div class="inbox-write" data-part="write"{{with .Sent}} data-sent="{{.}}"{{end}}>
       {{with .Done}}<p class="inbox-done" role="status" data-flash>{{.}}</p>{{end}}
-      {{with .Error}}<p class="inbox-wrong" role="alert" data-focus>{{th .}}</p>{{end}}
+      {{with .Error}}<p class="inbox-wrong" role="alert" data-focus>{{th .}}{{if $.FileGone}} {{T "The file is not kept here. Choose it again before you send."}}{{end}}</p>{{end}}
       {{template "inbox-kept" .Kept}}
       {{if .Why}}<p class="inbox-why">{{.Why}}{{with .SignInURL}} <a href="{{.}}">{{T "Sign in as yourself"}}</a>{{end}}</p>
       {{else if .NameURL}}
@@ -378,7 +380,7 @@
         <div class="inbox-panel reply">
           {{if .Reply}}{{template "inbox-form" .Reply}}{{else}}<p class="inbox-why{{if .BotIcon}} bot{{end}}">{{if .BotIcon}}{{template "inbox-icon" "bot"}}{{end}}<span>{{th .NoReply}} <span data-draft-kept="{{.NoReplyDraft}}" hidden>{{T "Your unsent reply is kept in this tab."}}</span></span></p>{{end}}
         </div>
-        <div class="inbox-panel note">{{template "inbox-form" .Note}}</div>
+        <div class="inbox-panel note">{{if .BotIcon}}<p class="inbox-bot-waits" id="note-bot">{{T "After a note the bot does not send the reply it is still writing. It answers the customer's next message."}}</p>{{end}}{{template "inbox-form" .Note}}</div>
       </div>
       {{end}}
     </div>
@@ -387,7 +389,7 @@
 {{define "inbox-form"}}
           <form method="post" enctype="multipart/form-data" autocomplete="off" action="{{.URL}}" data-sends="{{.Busy}}" data-kind="{{.Kind}}" data-draft="{{.Draft}}" data-no-warn>
             <input type="hidden" name="kind" value="{{.Kind}}"><input type="hidden" name="id" value="{{.ID}}" data-held>
-            <textarea name="text" rows="1" aria-label="{{.Label}}" placeholder="{{.Hint}}" dir="auto" data-held>{{.Text}}</textarea>
+            <textarea name="text" rows="1" aria-label="{{.Label}}"{{with .About}} aria-describedby="{{.}}"{{end}} placeholder="{{.Hint}}" dir="auto" data-held>{{.Text}}</textarea>
             <div class="inbox-send">
               <label class="clip" title="{{T "Attach a file"}}">{{template "inbox-icon" "clip"}}<span>{{T "Attach a file"}}</span><input type="file" name="file" data-max="{{.MaxFile}}" data-too-big="{{.TooBig}}"></label>
               <span class="chosen" data-chosen data-held hidden><bdi></bdi><button type="button" class="small" aria-label="{{T "Remove the file"}}">×</button></span>

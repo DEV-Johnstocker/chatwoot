@@ -25,3 +25,13 @@ func (p *Postgres) ChatUser(ctx context.Context, person int64) (int64, error) {
 	}
 	return *id, nil
 }
+
+// Ours are those of the Chatwoot users that are a person of Pronto. The service
+// user of a business is not one.
+func (p *Postgres) Ours(ctx context.Context, users []int64) ([]int64, error) {
+	rows, err := p.Pool.Query(ctx, "SELECT chatwoot_user_id FROM pronto_chatwoot_users WHERE user_id IS NOT NULL AND chatwoot_user_id = ANY($1)", users)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[int64])
+}

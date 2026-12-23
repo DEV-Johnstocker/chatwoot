@@ -441,3 +441,21 @@ func TestWomanMessagesSpeakAsAWoman(t *testing.T) {
 		}
 	}
 }
+
+func TestLoad_ChatwootWebThreads(t *testing.T) {
+	for set, want := range map[string]int{"": 3, "3": 3, "5": 5, "2": 0, "x": 0} {
+		// Arrange
+		env := map[string]string{"CHATWOOT_BASE_URL": "http://x", "CHATWOOT_BOT_TOKEN": "t", "CHATWOOT_WEBHOOK_SECRET": "s"}
+		if set != "" {
+			env["CHATWOOT_WEB_THREADS"] = set
+		}
+
+		// Act
+		cfg, err := Load(func(k string) (string, bool) { v, ok := env[k]; return v, ok })
+
+		// Assert: below 3 there is no place for the bot, replies and pages.
+		if said := err != nil && strings.Contains(err.Error(), "CHATWOOT_WEB_THREADS"); said != (want == 0) || !said && cfg.ChatwootWebThreads != want {
+			t.Errorf("%q: %d, %v", set, cfg.ChatwootWebThreads, err)
+		}
+	}
+}

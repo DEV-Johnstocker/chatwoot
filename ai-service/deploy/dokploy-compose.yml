@@ -111,6 +111,8 @@ services:
       # Optional: an agent account token ("AI Reader") so the bot can re-read a
       # chat after a restart or when a closed chat reopens. Bot tokens cannot.
       CHATWOOT_READER_TOKEN: ${CHATWOOT_READER_TOKEN:-}
+      # The same number as RAILS_MAX_THREADS above: the Inbox takes a part of it.
+      CHATWOOT_WEB_THREADS: '5'
       BOT_RESOLVE_AFTER: ${BOT_RESOLVE_AFTER:-22h}
       # One follow-up to quiet chats where the bot gave a price (off by default).
       BOT_NUDGE_AFTER: ${BOT_NUDGE_AFTER:-0}

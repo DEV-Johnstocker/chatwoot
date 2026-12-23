@@ -8,10 +8,12 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/chatwoot"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/inbox"
+	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/turns"
 )
 
 const me, nok = int64(80), int64(70)
@@ -463,4 +465,65 @@ func TestSend_NothingWithoutTheStore(t *testing.T) {
 	if err == nil || errors.Is(err, ErrUnsure) || len(r.wrote) != 0 {
 		t.Fatalf("%v, wrote %v", err, r.wrote)
 	}
+}
+
+// Writing takes a turn; the place kept for it is free however busy the rest is.
+func TestTurns_ReplyDoesNotWaitForTheRest(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		// Arrange: a search and a queue of pages.
+		r, d, w := setup(mine)
+		d.Turns = turns.New(3)
+		_, leave, err := d.Turns.Enter(context.Background(), turns.Slow, time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		began := time.Now()
+		file := reply("with a file")
+		file.File = &File{Name: "a.pdf", Size: 3, Body: strings.NewReader("abc")}
+		sent := make(chan error, 1)
+
+		// Act
+		go func() { sent <- d.Send(context.Background(), w, 42, file) }()
+		synctest.Wait()
+		waiting := len(r.wrote)
+		w2 := w
+		w2.Person = 2
+		other := Desk{Sends: d.Sends, Turns: d.Turns} // the same threads, as for another chat
+		errReply := other.Send(context.Background(), w2, 42, reply("quick"))
+		took := time.Since(began)
+		leave()
+		errFile := <-sent
+
+		// Assert
+		if waiting != 0 || errReply != nil || took != 0 || errFile != nil || strings.Join(r.wrote, ",") != "reply quick,reply with a file" {
+			t.Fatalf("file waited: %v; reply %v after %v; file %v; wrote %q", waiting == 0, errReply, took, errFile, r.wrote)
+		}
+	})
+}
+
+func TestTurns_WithoutOneNothingIsWritten(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		// Arrange
+		r, d, w := setup(mine)
+		d.Turns = turns.New(3)
+		var leave []func()
+		for range 2 {
+			_, l, err := d.Turns.Enter(context.Background(), turns.Reply, time.Second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			leave = append(leave, l)
+		}
+
+		// Act
+		err := d.Send(context.Background(), w, 42, reply("hello"))
+		wrote := len(r.wrote)
+		leave[0]()
+		again := d.Send(context.Background(), w, 42, reply("hello"))
+
+		// Assert: it was not sent, and the same form can be sent again.
+		if !errors.Is(err, turns.ErrBusy) || errors.Is(err, ErrUnsure) || wrote != 0 || again != nil || len(r.wrote) != 1 {
+			t.Fatalf("%v, wrote %d; again %v, %q", err, wrote, again, r.wrote)
+		}
+	})
 }

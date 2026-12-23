@@ -38,6 +38,7 @@ import (
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/leads"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/people"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/ratelimit"
+	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/turns"
 )
 
 const (
@@ -50,6 +51,9 @@ const (
 	maxQuoted    = 20
 	// maxSearches is how often one person may search in a minute.
 	maxSearches = 30
+	// maxViews is how many pages, questions and files one person may ask for in
+	// a minute. An open tab asks 12 times, and up to 12 more when it is redrawn.
+	maxViews = 240
 	// refreshHeader marks what admin.js asks by itself, with nobody there.
 	refreshHeader = "X-Pronto-Refresh"
 )
@@ -68,6 +72,8 @@ type InboxPage struct {
 	// Users finds a person's own Chatwoot user, 0 for none (inbox.Postgres).
 	Users interface {
 		ChatUser(ctx context.Context, person int64) (int64, error)
+		// Ours are those of the Chatwoot users that are a person of Pronto.
+		Ours(ctx context.Context, users []int64) ([]int64, error)
 	}
 	// Stages and Quotes fill the customer column.
 	Stages interface {
@@ -80,18 +86,85 @@ type InboxPage struct {
 	// Desk does what people do with chats. Nil: the Inbox is read only.
 	Desk *desk.Desk
 
-	files          fileQueue
-	uploads        uploadSlots
-	searches, acts ratelimit.Limiter // by person
+	// Turns shares Chatwoot's threads; nil for no limit.
+	Turns *turns.Pool
+
+	files   fileSlots
+	uploads uploadSlots
+	// By person.
+	views, searches, acts ratelimit.Limiter
 }
 
 // inboxRoutes registers the pages through each address's own checks.
 func (h *Handler) inboxRoutes(handle func(pattern string, f http.HandlerFunc)) {
-	handle("GET /admin/inbox", h.showInbox)
-	handle("GET /admin/inbox/changed", h.inboxChanged)
-	handle("GET /admin/inbox/{chat}", h.showInbox)
-	handle("GET /admin/inbox/{chat}/customer", h.showInbox)
-	handle("GET /admin/inbox/{chat}/files/{message}/{file}", h.inboxFile)
+	page, plain := h.notTooOften(h.tooManyPages), h.notTooOften(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "too many requests; try again in a minute", http.StatusTooManyRequests)
+	})
+	handle("GET /admin/inbox", page(h.showInbox))
+	handle("GET /admin/inbox/changed", plain(h.inboxChanged))
+	handle("GET /admin/inbox/{chat}", page(h.showInbox))
+	handle("GET /admin/inbox/{chat}/customer", page(h.showInbox))
+	handle("GET /admin/inbox/{chat}/files/{message}/{file}", plain(h.inboxFile))
+}
+
+// notTooOften answers with over, before anything is asked of Chatwoot, when a
+// person has asked for very much. The actions have a limit of their own.
+func (h *Handler) notTooOften(over http.HandlerFunc) func(http.HandlerFunc) http.HandlerFunc {
+	return func(next http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if h.Inbox != nil && !h.Inbox.views.Allow(asker(r), maxViews) {
+				w.Header().Set("Retry-After", "60")
+				over(w, r)
+				return
+			}
+			next(w, r)
+		}
+	}
+}
+
+func (h *Handler) tooManyPages(w http.ResponseWriter, r *http.Request) {
+	data := inboxData{AccountID: currentAccount(r), Page: "list", RetryURL: r.URL.RequestURI(),
+		Problem: tr(langOf(r), "You opened very many pages in a short while. Wait a minute and try again.")}
+	h.renderPage(w, r, http.StatusTooManyRequests, inboxTemplate, data)
+}
+
+// asking says for whom Chatwoot is asked, so that turns are shared fairly.
+func (h *Handler) asking(ctx context.Context, r *http.Request, a inboxAsk) context.Context {
+	p, _ := personOf(r)
+	return turns.WithPerson(turns.InBusiness(ctx, a.acct), p.ID)
+}
+
+// shownTo leaves out the notes that are not for the person looking. The team
+// sees all. A client's people see those that a person of Pronto wrote, who knew
+// that they would: a note written directly in Chatwoot was never meant for them.
+func (h *Handler) shownTo(ctx context.Context, r *http.Request, a inboxAsk, all []inbox.Message) []inbox.Message {
+	person, named := personOf(r)
+	if !named || person.Role == people.RoleTeam {
+		return all
+	}
+	var by, ours []int64
+	for _, m := range all {
+		if m.From == inbox.Note {
+			by = append(by, m.By)
+		}
+	}
+	if len(by) == 0 {
+		return all
+	}
+	if h.Inbox.Users != nil {
+		var err error
+		if ours, err = h.Inbox.Users.Ours(ctx, by); err != nil {
+			h.Logger.Error("inbox: notes left out, their writers were not read", "account_id", a.acct, "conversation_id", a.chat, "error", err)
+			ours = nil
+		}
+	}
+	shown := make([]inbox.Message, 0, len(all)) // all is shared with others who look
+	for _, m := range all {
+		if m.From != inbox.Note || slices.Contains(ours, m.By) {
+			shown = append(shown, m)
+		}
+	}
+	return shown
 }
 
 // inboxAsk is what one address asks for, already allowed for the person.
@@ -240,6 +313,7 @@ func (h *Handler) openChat(ctx context.Context, a inboxAsk, me int64) (inbox.Cha
 // are read only once the chat is known to be the business's. What fails is
 // missing alone; the errors say what.
 func (h *Handler) readInbox(ctx context.Context, r *http.Request, a inboxAsk) inboxRead {
+	ctx = h.asking(ctx, r, a)
 	d := inboxRead{Me: h.chatUser(ctx, r)}
 	a.filter.Me = d.Me
 	var wg sync.WaitGroup
@@ -255,6 +329,7 @@ func (h *Handler) readInbox(ctx context.Context, r *http.Request, a inboxAsk) in
 		}
 		switch {
 		case d.errChat == nil:
+			th.Messages = h.shownTo(ctx, r, a, th.Messages)
 			d.Chat, d.Thread = &c, th
 		case errors.Is(d.errChat, inbox.ErrNotFound):
 			d.Missing, d.errChat = true, nil

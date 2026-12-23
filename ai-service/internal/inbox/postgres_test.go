@@ -3,6 +3,7 @@ package inbox
 import (
 	"context"
 	"os"
+	"slices"
 	"testing"
 
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/knowledge"
@@ -59,6 +60,17 @@ func TestPostgres_ChatUserIsOnlyRead(t *testing.T) {
 		if err != nil || got != want {
 			t.Errorf("person %d: user %d err %v, want %d", id, got, err, want)
 		}
+	}
+	// Who of Chatwoot's users is a person of Pronto: a business's service user
+	// (its own row, without a person) and strangers are not.
+	if _, err := pool.Exec(ctx, "INSERT INTO pronto_chatwoot_users (service_account_id, address, chatwoot_user_id) VALUES (987001, 'inboxtest-service@inbox.invalid', 987655)"); err != nil {
+		t.Fatal(err)
+	}
+	if ours, err := db.Ours(ctx, []int64{987654, 987655, 987656, 0}); err != nil || !slices.Equal(ours, []int64{987654}) {
+		t.Errorf("ours %v (%v), want only the person's", ours, err)
+	}
+	if none, err := db.Ours(ctx, nil); err != nil || len(none) != 0 {
+		t.Errorf("of nobody: %v (%v)", none, err)
 	}
 	var rows int
 	if err := pool.QueryRow(ctx, "SELECT count(*) FROM pronto_chatwoot_users WHERE user_id = $1", none).Scan(&rows); err != nil || rows != 0 {

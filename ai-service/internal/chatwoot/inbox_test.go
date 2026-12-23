@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/inbox"
+	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/turns"
 )
 
 // Reading chats for the Inbox page. The answers follow Chatwoot's own views
@@ -53,7 +54,7 @@ func inboxServer(t *testing.T, replies map[string]string) (*InboxReader, *[]aske
 		_, _ = io.WriteString(w, reply)
 	}))
 	t.Cleanup(srv.Close)
-	return NewInboxReader(srv.URL, "reader-token"), &got
+	return NewInboxReader(srv.URL, "reader-token", turns.New(5)), &got
 }
 
 const oneChat = `{"id":42,"account_id":3,"inbox_id":31,"status":"open","waiting_since":1000,"last_activity_at":1200,"created_at":900,
@@ -195,7 +196,7 @@ func TestInboxReader_NeverFollowsARedirectWithTheToken(t *testing.T) {
 	defer srv.Close()
 
 	// Act
-	_, err := NewInboxReader(srv.URL, "reader-token").Chat(context.Background(), 3, 42)
+	_, err := NewInboxReader(srv.URL, "reader-token", turns.New(5)).Chat(context.Background(), 3, 42)
 
 	// Assert
 	if err == nil || leaked {
@@ -238,7 +239,7 @@ const threadJSON = `{"payload":[
 	{"id":12,"conversation_id":42,"message_type":1,"private":true,"content":"🙋 **ลูกค้าขอคุยกับทีมงาน** · สรุปจากบอท\n\n- **เหตุผล:** ลูกค้าขอนัดหมาย\n\nai-handoff:customer-request","created_at":102,"sender":{"type":"agent_bot"}},
 	{"id":13,"conversation_id":42,"message_type":2,"content":"Conversation was marked open by Bot","created_at":103,"content_attributes":{"activity":{"type":"conversation_status_changed","status":"open"}}},
 	{"id":14,"conversation_id":42,"message_type":2,"content":"Bot added bot-handoff","created_at":103},
-	{"id":15,"conversation_id":42,"message_type":1,"private":true,"content":"ห้ามลดราคา ถาม [@Nok](mention://user/70/Nok)","created_at":104,"sender":{"type":"user","name":"คุณนก"},"attachments":[{"id":8,"file_type":"file","data_url":"https://chat.example.com/rails/active_storage/x"}]},
+	{"id":15,"conversation_id":42,"message_type":1,"private":true,"content":"ห้ามลดราคา ถาม [@Nok](mention://user/70/Nok)","created_at":104,"sender":{"id":70,"type":"user","name":"คุณนก"},"attachments":[{"id":8,"file_type":"file","data_url":"https://chat.example.com/rails/active_storage/x"}]},
 	{"id":16,"conversation_id":42,"message_type":1,"content":"สวัสดีค่ะ","created_at":105,"status":"failed","sender":{"type":"user","name":"Nok Full","available_name":"คุณนก"}},
 	{"id":17,"conversation_id":42,"message_type":1,"content":"จากเพจ","created_at":106,"content_attributes":{"external_echo":true}},
 	{"id":18,"conversation_id":42,"message_type":3,"content":"ขอบคุณที่ติดต่อเรา","created_at":107},
@@ -306,7 +307,7 @@ func TestInboxMessage_OnlyThatOneOfThatChat(t *testing.T) {
 	if err != nil || m.ID != 10 || len(m.Files) != 1 || (*got)[0].query != "after=10&before=11" {
 		t.Fatalf("message %+v err %v asked %+v", m, err, (*got)[0])
 	}
-	if errNote != nil || note.From != inbox.Note || len(note.Files) != 1 {
+	if errNote != nil || note.From != inbox.Note || note.By != 70 || len(note.Files) != 1 {
 		t.Errorf("a note of staff can hold a file for the team: %+v %v", note, errNote)
 	}
 	for name, err := range map[string]error{"the bot's note": bots, "another chat's": other, "deleted": deleted, "missing": missing} {
@@ -395,7 +396,7 @@ func TestInboxReader_AnEndlessAnswerStops(t *testing.T) {
 	defer srv.Close()
 
 	// Act
-	_, err := NewInboxReader(srv.URL, "t").List(context.Background(), 3, inbox.Query{})
+	_, err := NewInboxReader(srv.URL, "t", turns.New(5)).List(context.Background(), 3, inbox.Query{})
 
 	// Assert
 	if !errors.Is(err, inbox.ErrTooLong) {
@@ -428,7 +429,7 @@ func TestInboxReader_AsksFewThingsAtOnce(t *testing.T) {
 		_, _ = io.WriteString(w, `{"payload":[]}`)
 	}))
 	defer srv.Close()
-	r := NewInboxReader(srv.URL, "t")
+	r := NewInboxReader(srv.URL, "t", turns.New(5))
 	var wg sync.WaitGroup
 	var failed atomic.Int32
 
@@ -443,7 +444,7 @@ func TestInboxReader_AsksFewThingsAtOnce(t *testing.T) {
 	wg.Wait()
 
 	// Assert: Chatwoot answers five requests at a time in PRODUCTION, for everybody.
-	if failed.Load() != 0 || most.Load() > maxReads {
+	if failed.Load() != 0 || most.Load() > 2 {
 		t.Fatalf("%d failed, %d at once", failed.Load(), most.Load())
 	}
 }

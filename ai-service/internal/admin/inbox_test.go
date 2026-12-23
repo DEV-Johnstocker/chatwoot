@@ -124,6 +124,18 @@ func (f fakeChatUsers) ChatUser(_ context.Context, person int64) (int64, error) 
 	return f[person], nil
 }
 
+func (f fakeChatUsers) Ours(_ context.Context, users []int64) (ours []int64, err error) {
+	if _, broken := f[0]; broken {
+		return nil, errors.New("database down")
+	}
+	for _, id := range f {
+		if slices.Contains(users, id) {
+			ours = append(ours, id)
+		}
+	}
+	return ours, nil
+}
+
 // fakeFiles is a file store: address → bytes.
 type fakeFiles struct {
 	files  map[string]string

@@ -37,6 +37,8 @@ type Fetcher struct {
 	// Idle is how long Open waits for an answer, and for the next bytes of
 	// one. Zero means 20 seconds.
 	Idle time.Duration
+	// Through, when set, is what Open's requests go by way of (turns.Pool).
+	Through func(http.RoundTripper) http.RoundTripper
 }
 
 // Fetch returns the file and its content type. max (if smaller) tightens

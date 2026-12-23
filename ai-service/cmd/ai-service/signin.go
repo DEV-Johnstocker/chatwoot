@@ -21,6 +21,7 @@ import (
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/mail"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/people"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/profile"
+	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/turns"
 )
 
 // shutdownWait is how long requests, and then queued mail, have to finish.
@@ -53,7 +54,7 @@ func newPeople(cfg config.Config, db *profile.Postgres, logger *slog.Logger) (*p
 
 // newIdentity gives people their own Chatwoot users; nil without a platform
 // token or without sign-in, and the Inbox is then read-only.
-func newIdentity(cfg config.Config, db *profile.Postgres, logger *slog.Logger) *identity.Service {
+func newIdentity(cfg config.Config, db *profile.Postgres, pool *turns.Pool, logger *slog.Logger) *identity.Service {
 	if cfg.ChatwootPlatformToken == "" {
 		return nil
 	}
@@ -62,17 +63,17 @@ func newIdentity(cfg config.Config, db *profile.Postgres, logger *slog.Logger) *
 		return nil
 	}
 	s := &identity.Service{Store: &identity.Postgres{Pool: db.Pool},
-		Platform: chatwoot.NewPlatform(cfg.ChatwootBaseURL, cfg.ChatwootPlatformToken),
+		Platform: chatwoot.NewPlatform(cfg.ChatwootBaseURL, cfg.ChatwootPlatformToken).Through(pool.Through),
 		Logger:   logger.With("component", "identity")}
 	if cfg.ChatwootReaderToken != "" {
-		s.Inboxes = readerInboxes(cfg)
+		s.Inboxes = readerInboxes(cfg, pool)
 	}
 	return s
 }
 
 // readerInboxes lists a business's inboxes as the Inbox page sees them.
-func readerInboxes(cfg config.Config) func(context.Context, int64) ([]int64, error) {
-	reader := chatwoot.NewInboxReader(cfg.ChatwootBaseURL, cfg.ChatwootReaderToken)
+func readerInboxes(cfg config.Config, pool *turns.Pool) func(context.Context, int64) ([]int64, error) {
+	reader := chatwoot.NewInboxReader(cfg.ChatwootBaseURL, cfg.ChatwootReaderToken, pool)
 	return func(ctx context.Context, account int64) ([]int64, error) {
 		all, err := reader.Inboxes(ctx, account)
 		if errors.Is(err, inbox.ErrNotConnected) {

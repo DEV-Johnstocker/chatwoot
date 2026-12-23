@@ -72,6 +72,9 @@ func (f *fakeAgents) Agent(_ context.Context, p people.Person, account int64) (i
 type everybody int64
 
 func (e everybody) ChatUser(context.Context, int64) (int64, error) { return int64(e), nil }
+func (e everybody) Ours(_ context.Context, users []int64) ([]int64, error) {
+	return slices.DeleteFunc(slices.Clone(users), func(id int64) bool { return id != int64(e) }), nil
+}
 
 type memSends struct {
 	mu sync.Mutex

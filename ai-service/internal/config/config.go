@@ -28,6 +28,9 @@ type Config struct {
 	// ChatwootReaderToken is an agent account's token, used only to read a
 	// chat's recent messages (bot tokens cannot). Optional (secret).
 	ChatwootReaderToken string
+	// ChatwootWebThreads is how many requests Chatwoot works on at once: its
+	// RAILS_MAX_THREADS. The Inbox takes a part of them (internal/turns).
+	ChatwootWebThreads int
 	// ChatwootPlatformToken is a Platform App's token. With it (and sign-in on)
 	// people answer chats as themselves; empty: the Inbox is read-only (secret).
 	ChatwootPlatformToken string
@@ -315,6 +318,9 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		errs = append(errs, fmt.Errorf("TIMEZONE: %w", err))
 	}
 	cfg.HistoryLimit, errs = intVar(get("HISTORY_LIMIT", "20"), "HISTORY_LIMIT", errs)
+	if cfg.ChatwootWebThreads, err = strconv.Atoi(get("CHATWOOT_WEB_THREADS", "3")); err != nil || cfg.ChatwootWebThreads < 3 || cfg.ChatwootWebThreads > 100 {
+		errs = append(errs, errors.New("CHATWOOT_WEB_THREADS must be Chatwoot's RAILS_MAX_THREADS, 3 to 100"))
+	}
 	cfg.Workers, errs = intVar(get("WORKERS", "4"), "WORKERS", errs)
 	cfg.QueueSize, errs = intVar(get("QUEUE_SIZE", "256"), "QUEUE_SIZE", errs)
 	cfg.RAGTopK, errs = intVar(get("RAG_TOP_K", "4"), "RAG_TOP_K", errs)
