@@ -953,7 +953,7 @@ func invError(lang string, w inventory.Words, err error) string {
 	case errors.Is(err, inventory.ErrCSVBroken):
 		return tr(lang, "The file could not be read as CSV. Save it again as CSV and try once more.")
 	case errors.Is(err, inventory.ErrNoPerson):
-		return tr(lang, "Adding %s once the business has items needs someone signed in with their own email (Cloudflare Access), not the shared admin password. Only the very first import may use it.", inEN(lang, w.Item.Plural(lang)))
+		return tr(lang, "Adding %s once the business has items needs someone signed in with their own email, not the shared admin password. Only the very first import may use it.", inEN(lang, w.Item.Plural(lang)))
 	case errors.Is(err, inventory.ErrOwnProposal):
 		return tr(lang, "You proposed this price change, so someone else must confirm it.")
 	case errors.Is(err, inventory.ErrOpenProposal):
