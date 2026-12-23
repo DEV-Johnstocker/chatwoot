@@ -4,8 +4,9 @@
 // this page adds that nobody acts on their own sign-in.
 //
 // An invitation link lets whoever holds it set the password, so it goes into
-// one response (no-store) and nowhere else. The change history names a person
-// by id and role, never by email or name.
+// one response (no-store) and nowhere else. The change history stores a person
+// as id and role, never as email or name; the pages that show it to the team
+// look the email up (teamSummary).
 // Issue: DEV-Johnstocker/chatwoot#1
 package admin
 
@@ -62,7 +63,8 @@ type teamRow struct {
 	ID                   int64
 	Name, Email          string
 	Role, Does, LastSeen string
-	Invited              bool // no password yet
+	You                  bool
+	Invited, Expired     bool // no password yet; and no invitation that works
 	// Which actions apply.
 	Resend, Remove, Disable, CodeLost bool
 }
@@ -143,7 +145,7 @@ func (h *Handler) renderTeam(w http.ResponseWriter, r *http.Request, status int,
 	for _, p := range list {
 		role := roleOf(p.Role)
 		row := teamRow{ID: p.ID, Name: p.Name, Email: p.Email, Role: tr(lang, role.Label), Does: tr(lang, role.Does),
-			LastSeen: tr(lang, "Never"), Invited: !p.Active,
+			LastSeen: tr(lang, "Never"), You: isSelf(r, p), Invited: !p.Active, Expired: p.InviteExpired,
 			Resend: !p.Active && h.hasAddress(p.Role) && (!shared || sharedMayResend(list, p)),
 			Remove: p.Role != people.RoleTeam, Disable: !isSelf(r, p), CodeLost: p.HasCode && !isSelf(r, p)}
 		if !p.LastSeen.IsZero() {
@@ -229,6 +231,43 @@ func (h *Handler) teamRecord(r *http.Request, acct int64, action string, id int6
 		acct = 0
 	}
 	h.record(r, acct, action, fmt.Sprintf("person %d, %s", id, role), nil)
+}
+
+// teamActions are the history actions whose summary teamRecord wrote.
+var teamActions = []string{"person invited", "invitation resent", "person removed", "person disabled", "sign-in code reset"}
+
+// teamRecordOf reads a summary teamRecord wrote.
+func teamRecordOf(action, summary string) (id int64, role people.Role, ok bool) {
+	if !slices.Contains(teamActions, action) {
+		return 0, "", false
+	}
+	rest, found := strings.CutPrefix(summary, "person ")
+	num, name, split := strings.Cut(rest, ", ")
+	id, err := strconv.ParseInt(num, 10, 64)
+	return id, people.Role(name), found && split && err == nil
+}
+
+// teamEmails looks up whom the Team page's history rows are about. Without an
+// answer the rows keep the number.
+func (h *Handler) teamEmails(ctx context.Context, acct int64, ids []int64) map[int64]string {
+	if h.People == nil || len(ids) == 0 {
+		return nil
+	}
+	emails, err := h.People.Store.Emails(ctx, ids)
+	if err != nil {
+		h.Logger.Warn("history: people not read", "account_id", acct, "error", err)
+	}
+	return emails
+}
+
+// teamSummary is the summary as the team reads it: the email and the role in
+// words, for the rows teamRecord wrote.
+func teamSummary(lang, action, summary string, emails map[int64]string) string {
+	id, role, ok := teamRecordOf(action, summary)
+	if !ok || emails[id] == "" {
+		return summary
+	}
+	return emails[id] + ", " + tr(lang, roleOf(role).Label)
 }
 
 func teamDone(w http.ResponseWriter, r *http.Request, acct int64, done string) {

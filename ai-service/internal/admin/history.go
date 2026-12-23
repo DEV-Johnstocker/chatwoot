@@ -145,8 +145,17 @@ func (h *Handler) loadHistory(r *http.Request, acct int64) historyData {
 		}
 		data.Full = len(entries) >= historyLimit
 		hb := historyBuilder{h: h, lang: lang, cur: cur, curOK: curOK, docs: docs, docsOK: docsOK, next: map[int64]docState{}}
+		var people []int64
 		for _, e := range entries {
-			data.Entries = append(data.Entries, hb.entry(e))
+			if id, _, ok := teamRecordOf(e.Action, e.Summary); ok {
+				people = append(people, id)
+			}
+		}
+		emails := h.teamEmails(ctx, acct, people)
+		for _, e := range entries {
+			v := hb.entry(e)
+			v.Summary = teamSummary(lang, e.Action, e.Summary, emails)
+			data.Entries = append(data.Entries, v)
 		}
 	}
 	if h.Images != nil {

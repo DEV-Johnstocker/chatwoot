@@ -47,6 +47,9 @@ type Person struct {
 	HasCode  bool    // one-time code set up
 	Active   bool    // has set a password and is not disabled
 	LastSeen time.Time
+	// InviteExpired is set by List only: they have no password yet and no
+	// invitation link that still works.
+	InviteExpired bool
 }
 
 // MayUse reports whether the person may act for the business.
@@ -85,6 +88,13 @@ type Store interface {
 	// List gives that business's people plus the team. Each comes with all
 	// their Accounts, so it is for the Pronto team only.
 	List(ctx context.Context, account int64) ([]Person, error)
+	// Emails gives the email of each id that exists, disabled people included.
+	// It is for the Pronto team only.
+	Emails(ctx context.Context, ids []int64) (map[int64]string, error)
+	// ClientEmails gives those of the emails, in lower case, that belong to a
+	// person with a client role, disabled people included. All others, the
+	// Pronto team's above all, are left out: a client may see the ones given.
+	ClientEmails(ctx context.Context, emails []string) ([]string, error)
 	Disable(ctx context.Context, id int64) error // also ends their sessions and links
 	RemoveFromAccount(ctx context.Context, id, account int64) error
 

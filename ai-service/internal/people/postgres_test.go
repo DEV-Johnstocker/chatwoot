@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"reflect"
 	"slices"
@@ -1324,5 +1325,72 @@ func TestSession_WaitingForTheCodeIsNotSeen(t *testing.T) {
 	}
 	if err != nil || seen != nil {
 		t.Fatalf("err=%v, last seen=%v", err, seen)
+	}
+}
+
+func TestList_InviteExpired(t *testing.T) {
+	db := openDB(t)
+	// Arrange
+	ctx := context.Background()
+	fresh := invite(t, db, "fresh@example.com", RoleStaff, 1)
+	link(t, db, fresh.ID, LinkInvite, "fresh")
+	late := invite(t, db, "late@example.com", RoleStaff, 1)
+	expire(t, db, "pronto_links", link(t, db, late.ID, LinkInvite, "late"))
+	never := invite(t, db, "never@example.com", RoleStaff, 1) // the link could not be stored
+	active := invite(t, db, "active@example.com", RoleStaff, 1)
+	activate(t, db, active.ID)
+	expired := func() map[string]bool {
+		t.Helper()
+		list, err := db.List(ctx, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]bool{}
+		for _, p := range list {
+			out[p.Email] = p.InviteExpired
+		}
+		return out
+	}
+
+	// Act
+	before := expired()
+	link(t, db, late.ID, LinkInvite, "again")
+	after := expired()
+
+	// Assert
+	if want := map[string]bool{fresh.Email: false, late.Email: true, never.Email: true, active.Email: false}; !maps.Equal(before, want) {
+		t.Fatalf("expired %v, want %v", before, want)
+	}
+	if after[late.Email] {
+		t.Fatal("still expired after a new link")
+	}
+}
+
+func TestEmails(t *testing.T) {
+	db := openDB(t)
+	// Arrange
+	ctx := context.Background()
+	team := invite(t, db, "team@example.com", RoleTeam, 0)
+	owner := invite(t, db, "owner@example.com", RoleOwner, 1)
+	gone := invite(t, db, "gone@example.com", RoleStaff, 1)
+	if err := db.Disable(ctx, gone.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	// Act
+	byID, errID := db.Emails(ctx, []int64{team.ID, gone.ID, 999999})
+	clients, errClients := db.ClientEmails(ctx, []string{" Owner@Example.com", gone.Email, team.Email, "nobody@example.com", "import", "bad\x00"})
+	none, errNone := db.ClientEmails(ctx, nil)
+
+	// Assert
+	slices.Sort(clients)
+	if errID != nil || !maps.Equal(byID, map[int64]string{team.ID: team.Email, gone.ID: gone.Email}) {
+		t.Fatalf("by id %v, %v", byID, errID)
+	}
+	if errClients != nil || !slices.Equal(clients, []string{gone.Email, owner.Email}) {
+		t.Fatalf("clients %v, %v", clients, errClients)
+	}
+	if errNone != nil || len(none) != 0 {
+		t.Fatalf("none %v, %v", none, errNone)
 	}
 }

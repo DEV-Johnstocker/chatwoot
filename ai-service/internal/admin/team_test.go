@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/audit"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/people"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/people/peopletest"
 )
@@ -84,7 +85,9 @@ func TestTeam_List(t *testing.T) {
 	owner := e.member("owner@example.com", people.RoleOwner, 3)
 	owner.Name = `<b>Somsri</b>`
 	e.member("staff@example.com", people.RoleStaff, 3)
-	e.db.Add("invited@example.com", people.RoleStaff, "").Accounts = []int64{3}
+	invited := e.db.Add("invited@example.com", people.RoleStaff, "")
+	invited.Accounts = []int64{3}
+	e.link(t, invited)
 	e.member("rival@example.com", people.RoleStaff, 4)
 
 	// Act
@@ -836,16 +839,99 @@ func TestTeam_ResendDoesNotBringBackADisabledPerson(t *testing.T) {
 	e.refused(t, 2)
 }
 
-func TestTeam_RowShowsThePersonsID(t *testing.T) {
+// teamRowOf is the list row that shows email.
+func teamRowOf(t *testing.T, body, email string) string {
+	t.Helper()
+	for _, row := range regexp.MustCompile(`(?s)<tr>.*?</tr>`).FindAllString(body, -1) {
+		if strings.Contains(row, "<strong>"+email+"</strong>") {
+			return row
+		}
+	}
+	t.Fatalf("no row for %s", email)
+	return ""
+}
+
+func TestTeam_InvitationExpired(t *testing.T) {
 	// Arrange
 	e := newTeamEnv(t)
-	p := e.member("staff@example.com", people.RoleStaff, 3)
+	for _, email := range []string{"fresh@example.com", "late@example.com"} {
+		p := e.db.Add(email, people.RoleStaff, "")
+		p.Accounts = []int64{3}
+		e.db.Links[people.HashToken(e.link(t, p))].Expired = email == "late@example.com"
+	}
+	e.member("staff@example.com", people.RoleStaff, 3)
 
 	// Act
-	rec := e.open(t, page("/admin/team?account=3"))
+	before := e.open(t, page("/admin/team?account=3")).Body.String()
+	resent := e.open(t, rowForm("resend", e.byEmail("late@example.com")))
+	after := e.open(t, page("/admin/team?account=3")).Body.String()
 
 	// Assert
-	wantText(t, rec, http.StatusOK, "Person "+strconv.FormatInt(p.ID, 10))
+	const invited, expired = ">Invited</span>", ">Invitation expired</span>"
+	late := teamRowOf(t, before, "late@example.com")
+	if !strings.Contains(late, expired) || strings.Contains(late, invited) || !strings.Contains(late, `value="resend"`) {
+		t.Fatalf("expired row: %s", late)
+	}
+	if row := teamRowOf(t, before, "fresh@example.com"); !strings.Contains(row, invited) || strings.Contains(row, expired) {
+		t.Fatalf("invited row: %s", row)
+	}
+	if row := teamRowOf(t, before, "staff@example.com"); strings.Contains(row, invited) || strings.Contains(row, expired) {
+		t.Fatalf("active row: %s", row)
+	}
+	wantRedirect(t, resent, "/admin/team?account=3&done=sent")
+	if row := teamRowOf(t, after, "late@example.com"); !strings.Contains(row, invited) || strings.Contains(row, expired) {
+		t.Fatalf("row after resend: %s", row)
+	}
+}
+
+func TestTeam_MarksOwnRow(t *testing.T) {
+	// Arrange
+	e := newTeamEnv(t)
+	e.member("staff@example.com", people.RoleStaff, 3)
+
+	// Act
+	own := e.open(t, page("/admin/team?account=3")).Body.String()
+	shared := e.shared(page("/admin/team?account=3")).Body.String()
+
+	// Assert: the shared password is nobody's row.
+	const you = `<span class="badge">You</span>`
+	if !strings.Contains(teamRowOf(t, own, e.me.Email), you) || strings.Count(own, you) != 1 || strings.Contains(shared, you) {
+		t.Fatalf("marked %d and %d rows", strings.Count(own, you), strings.Count(shared, you))
+	}
+	if strings.Contains(own, "Person "+strconv.FormatInt(e.me.ID, 10)) {
+		t.Fatal("a row still shows the number")
+	}
+}
+
+// The stored row has only the number, which the Team page no longer shows, so
+// the history looks the email up, also of someone who was disabled since.
+func TestTeam_HistoryShowsTheEmail(t *testing.T) {
+	// Arrange
+	e := newTeamEnv(t)
+	log := &memHistory{}
+	e.h.Events = log
+	p := e.member("staff@example.com", people.RoleStaff, 3)
+	e.open(t, rowForm("disable", p, "confirm", "yes"))
+	if err := log.Record(context.Background(), audit.Event{AccountID: 3, Actor: "x", Action: "something else", Summary: "person 1, team"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Act
+	history := e.open(t, page("/admin/history?account=3"))
+	e.h.Events = &memEvents{events: []audit.Event{{AccountID: 3, Action: "person disabled", Summary: "person " + strconv.FormatInt(p.ID, 10) + ", client_staff"}}}
+	home := e.open(t, page("/admin?account=3"))
+	e.h.Events = log
+	e.db.EmailsErr = errors.New("database gone")
+	unread := e.open(t, page("/admin/history?account=3"))
+
+	// Assert
+	stored := "person " + strconv.FormatInt(p.ID, 10) + ", client_staff"
+	wantText(t, history, http.StatusOK, "staff@example.com, Client staff", "person 1, team")
+	wantText(t, home, http.StatusOK, "staff@example.com, Client staff")
+	wantText(t, unread, http.StatusOK, stored)
+	if strings.Contains(history.Body.String(), stored) {
+		t.Fatal("the number is still shown")
+	}
 }
 
 func TestTeam_Thai(t *testing.T) {

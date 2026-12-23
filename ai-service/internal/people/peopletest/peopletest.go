@@ -38,6 +38,7 @@ type Store struct {
 	EndErr     error // EndSession fails with it
 	ListErr    error // List fails with it
 	LinkErr    error // NewLink fails with it
+	EmailsErr  error // Emails and ClientEmails fail with it
 }
 
 type Person struct {
@@ -123,9 +124,50 @@ func (m *Store) List(_ context.Context, account int64) ([]people.Person, error) 
 				one.LastSeen = s.LastSeen
 			}
 		}
+		one.InviteExpired = p.Password == "" && !m.invited(p.ID)
 		out = append(out, one)
 	}
 	slices.SortFunc(out, func(a, b people.Person) int { return strings.Compare(a.Email, b.Email) })
+	return out, nil
+}
+
+// invited reports an invitation link of the person that still works.
+func (m *Store) invited(id int64) bool {
+	for _, l := range m.Links {
+		if l.User == id && l.Kind == people.LinkInvite && !l.Used && !l.Expired {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *Store) Emails(_ context.Context, ids []int64) (map[int64]string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.EmailsErr != nil {
+		return nil, m.EmailsErr
+	}
+	out := map[int64]string{}
+	for _, id := range ids {
+		if p := m.People[id]; p != nil {
+			out[id] = p.Email
+		}
+	}
+	return out, nil
+}
+
+func (m *Store) ClientEmails(_ context.Context, emails []string) ([]string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.EmailsErr != nil {
+		return nil, m.EmailsErr
+	}
+	var out []string
+	for _, e := range emails {
+		if p := m.byEmail(e); p != nil && (p.Role == people.RoleOwner || p.Role == people.RoleStaff) {
+			out = append(out, p.Email)
+		}
+	}
 	return out, nil
 }
 

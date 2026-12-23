@@ -81,8 +81,15 @@ func (h *Handler) showHome(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			h.Logger.Warn("home: recent changes failed", "account_id", acct, "error", err)
 		}
+		var people []int64
 		for _, ev := range events {
-			d.Recent = append(d.Recent, recentView{When: h.whenIn(lang, ev.At), Who: ev.Actor, What: ev.Action, Detail: ev.Summary})
+			if id, _, ok := teamRecordOf(ev.Action, ev.Summary); ok {
+				people = append(people, id)
+			}
+		}
+		emails := h.teamEmails(r.Context(), acct, people)
+		for _, ev := range events {
+			d.Recent = append(d.Recent, recentView{When: h.whenIn(lang, ev.At), Who: ev.Actor, What: ev.Action, Detail: teamSummary(lang, ev.Action, ev.Summary, emails)})
 		}
 	}
 	acctQ := "?account=" + strconv.FormatInt(acct, 10)

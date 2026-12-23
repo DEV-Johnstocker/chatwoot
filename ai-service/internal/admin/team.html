@@ -81,7 +81,7 @@
       <tbody>
       {{range .Rows}}
         <tr>
-          <td><strong>{{or .Name .Email}}</strong>{{if .Name}}<span class="team-email">{{.Email}}</span>{{end}}{{if .Invited}} <span class="badge scheduled">{{T "Invited"}}</span>{{end}}<span class="team-email">{{T "Person %d" .ID}}</span></td>
+          <td><strong>{{or .Name .Email}}</strong>{{if .Name}}<span class="team-email">{{.Email}}</span>{{end}}{{if .You}} <span class="badge">{{T "You"}}</span>{{end}}{{if .Expired}} <span class="badge expired">{{T "Invitation expired"}}</span>{{else if .Invited}} <span class="badge scheduled">{{T "Invited"}}</span>{{end}}</td>
           <td data-label="{{T "Role"}}">{{.Role}}</td>
           <td data-label="{{T "Can do"}}">{{.Does}}</td>
           <td data-label="{{T "Last seen"}}">{{.LastSeen}}</td>

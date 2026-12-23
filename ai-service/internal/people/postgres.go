@@ -195,19 +195,53 @@ func (p *Postgres) ByEmail(ctx context.Context, email string) (Person, string, e
 // new to have reached the person's row; one still waiting for its code does not.
 func (p *Postgres) List(ctx context.Context, account int64) ([]Person, error) {
 	rows, _ := p.Pool.Query(ctx, selectPerson+`,
-		(SELECT max(s.last_seen_at) FROM pronto_sessions s WHERE s.user_id = u.id AND s.code_ok)
+		(SELECT max(s.last_seen_at) FROM pronto_sessions s WHERE s.user_id = u.id AND s.code_ok),
+		u.password_hash = '' AND NOT EXISTS (SELECT 1 FROM pronto_links l
+			WHERE l.user_id = u.id AND l.kind = 'invite' AND l.used_at IS NULL AND l.expires_at > now())
 		FROM pronto_users u
 		WHERE u.disabled_at IS NULL AND (u.role = 'team'
 			OR EXISTS (SELECT 1 FROM pronto_user_accounts a WHERE a.user_id = u.id AND a.account_id = $1))
 		ORDER BY u.email`, account)
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Person, error) {
 		var session *time.Time
-		person, err := scanPerson(r, &session)
+		var expired bool
+		person, err := scanPerson(r, &session, &expired)
+		person.InviteExpired = expired
 		if session != nil && session.After(person.LastSeen) {
 			person.LastSeen = *session
 		}
 		return person, err
 	})
+}
+
+// Emails is for showing whom a change was about.
+func (p *Postgres) Emails(ctx context.Context, ids []int64) (map[int64]string, error) {
+	rows, _ := p.Pool.Query(ctx, "SELECT id, email FROM pronto_users WHERE id = ANY($1)", ids)
+	out := map[int64]string{}
+	var id int64
+	var email string
+	_, err := pgx.ForEachRow(rows, []any{&id, &email}, func() error {
+		out[id] = email
+		return nil
+	})
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	return out, nil
+}
+
+// ClientEmails names the two client roles, so that a role added later is left
+// out until someone decides otherwise.
+func (p *Postgres) ClientEmails(ctx context.Context, emails []string) ([]string, error) {
+	var clean []string
+	for _, e := range emails {
+		if e, ok := cleanEmail(e); ok {
+			clean = append(clean, e)
+		}
+	}
+	rows, _ := p.Pool.Query(ctx, "SELECT email FROM pronto_users WHERE email = ANY($1) AND role IN ('client_owner', 'client_staff')", clean)
+	out, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	return out, mapErr(err)
 }
 
 // Disable shuts the person out at once.
