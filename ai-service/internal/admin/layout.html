@@ -102,6 +102,7 @@
     border: 1px solid var(--field-border); border-radius: 8px; padding: 10px 12px; min-height: 44px;
   }
   select { width: 100%; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--field-border); border-radius: 8px; padding: 10px 12px; min-height: 44px; }
+  :is(input, textarea)[aria-invalid="true"] { border-color: var(--err-text); box-shadow: 0 0 0 1px var(--err-text); }
   input::placeholder { color: var(--muted); }
   .field-hint { color: var(--muted); font-size: .875rem; margin: 6px 0 0; }
   /* Buttons: three kinds everywhere. Secondary (default), primary (one per form,

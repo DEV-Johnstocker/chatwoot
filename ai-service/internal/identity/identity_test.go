@@ -860,6 +860,95 @@ func TestLower_RepeatedForALateRaise(t *testing.T) {
 	}
 }
 
+// A raise that got no answer can still happen after the next person's set-up,
+// so that one must not take the repeated lowering away.
+func TestLower_AnotherSetUpKeepsTheRepeat(t *testing.T) {
+	// Arrange
+	e := newEnv(t)
+	ctx := context.Background()
+	mali, nok := e.person(t, "Mali", people.RoleStaff, shopA), e.person(t, "Nok", people.RoleStaff, shopA)
+	roles := 0
+	e.cw.after = func(call string) int {
+		if strings.HasSuffix(call, "/account_users") {
+			if roles++; roles == 2 { // the person's, then the raise
+				return 504
+			}
+		}
+		return 0
+	}
+	_, lost := e.s.Agent(ctx, mali, shopA)
+	before := e.lowerIn(t)
+
+	// Act: Nok's set-up works at once, then the lost raise happens after all.
+	e.agent(t, nok, shopA)
+	between := e.lowerIn(t)
+	service := e.cw.made(serviceName)[0].ID
+	e.cw.set(func() { e.cw.roles[[2]int64{shopA, service}] = "administrator" })
+	e.soon(t)
+	e.s.round(ctx)
+	lowered := e.serviceRole(t)
+
+	// Assert
+	if !errors.Is(lost, ErrUnavailable) || before < 4*time.Minute || between < before-time.Second {
+		t.Errorf("%v: due in %v, then in %v", lost, before, between)
+	}
+	if lowered != "agent" || e.lowerIn(t) != 0 {
+		t.Fatalf("role %q, still due in %v", lowered, e.lowerIn(t))
+	}
+}
+
+// lowerIn is how long the business's service user is left as it is; 0 when
+// nothing is due.
+func (e *env) lowerIn(t *testing.T) time.Duration {
+	t.Helper()
+	var secs float64
+	if err := e.people.Pool.QueryRow(context.Background(), `SELECT coalesce(extract(epoch FROM max(lower_after) - now()), 0)::float8
+		FROM pronto_chatwoot_users`).Scan(&secs); err != nil {
+		t.Fatal(err)
+	}
+	return time.Duration(secs * float64(time.Second))
+}
+
+// Chatwoot refuses for good: asking every five minutes repairs nothing and
+// fills the log. An outage is tried again as soon as before.
+func TestLower_RefusedForGoodBacksOff(t *testing.T) {
+	// Arrange
+	e := newEnv(t)
+	ctx := context.Background()
+	e.cw.set(func() { e.cw.stuck = true })
+	e.agent(t, e.person(t, "Mali", people.RoleStaff, shopA), shopA)
+	answer := 403
+	e.cw.set(func() {
+		e.cw.fail = func(call string) int {
+			if strings.HasSuffix(call, "/account_users") {
+				return answer
+			}
+			return 0
+		}
+	})
+	wait := func() time.Duration {
+		e.soon(t)
+		e.s.round(ctx)
+		return e.lowerIn(t).Round(time.Minute)
+	}
+
+	// Act
+	var refused []time.Duration
+	for range 6 {
+		refused = append(refused, wait())
+	}
+	e.cw.set(func() { answer = 503 })
+	outage := wait()
+	e.cw.set(func() { answer = 403 })
+	again := wait()
+
+	// Assert
+	want := []time.Duration{5 * time.Minute, 10 * time.Minute, 20 * time.Minute, 40 * time.Minute, time.Hour, time.Hour}
+	if !slices.Equal(refused, want) || outage != 5*time.Minute || again != 5*time.Minute {
+		t.Fatalf("refused %v, outage %v, refused again %v", refused, outage, again)
+	}
+}
+
 func TestAgent_RaisesNobodyWhenNoInboxIsMissing(t *testing.T) {
 	list := func(ids ...int64) func(context.Context, int64) ([]int64, error) {
 		return func(context.Context, int64) ([]int64, error) { return ids, nil }
@@ -943,7 +1032,7 @@ func TestAgent_NewNameReachesChatwootAtTheNextCheck(t *testing.T) {
 	e.agent(t, p, shopA)
 
 	// Act
-	err := (&people.Service{Store: e.people}).SetName(ctx, p.ID, " Malee ")
+	err := (&people.Service{Store: e.people}).SetName(ctx, p, " Malee ")
 	if err != nil {
 		t.Fatal(err)
 	}

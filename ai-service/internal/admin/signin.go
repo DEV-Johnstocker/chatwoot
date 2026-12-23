@@ -524,6 +524,9 @@ func (s *signInPages) welcome(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, people.ErrName):
 		v.Error = "name"
 		s.render(w, r, http.StatusUnprocessableEntity, v)
+	case errors.Is(err, people.ErrNameReserved):
+		v.Error = "reserved"
+		s.render(w, r, http.StatusUnprocessableEntity, v)
 	case errors.Is(err, people.ErrPasswordLength):
 		v.Error = "password"
 		s.render(w, r, http.StatusUnprocessableEntity, v)

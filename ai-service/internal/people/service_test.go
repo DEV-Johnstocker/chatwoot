@@ -699,6 +699,9 @@ var badNames = map[string]string{
 	"written backwards": "Mali\u202eotnorP",
 	"a line separator":  "Mali\u2028Pronto",
 	"broken text":       "Mali\xff",
+	"a hidden space":    "Ma\u200bli",
+	"a hidden joiner":   "Ma\u2060li",
+	"a byte order mark": "Mali\ufeff",
 }
 
 func TestSetPassword_BadNameChangesNothing(t *testing.T) {
@@ -725,9 +728,9 @@ func TestSetName(t *testing.T) {
 	p := f.add("owner@example.com", RoleOwner, "hash")
 	longest := strings.Repeat("ก", 100)
 
-	for _, given := range []string{" Mali ", "O'Brien 2", longest} {
+	for _, given := range []string{" Mali ", "O'Brien 2", "नमस्\u200dते", "می\u200cخواهم", longest} {
 		// Act
-		err := f.SetName(ctx, p.ID, given)
+		err := f.SetName(ctx, p.Person, given)
 
 		// Assert
 		if err != nil || p.Name != strings.TrimSpace(given) {
@@ -736,15 +739,53 @@ func TestSetName(t *testing.T) {
 	}
 	for name, given := range badNames {
 		// Act
-		err := f.SetName(ctx, p.ID, given)
+		err := f.SetName(ctx, p.Person, given)
 
 		// Assert
 		if !errors.Is(err, ErrName) || p.Name != longest {
 			t.Errorf("%s: %v, name %q", name, err, p.Name)
 		}
 	}
-	if err := f.SetName(ctx, 99, "Mali"); !errors.Is(err, ErrNotFound) {
+	if err := f.SetName(ctx, Person{ID: 99}, "Mali"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("nobody: %v", err)
+	}
+}
+
+// A client's person called Pronto could pass for us, to colleagues and to
+// customers. Only that word is ours: other people's names are free.
+func TestName_ProntoIsOurs(t *testing.T) {
+	ctx := context.Background()
+	for _, role := range []Role{RoleOwner, RoleStaff, RoleTeam} {
+		for _, given := range []string{"Pronto", "PRONTO", "pronto team", "Mali (Pronto)", "Mali_Pronto", "Pron\u200dto", "Ｐｒｏｎｔｏ"} {
+			// Arrange
+			f := newFlows(t)
+			p := f.add("person@example.com", role, "hash")
+			p.Name = "Mali"
+			password := p.Password
+			f.db.Links[HashToken("good")] = &peopletest.Link{User: p.ID, Kind: LinkInvite}
+
+			// Act
+			byName := f.SetName(ctx, p.Person, given)
+			after := p.Name
+			byLink := f.SetPassword(ctx, "good", given, goodPW)
+
+			// Assert
+			if role == RoleTeam {
+				if byName != nil || byLink != nil {
+					t.Errorf("team %q: %v %v", given, byName, byLink)
+				}
+				continue
+			}
+			if !errors.Is(byName, ErrNameReserved) || !errors.Is(byLink, ErrNameReserved) || after != "Mali" || p.Password != password || f.db.Links[HashToken("good")].Used {
+				t.Errorf("%s %q: %v %v, name %q", role, given, byName, byLink, after)
+			}
+		}
+	}
+	// Words that only contain it are names like any other.
+	f := newFlows(t)
+	p := f.add("person@example.com", RoleStaff, "hash")
+	if err := f.SetName(ctx, p.Person, "Prontolino"); err != nil {
+		t.Error(err)
 	}
 }
 

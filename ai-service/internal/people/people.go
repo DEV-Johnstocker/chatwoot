@@ -12,6 +12,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 // Role says what a person may do. A person has exactly one.
@@ -66,15 +68,29 @@ func (p Person) MayUse(account int64) bool {
 const maxName = 100 // characters, as in schema v30
 
 // cleanName is ErrName for a name that is missing, too long, or holds signs
-// that show nothing or change the order of the text around it.
-func cleanName(name string) (string, error) {
+// that show nothing or change the order of the text around it. The two joiners
+// (U+200C, U+200D) stay: Persian and several Indian scripts need them.
+func cleanName(name string, role Role) (string, error) {
 	name = strings.TrimSpace(name)
-	hidden := func(r rune) bool { return unicode.In(r, unicode.Cc, unicode.Zl, unicode.Zp, unicode.Bidi_Control) }
+	hidden := func(r rune) bool {
+		return r == '\u200b' || r == '\u2060' || r == '\ufeff' || unicode.In(r, unicode.Cc, unicode.Zl, unicode.Zp, unicode.Bidi_Control)
+	}
 	if !utf8.ValidString(name) || utf8.RuneCountInString(name) > maxName ||
 		!strings.ContainsFunc(name, unicode.IsLetter) || strings.ContainsFunc(name, hidden) {
 		return "", ErrName
 	}
+	if role != RoleTeam && saysPronto(name) {
+		return "", ErrNameReserved
+	}
 	return name, nil
+}
+
+// saysPronto reports whether Pronto is a word of the name, however it is
+// written: a client's person must not pass for the Pronto team.
+func saysPronto(name string) bool {
+	plain := strings.NewReplacer("\u200c", "", "\u200d", "").Replace(norm.NFKC.String(name))
+	return slices.ContainsFunc(strings.FieldsFunc(plain, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsMark(r) }),
+		func(word string) bool { return strings.EqualFold(word, "pronto") })
 }
 
 // Session is a signed-in browser.
@@ -93,6 +109,7 @@ var (
 	ErrCodeAlreadySet = errors.New("a one-time code is already set up")
 	ErrHasPassword    = errors.New("this person already has a password")
 	ErrName           = errors.New("the name is missing, too long or not plain text")
+	ErrNameReserved   = errors.New("only the Pronto team may be called Pronto")
 )
 
 // Store keeps people, sessions and links.

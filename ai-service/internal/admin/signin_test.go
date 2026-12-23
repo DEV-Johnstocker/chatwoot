@@ -724,6 +724,7 @@ func TestWelcome_AsksForAName(t *testing.T) {
 	without := c.do(submit("/admin/welcome", "t", token, "password", personPW))
 	broken := c.do(submit("/admin/welcome", "t", token, "name", "<b>Mali\x07", "password", personPW))
 	short := c.do(submit("/admin/welcome", "t", token, "name", "มะลิ <b>", "password", "short"))
+	ours := c.do(submit("/admin/welcome", "t", token, "name", "Pronto Support", "password", personPW))
 	unchanged := p.Name == "" && p.Password == "" && !e.db.Links[people.HashToken(token)].Used
 	set := c.do(submit("/admin/welcome", "t", token, "name", " มะลิ ", "password", personPW))
 
@@ -733,6 +734,7 @@ func TestWelcome_AsksForAName(t *testing.T) {
 	for _, rec := range []*httptest.ResponseRecorder{without, broken} {
 		wantText(t, rec, http.StatusUnprocessableEntity, "Enter your name, up to 100 characters.", `aria-invalid="true" aria-describedby="name-hint error"`, `aria-describedby="password-hint"`)
 	}
+	wantText(t, ours, http.StatusUnprocessableEntity, "Only the Pronto team can use the name Pronto.", `aria-invalid="true" aria-describedby="name-hint error"`, `[aria-invalid="true"] {`)
 	wantText(t, short, http.StatusUnprocessableEntity, `value="มะลิ <b>"`, `aria-describedby="name-hint"`, `aria-describedby="password-hint error"`)
 	if !unchanged || strings.Contains(short.Body.String(), "<b>") {
 		t.Error("a refused form changed something, or the name is not escaped")

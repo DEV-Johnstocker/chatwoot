@@ -40,6 +40,7 @@ type claim struct {
 	until   time.Time // tells this lease from a later one
 	address string
 	userID  int64 // the Chatwoot user's id; 0 before there is one
+	toLower bool  // a lowering was still to come when the lease was taken
 }
 
 type membership struct{ person, account int64 }
@@ -97,12 +98,14 @@ func lease(ctx context.Context, q querier, column string, owner int64, address s
 		VALUES ($1, $2, clock_timestamp() + make_interval(secs => $3))
 		ON CONFLICT (`+column+`) DO UPDATE SET busy_until = EXCLUDED.busy_until
 			WHERE c.busy_until IS NULL OR c.busy_until < clock_timestamp()
-		RETURNING id, busy_until, address, coalesce(chatwoot_user_id, 0)`, owner, address, leaseFor.Seconds()))
+		RETURNING `+claimed, owner, address, leaseFor.Seconds()))
 }
+
+const claimed = "id, busy_until, address, coalesce(chatwoot_user_id, 0), lower_after IS NOT NULL"
 
 func scanClaim(row pgx.Row) (claim, error) {
 	var c claim
-	err := row.Scan(&c.row, &c.until, &c.address, &c.userID)
+	err := row.Scan(&c.row, &c.until, &c.address, &c.userID, &c.toLower)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return claim{}, errBusy
 	}
@@ -141,9 +144,10 @@ func held(tag pgconn.CommandTag, err error) error {
 }
 
 // toLower notes that the service user may be an administrator from now on, and
-// is to be made an agent after wait if nobody has cleared the note by then.
+// is to be made an agent after wait if nobody has cleared the note by then. A
+// later time that is already noted stays: a call that was given up needs it.
 func (p *Postgres) toLower(ctx context.Context, c claim, wait time.Duration) error {
-	return held(p.Pool.Exec(ctx, `UPDATE pronto_chatwoot_users SET lower_after = now() + make_interval(secs => $3)
+	return held(p.Pool.Exec(ctx, `UPDATE pronto_chatwoot_users SET lower_after = greatest(lower_after, now() + make_interval(secs => $3))
 		WHERE id = $1 AND busy_until = $2`, c.row, c.until, wait.Seconds()))
 }
 
@@ -166,7 +170,7 @@ func (p *Postgres) claimRaised(ctx context.Context, account int64) (claim, error
 	c, err := scanClaim(p.Pool.QueryRow(ctx, `
 		UPDATE pronto_chatwoot_users SET busy_until = clock_timestamp() + make_interval(secs => $2)
 		WHERE service_account_id = $1 AND `+lowerDue+`
-		RETURNING id, busy_until, address, coalesce(chatwoot_user_id, 0)`, account, leaseFor.Seconds()))
+		RETURNING `+claimed, account, leaseFor.Seconds()))
 	if errors.Is(err, errBusy) {
 		err = errNotDue
 	}
@@ -204,7 +208,7 @@ func (p *Postgres) claimRemoval(ctx context.Context, m membership) (claim, error
 		c, err = scanClaim(tx.QueryRow(ctx, `
 			UPDATE pronto_chatwoot_users SET busy_until = clock_timestamp() + make_interval(secs => $2)
 			WHERE user_id = $1 AND (busy_until IS NULL OR busy_until < clock_timestamp())
-			RETURNING id, busy_until, address, coalesce(chatwoot_user_id, 0)`, m.person, leaseFor.Seconds()))
+			RETURNING `+claimed, m.person, leaseFor.Seconds()))
 		return err
 	})
 	return c, err

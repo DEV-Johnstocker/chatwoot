@@ -82,6 +82,7 @@ type Service struct {
 
 	mu     sync.Mutex
 	agents map[membership]cached
+	denied map[int64]int // by business: lowerings refused for good, one after the other
 }
 
 type cached struct {
@@ -365,7 +366,8 @@ func (s *Service) missing(ctx context.Context, account int64, joined []int64) (b
 
 // lower makes the service user an agent, who sees no inbox at all. If that
 // fails Run does it. It also does it again when the raise got no clear answer:
-// that call may still take effect.
+// that call may still take effect. The same goes for a raise before this one,
+// whose repeat was still to come when this work began.
 func (s *Service) lower(ctx context.Context, c claim, account, serviceID int64, answered bool) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), lowerLimit)
 	defer cancel()
@@ -375,7 +377,7 @@ func (s *Service) lower(ctx context.Context, c claim, account, serviceID int64, 
 		return
 	}
 	var err error
-	if answered {
+	if answered && !c.toLower {
 		err = s.Store.lowered(ctx, c)
 	} else {
 		err = s.Store.toLower(ctx, c, settle)
@@ -422,15 +424,36 @@ func (s *Service) lowerLeft(ctx context.Context, account int64) {
 	later, cancel := context.WithTimeout(context.WithoutCancel(ctx), lowerLimit) // the try may have used up its time
 	defer cancel()
 	if err != nil && !chatwoot.NotFound(err) { // not found: the business was deleted
-		log.Error("identity: service user is still an administrator, will try again", "error", err)
-		if err := s.Store.toLower(later, c, settle); err != nil {
+		wait := s.lowerAgainIn(account, errors.Is(chatwootError(err), ErrRefused))
+		log.Error("identity: service user is still an administrator, will try again", "error", err, "again_in", wait.String())
+		if err := s.Store.toLower(later, c, wait); err != nil {
 			log.Error("identity: lowering not put off", "error", err)
 		}
 		return
 	}
+	s.lowerAgainIn(account, false)
 	if err := s.Store.lowered(later, c); err != nil {
 		log.Error("identity: lowering not recorded, will be repeated", "error", err)
 	}
+}
+
+// lowerAgainIn is how long to wait after a lowering that failed: settle, and
+// twice as long each time while Chatwoot refuses for good, up to an hour. That
+// needs a repair by hand (deploy/README.md), which asking often does not
+// hasten. The count is in memory: after a restart it starts again.
+func (s *Service) lowerAgainIn(account int64, refused bool) time.Duration {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !refused {
+		delete(s.denied, account)
+		return settle
+	}
+	if s.denied == nil {
+		s.denied = map[int64]int{}
+	}
+	wait := min(settle<<min(s.denied[account], 4), time.Hour)
+	s.denied[account]++
+	return wait
 }
 
 func (s *Service) round(ctx context.Context) {
