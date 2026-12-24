@@ -488,7 +488,8 @@
     const meta = document.querySelector('meta[name="pronto-person"]');
     return meta ? meta.content : '0';
   };
-  const dotsName = dotsKey + personHere();
+  // Chat numbers repeat from one business to the next.
+  const dotsName = (main) => `${dotsKey}${personHere()}.${main.dataset.account}`;
   const forgetDots = (which) => (inStorage(Object.keys) || []).filter((name) => name.startsWith(dotsKey) && which(name))
     .forEach((name) => inStorage((s) => s.removeItem(name)));
   const draftForms = () => [...document.querySelectorAll('form[data-draft]')];
@@ -525,7 +526,7 @@
   };
   for (const { content } of document.querySelectorAll('meta[name="pronto-person"]')) {
     forgetDrafts((name) => !name.startsWith(content + '.'));
-    forgetDots((name) => name !== dotsKey + content);
+    forgetDots((name) => !name.startsWith(`${dotsKey}${content}.`));
   }
   // A page that answers a form lies at the form's address. Reloading it, or
   // coming back to it, should open the chat and send nothing.
@@ -537,7 +538,8 @@
   }
   showDrafts();
   document.addEventListener('submit', (event) => {
-    if (event.target.matches('form[action="/admin/signout"]')) forgetDrafts(() => true);
+    if (!event.target.matches('form[action="/admin/signout"]')) return;
+    forgetDrafts(() => true);
     forgetDots(() => true);
   });
 
@@ -668,15 +670,30 @@
   // A chat that came to need a person keeps a dot until somebody opens it in
   // this tab. Chatwoot's own unread count is no help: reading here does not
   // change it. The tab keeps chat numbers only, for one person and one view.
-  const readDots = () => {
-    const kept = inStorage((s) => JSON.parse(s.getItem(dotsName))) || {};
-    return { view: kept.view, seen: kept.seen || {}, dots: new Set(kept.dots) };
+  const readDots = (main) => {
+    const kept = inStorage((s) => JSON.parse(s.getItem(dotsName(main)))) || {};
+    return { view: kept.view, more: kept.more, seen: kept.seen || {}, dots: new Set(kept.dots) };
   };
+  const writeDots = (main, kept) => inStorage((s) => s.setItem(dotsName(main), JSON.stringify({ ...kept, dots: [...kept.dots] })));
   const needsPerson = (row) => row.querySelector('.pill.needs') !== null;
-  // Below all the chats that were there before it, a chat only moved up from the next page.
-  const cameUp = (rows, seen) => (row, i) => keyOf(row) in seen || rows.slice(i).some((other) => keyOf(other) in seen);
-  const newlyNeeds = (rows, seen) => rows.filter(cameUp(rows, seen)).filter((row) => needsPerson(row) && seen[keyOf(row)] !== true);
+  // A chat that was not here before may only have moved in from another page:
+  // up from the next one, below all that were here, or down from the one before.
+  const isNew = (main, rows, { seen, more }) => {
+    if (main.querySelector('[data-pages="before"]')) return () => false;
+    const last = rows.findLastIndex((row) => keyOf(row) in seen);
+    return (row, i) => !more || i < last;
+  };
+  const newlyNeeds = (main, rows, kept) => {
+    const came = isNew(main, rows, kept);
+    return rows.filter((row, i) => (keyOf(row) in kept.seen ? !kept.seen[keyOf(row)] : came(row, i))).filter(needsPerson);
+  };
+  // The found chats of a search stay as they are in a redraw, with their dots.
+  const clearDot = (row) => {
+    row.classList.remove('unread');
+    row.querySelectorAll('.new-dot').forEach((dot) => dot.remove());
+  };
   const drawDot = (row) => {
+    clearDot(row);
     row.classList.add('unread');
     const dot = el('span', 'new-dot', '');
     dot.append(el('span', 'visually-hidden', t('New')));
@@ -686,14 +703,18 @@
   const isOpen = (row) => row.querySelector('a[aria-current]') !== null;
   // Draws the dots and returns the rows that just got one.
   const updateDots = (main) => {
-    const rows = rowsOf(main), kept = readDots();
+    const rows = rowsOf(main), kept = readDots(main);
     kept.dots.delete(location.pathname.split('/').pop()); // the open chat
-    const fresh = kept.view === location.search ? newlyNeeds(rows, kept.seen).filter((row) => !isOpen(row)) : [];
+    const fresh = kept.view === location.search ? newlyNeeds(main, rows, kept).filter((row) => !isOpen(row)) : [];
     fresh.forEach((row) => kept.dots.add(keyOf(row)));
     rows.filter((row) => isOpen(row) || !needsPerson(row)).forEach((row) => kept.dots.delete(keyOf(row)));
-    rows.filter((row) => kept.dots.has(keyOf(row))).forEach(drawDot);
-    const seen = Object.fromEntries(rows.map((row) => [keyOf(row), needsPerson(row)]));
-    inStorage((s) => s.setItem(dotsName, JSON.stringify({ view: location.search, seen, dots: [...kept.dots] })));
+    rows.forEach((row) => (kept.dots.has(keyOf(row)) ? drawDot : clearDot)(row));
+    // A list that could not be read says nothing about who was there.
+    if (!main.querySelector('[data-list-off], [data-part="problem"]')) {
+      Object.assign(kept, { view: location.search, more: main.querySelector('[data-pages="next"]') !== null,
+        seen: Object.fromEntries(rows.map((row) => [keyOf(row), needsPerson(row)])) });
+    }
+    writeDots(main, kept);
     return fresh;
   };
   const callForPerson = (row) => {
@@ -749,10 +770,15 @@
   // news waits for the next look, at most three times.
   const handInList = (main) => {
     let last = 0, waited = 0;
-    main.addEventListener('pointermove', (event) => { if (event.target.closest('.inbox-rows')) last = Date.now(); }, { passive: true });
-    return () => {
-      waited = Date.now() - last < 1500 && waited < 3 ? waited + 1 : 0;
-      return waited > 0;
+    const note = (event) => { if (event.target.closest('.inbox-rows')) last = Date.now(); };
+    for (const kind of ['pointermove', 'pointerdown']) main.addEventListener(kind, note, { passive: true });
+    const isThere = () => Date.now() - last < 1500;
+    return {
+      isThere,
+      holds: () => {
+        waited = isThere() && waited < 3 ? waited + 1 : 0;
+        return waited > 0;
+      },
     };
   };
   const showArrived = (main) => {
@@ -772,13 +798,16 @@
     ask.send();
   });
   const keepFresh = (main) => {
-    const handThere = handInList(main);
+    const hand = handInList(main);
     const every = 5000, slowest = 60000, forgotten = 2 * 60 * 60 * 1000;
     let wait = every, failed = 0, timer = 0, busy = false, touched = Date.now(), drawnAt = Date.now();
     const sayOff = (off) => { for (const note of main.querySelectorAll('[data-live-off]')) note.hidden = !off; };
+    // No drawing over a form on its way (its answer is a new page), nor under
+    // a hand that came while the page was on its way.
+    const inTheWay = (wasThere) => main.querySelector('form[data-sending]') !== null || (!wasThere && hand.isThere());
     const draw = async () => {
-      const page = await fetchPage();
-      if (main.querySelector('form[data-sending]')) return; // its answer is a new page
+      const wasThere = hand.isThere(), page = await fetchPage();
+      if (inTheWay(wasThere)) return;
       const next = page.querySelector('main[data-changed]');
       if (!next) { // signed out, or no longer allowed: let the browser show what is there
         reloadSafely();
@@ -794,7 +823,7 @@
     };
     // Once a minute anyway, for "2 min" to become "3 min".
     const isOld = (changed) => changed || Date.now() - drawnAt > 60000;
-    const mayDraw = (changed) => isOld(changed) && !handThere();
+    const mayDraw = (changed) => isOld(changed) && !hand.holds();
     const follow = async (changed) => {
       if (inUse(main)) {
         if (changed) sayNews(main);

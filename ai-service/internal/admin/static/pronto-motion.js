@@ -52,7 +52,9 @@
   });
 
   // The button somebody pressed says that it works until the next page is there.
-  const worksLong = (button) => button.form.method === 'post' && !button.closest('.seg'); // .seg: theme, language
+  // Not the small switches for theme and language (.seg), nor a form that has
+  // its own words for it (data-busy).
+  const worksLong = (button) => button.form.method === 'post' && !button.closest('.seg, form[data-busy]');
   const working = (on) => (button) => button.classList.toggle('working', on);
   window.addEventListener('submit', (event) => {
     const button = event.submitter;

@@ -39,6 +39,9 @@ the element `data-mark="NAME"`, a name that stays the same from page to page.
 ## Evidence
 
 2026-12-24, LOCAL, against a stand-in for Chatwoot with invented people: gates
-1 and 2 pass (613 tests of the admin pages, 57 other packages with the race
-detector). Gate 3 passes in Chrome: 86 checks in the three settings. Not tried:
+1 and 2 pass (614 tests of the admin pages, 57 other packages with the race
+detector). Gate 3 passes in Chrome: 86 checks in the three settings.
+A first review found six faults, among them a dot that any
+form took away and no dot in the view "Needs a person"; they are fixed, with 15
+checks in Chrome for the dots. Not tried:
 Safari, Firefox, a real phone, a screen reader, a real Chatwoot.

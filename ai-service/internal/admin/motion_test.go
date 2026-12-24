@@ -116,3 +116,26 @@ func TestMotion_InventoryNamesWhatMayChange(t *testing.T) {
 		}
 	}
 }
+
+// The dots of the Inbox need these marks in the page. Without one of them no
+// page fails: a dot is only wrong, missing or shown for another business.
+func TestMotion_InboxHasTheMarksTheDotsNeed(t *testing.T) {
+	// Arrange
+	page, script := readFile(t, "inbox.html"), readFile(t, "static/admin.js")
+
+	for mark, use := range map[string]string{
+		`data-account="{{.AccountID}}"`: `main.dataset.account`,
+		`data-list-off`:                 `[data-list-off]`,
+		`data-part="problem"`:           `[data-part="problem"]`,
+		`data-pages="before"`:           `[data-pages="before"]`,
+		`data-pages="next"`:             `[data-pages="next"]`,
+	} {
+		// Act
+		inPage, inScript := strings.Contains(page, mark), strings.Contains(script, use)
+
+		// Assert
+		if !inPage || !inScript {
+			t.Errorf("%s: in the page %v, used by the script %v", mark, inPage, inScript)
+		}
+	}
+}

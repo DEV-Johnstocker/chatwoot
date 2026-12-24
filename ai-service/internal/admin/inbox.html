@@ -229,7 +229,7 @@
 <body{{if client}} class="client"{{end}}>
 <div class="shell">
 {{template "nav" "inbox"}}
-<main id="main" class="inbox{{if .AllQuiet}} none{{end}}" data-page="{{.Page}}"{{with .ChangedURL}} data-changed="{{.}}"{{end}}{{with .Self}} data-self="{{.}}"{{end}}>
+<main id="main" class="inbox{{if .AllQuiet}} none{{end}}" data-page="{{.Page}}" data-account="{{.AccountID}}"{{with .ChangedURL}} data-changed="{{.}}"{{end}}{{with .Self}} data-self="{{.}}"{{end}}>
 {{if .Problem}}
   <section class="all" aria-label="{{T "Inbox"}}" data-part="problem">
     <div class="inbox-quiet"><h1>{{T "Inbox"}}</h1>{{template "inbox-said" .Said}}<p role="alert">{{.Problem}}</p>{{with .RetryURL}}<a class="btn" href="{{.}}">{{T "Try again"}}</a>{{end}}{{template "inbox-kept" .Kept}}</div>
@@ -257,7 +257,7 @@
     {{if not .AllQuiet}}
     <div data-part="rows"{{if .Held}} data-held{{end}}>
       {{if .Search}}<p class="inbox-note"><a href="{{.ClearURL}}">{{T "Clear the search"}}</a></p>{{end}}
-      {{with .ListProblem}}<p class="inbox-note" role="alert">{{.}}</p>{{end}}
+      {{with .ListProblem}}<p class="inbox-note" role="alert" data-list-off>{{.}}</p>{{end}}
       {{if and .Search .NamesOnly}}<p class="inbox-note">{{T "Only names, phone numbers and chat numbers are searched, not messages."}}</p>{{end}}
       {{with .Partial}}<p class="inbox-note">{{.}}</p>{{end}}
       {{if .Rows}}<ul class="inbox-rows">
@@ -271,7 +271,7 @@
         {{end}}</ul>{{end}}
       {{with .ListEmpty}}<p class="inbox-note">{{th .}}</p>{{end}}
       {{with .Limit}}<p class="inbox-note">{{.}}</p>{{end}}
-      {{if or .PrevURL .NextURL}}<nav class="inbox-pages" aria-label="{{T "Pages of the list"}}">{{with .PrevURL}}<a href="{{.}}">{{T "Previous chats"}}</a>{{else}}<span></span>{{end}}{{with .NextURL}}<a href="{{.}}">{{T "More chats"}}</a>{{end}}</nav>{{end}}
+      {{if or .PrevURL .NextURL}}<nav class="inbox-pages" aria-label="{{T "Pages of the list"}}">{{with .PrevURL}}<a href="{{.}}" data-pages="before">{{T "Previous chats"}}</a>{{else}}<span></span>{{end}}{{with .NextURL}}<a href="{{.}}" data-pages="next">{{T "More chats"}}</a>{{end}}</nav>{{end}}
     </div>
     {{end}}
   </section>
