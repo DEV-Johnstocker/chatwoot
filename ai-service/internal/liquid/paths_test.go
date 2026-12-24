@@ -23,6 +23,18 @@ var reading = []string{
 // TestEveryMessageIsMadePlain finds each function in ai-service that names a
 // messages address, of Chatwoot or of Meta, whose messages come back to
 // Chatwoot as echoes. It must call Plain, or be known to only read.
+//
+// It reads names, not what the code does, so it cannot see:
+//   - an address kept in a constant or variable outside the function, or put
+//     together from parts that do not hold "/messages";
+//   - a message sent through an address with another name;
+//   - whether Plain is given the text that is sent: a function that calls it
+//     for one text passes, also when it sends a second one or adds to the text
+//     afterwards;
+//   - a limit counted before Plain adds its spaces.
+//
+// A new way to send therefore needs a test of its own of what it sends, like
+// those in internal/chatwoot/plain_test.go.
 func TestEveryMessageIsMadePlain(t *testing.T) {
 	// Arrange
 	var senders, readers []string

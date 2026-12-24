@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/commentecho"
+	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/liquid"
 	"strings"
 	"sync"
 	"time"
@@ -165,7 +166,7 @@ func (q *Queue) Send(ctx context.Context, accountID, id int64, version int, text
 	switch {
 	case text == "":
 		return ErrEmptyReply
-	case utf8.RuneCountInString(text) > MaxReplyRunes:
+	case utf8.RuneCountInString(liquid.Plain(text)) > MaxReplyRunes: // as the Sender sends it
 		return ErrLongReply
 	case q.Sender == nil:
 		return ErrSendingOff

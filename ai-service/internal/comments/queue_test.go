@@ -150,12 +150,14 @@ func TestQueue_SendRefusesWithoutSending(t *testing.T) {
 		noToken bool
 		want    error
 	}{
-		"empty":         {text: "   ", created: now, want: ErrEmptyReply},
-		"too long":      {text: strings.Repeat("a", MaxReplyRunes+1), created: now, want: ErrLongReply},
-		"expired":       {text: "Hi", created: now.Add(-ReplyWindow - time.Minute), want: ErrExpired},
-		"stale version": {text: "Hi", created: now, version: 99, want: ErrChanged},
-		"other account": {text: "Hi", created: now, acct: 3, want: ErrNotFound},
-		"no page token": {text: "Hi", created: now, noToken: true, want: ErrSendingOff},
+		"empty":    {text: "   ", created: now, want: ErrEmptyReply},
+		"too long": {text: strings.Repeat("a", MaxReplyRunes+1), created: now, want: ErrLongReply},
+		// liquid.Plain adds a space, which makes 2,001 characters for Meta.
+		"too long when sent": {text: strings.Repeat("a", MaxReplyRunes-2) + "{{", created: now, want: ErrLongReply},
+		"expired":            {text: "Hi", created: now.Add(-ReplyWindow - time.Minute), want: ErrExpired},
+		"stale version":      {text: "Hi", created: now, version: 99, want: ErrChanged},
+		"other account":      {text: "Hi", created: now, acct: 3, want: ErrNotFound},
+		"no page token":      {text: "Hi", created: now, noToken: true, want: ErrSendingOff},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -183,6 +185,21 @@ func TestQueue_SendRefusesWithoutSending(t *testing.T) {
 				t.Fatalf("err %v calls %v status %s", err, sender.calls, after.Status)
 			}
 		})
+	}
+}
+
+func TestQueue_SendsAReplyThatJustFits(t *testing.T) {
+	// Arrange: 1,999 characters, and one space from liquid.Plain.
+	store, sender := &Memory{}, &fakeSender{}
+	q := &Queue{Store: store, Sender: sender, Now: func() time.Time { return now }}
+	c := waitingComment(t, store, now)
+
+	// Act
+	err := q.Send(context.Background(), 2, c.ID, c.Version, strings.Repeat("ก", MaxReplyRunes-3)+"{{", "owner")
+
+	// Assert
+	if err != nil || len(sender.calls) != 1 {
+		t.Fatalf("err %v, %d calls", err, len(sender.calls))
 	}
 }
 
