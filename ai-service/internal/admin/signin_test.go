@@ -1152,8 +1152,8 @@ func TestSignIn_ScriptIsServedToAnyone(t *testing.T) {
 
 			// Assert
 			wantText(t, signIn, http.StatusOK, `<script src="/admin/static/admin.js" defer></script>`)
-			if strings.Count(signIn.Body.String(), "<script") != 1 {
-				t.Fatal("more than our own script")
+			if strings.Count(signIn.Body.String(), "<script") != 2 {
+				t.Fatal("more than our own two scripts")
 			}
 			if h := script.Header(); script.Code != http.StatusOK || h.Get("Content-Security-Policy") != csp || !strings.HasPrefix(h.Get("Content-Type"), "text/javascript") {
 				t.Fatalf("script %d %v", script.Code, h)

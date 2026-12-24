@@ -299,7 +299,7 @@ func TestInventory_RejectedPriceIsShownOnItsItem(t *testing.T) {
 	if strings.Count(en, "Proposed ฿2,900,000 was rejected (23 Dec)") != 1 {
 		t.Error("the rejection is not shown once")
 	}
-	rows := strings.Split(en, "<tr>")
+	rows := strings.Split(en, "<tr ")
 	for code, want := range map[string]string{"115-01": "was rejected", "115-02": "฿1,100,000 waiting", "116-01": ""} {
 		i := slices.IndexFunc(rows, func(row string) bool { return strings.Contains(row, "<strong>"+code+"</strong>") })
 		if i < 0 {

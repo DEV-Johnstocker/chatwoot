@@ -2,7 +2,7 @@
 // Small enhancements for the ai-service admin pages. Every page works
 // without this file; it only adds Copy and Show password buttons, "are you sure?" checks, text previews,
 // Enter-to-send, a "bot is replying" state in the test chat, folding menu groups, new messages
-// in the Inbox and unsent text there.
+// in the Inbox and unsent text there. How changes move is in pronto-motion.js.
 // Rules: never build HTML from strings, no eval, no inline handlers (the CSP allows
 // only our own files and enforces Trusted Types).
 'use strict';
@@ -20,6 +20,8 @@
     'Hide': 'ซ่อน',
     'Show password': 'แสดงรหัสผ่าน',
     'Hide password': 'ซ่อนรหัสผ่าน',
+    'New': 'ใหม่',
+    'A customer needs a person': 'มีลูกค้ารอคุยกับเจ้าหน้าที่',
   };
   const t = (text) => (document.documentElement.lang === 'th' && thai[text]) || text;
   const status = document.createElement('p');
@@ -480,6 +482,15 @@
   const keepDraft = (name, text) => inStorage((s) => (text ? s.setItem(draftKey + name, text) : s.removeItem(draftKey + name)));
   const draftNames = () => (inStorage(Object.keys) || []).filter((key) => key.startsWith(draftKey)).map((key) => key.slice(draftKey.length));
   const forgetDrafts = (which) => draftNames().filter(which).forEach((name) => keepDraft(name, ''));
+  // The dots of the Inbox are kept the same way (further down).
+  const dotsKey = 'pronto-new.';
+  const personHere = () => {
+    const meta = document.querySelector('meta[name="pronto-person"]');
+    return meta ? meta.content : '0';
+  };
+  const dotsName = dotsKey + personHere();
+  const forgetDots = (which) => (inStorage(Object.keys) || []).filter((name) => name.startsWith(dotsKey) && which(name))
+    .forEach((name) => inStorage((s) => s.removeItem(name)));
   const draftForms = () => [...document.querySelectorAll('form[data-draft]')];
   const fillDraft = (form) => {
     const box = form.elements.text;
@@ -514,6 +525,7 @@
   };
   for (const { content } of document.querySelectorAll('meta[name="pronto-person"]')) {
     forgetDrafts((name) => !name.startsWith(content + '.'));
+    forgetDots((name) => name !== dotsKey + content);
   }
   // A page that answers a form lies at the form's address. Reloading it, or
   // coming back to it, should open the chat and send nothing.
@@ -526,6 +538,7 @@
   showDrafts();
   document.addEventListener('submit', (event) => {
     if (event.target.matches('form[action="/admin/signout"]')) forgetDrafts(() => true);
+    forgetDots(() => true);
   });
 
   // The file somebody chose for the Inbox's reply box: its name, a button to
@@ -642,6 +655,111 @@
     for (const child of [...next.childNodes]) at = place(now, child, at, rows);
     removeFrom(at);
   };
+  // What a redraw of the Inbox changed is shown with the shared movement rules
+  // (pronto-motion.js; without that file it is only drawn).
+  const motion = { enter() {}, pop() {}, tint() {}, move: (_, change) => change(), ...window.prontoMotion };
+  const rowsOf = (main) => [...main.querySelectorAll('.inbox-rows > li')];
+  const keysOf = (nodes) => new Set(nodes.map(keyOf));
+  const linesOf = (main) => [...main.querySelectorAll('.inbox-lines > li:not(.day)')];
+  const countsOf = (main) => new Map([...main.querySelectorAll('.inbox-views a, .inbox-chips a')]
+    .map((link, i) => [i + link.getAttribute('href'), link.querySelector('.n')]));
+  const textsOf = (counts) => new Map([...counts].map(([name, node]) => [name, node.textContent]));
+
+  // A chat that came to need a person keeps a dot until somebody opens it in
+  // this tab. Chatwoot's own unread count is no help: reading here does not
+  // change it. The tab keeps chat numbers only, for one person and one view.
+  const readDots = () => {
+    const kept = inStorage((s) => JSON.parse(s.getItem(dotsName))) || {};
+    return { view: kept.view, seen: kept.seen || {}, dots: new Set(kept.dots) };
+  };
+  const needsPerson = (row) => row.querySelector('.pill.needs') !== null;
+  // Below all the chats that were there before it, a chat only moved up from the next page.
+  const cameUp = (rows, seen) => (row, i) => keyOf(row) in seen || rows.slice(i).some((other) => keyOf(other) in seen);
+  const newlyNeeds = (rows, seen) => rows.filter(cameUp(rows, seen)).filter((row) => needsPerson(row) && seen[keyOf(row)] !== true);
+  const drawDot = (row) => {
+    row.classList.add('unread');
+    const dot = el('span', 'new-dot', '');
+    dot.append(el('span', 'visually-hidden', t('New')));
+    row.querySelector('.top').append(dot);
+    return dot;
+  };
+  const isOpen = (row) => row.querySelector('a[aria-current]') !== null;
+  // Draws the dots and returns the rows that just got one.
+  const updateDots = (main) => {
+    const rows = rowsOf(main), kept = readDots();
+    kept.dots.delete(location.pathname.split('/').pop()); // the open chat
+    const fresh = kept.view === location.search ? newlyNeeds(rows, kept.seen).filter((row) => !isOpen(row)) : [];
+    fresh.forEach((row) => kept.dots.add(keyOf(row)));
+    rows.filter((row) => isOpen(row) || !needsPerson(row)).forEach((row) => kept.dots.delete(keyOf(row)));
+    rows.filter((row) => kept.dots.has(keyOf(row))).forEach(drawDot);
+    const seen = Object.fromEntries(rows.map((row) => [keyOf(row), needsPerson(row)]));
+    inStorage((s) => s.setItem(dotsName, JSON.stringify({ view: location.search, seen, dots: [...kept.dots] })));
+    return fresh;
+  };
+  const callForPerson = (row) => {
+    motion.tint(row);
+    motion.pop(row.querySelector('.new-dot'));
+    status.textContent = t('A customer needs a person');
+  };
+  // Who reads older messages stays there and is told of the new one.
+  const readsOlder = (scroll) => scroll !== null && scroll.scrollTop < -80;
+  const keepReading = (main, scroll, line, top) => {
+    if (line.isConnected) scroll.scrollTop += line.getBoundingClientRect().top - top;
+    const bar = main.querySelector('[data-news]');
+    if (bar) bar.hidden = false;
+  };
+  const newLines = (main, before) => {
+    const keys = keysOf(before);
+    return linesOf(main).filter((line) => !keys.has(keyOf(line)));
+  };
+  const drawBelow = (main, scroll, before, change) => {
+    const last = before[before.length - 1], top = last.getBoundingClientRect().top;
+    const told = main.querySelector('[data-news]:not([hidden])') !== null;
+    change();
+    if (told || newLines(main, before).length) keepReading(main, scroll, last, top);
+  };
+  const drawLines = (main, change) => {
+    const scroll = main.querySelector('.inbox-scroll'), before = linesOf(main);
+    if (before.length && readsOlder(scroll)) {
+      drawBelow(main, scroll, before, change);
+      return;
+    }
+    change();
+    newLines(main, before).slice(-5).forEach(motion.enter);
+  };
+  const keepFocus = (change) => {
+    const had = document.activeElement;
+    change();
+    if (had !== document.activeElement && had.isConnected) had.focus({ preventScroll: true });
+  };
+  const redraw = (main, next) => {
+    const keys = keysOf(rowsOf(main)), texts = textsOf(countsOf(main));
+    let fresh = [];
+    const change = () => {
+      match(main, next);
+      fresh = updateDots(main);
+    };
+    keepFocus(() => drawLines(main, () => motion.move(() => main.querySelector('.inbox-rows') || el('ul', '', ''), change)));
+    rowsOf(main).filter((row) => !keys.has(keyOf(row))).forEach(motion.enter);
+    fresh.forEach(callForPerson);
+    const another = ([name, node]) => texts.has(name) && texts.get(name) !== node.textContent;
+    [...countsOf(main)].filter(another).forEach(([, node]) => motion.pop(node));
+  };
+  // The list does not change under a hand that is about to click in it; the
+  // news waits for the next look, at most three times.
+  const handInList = (main) => {
+    let last = 0, waited = 0;
+    main.addEventListener('pointermove', (event) => { if (event.target.closest('.inbox-rows')) last = Date.now(); }, { passive: true });
+    return () => {
+      waited = Date.now() - last < 1500 && waited < 3 ? waited + 1 : 0;
+      return waited > 0;
+    };
+  };
+  const showArrived = (main) => {
+    updateDots(main).forEach(callForPerson);
+    if (main.querySelector('[data-sent]')) linesOf(main).slice(-1).forEach(motion.enter);
+  };
+  document.querySelectorAll('main.inbox').forEach(showArrived);
   const fetchPage = () => new Promise((resolve, reject) => {
     const ask = new XMLHttpRequest(); // gives a document without making HTML from text here
     ask.responseType = 'document';
@@ -654,6 +772,7 @@
     ask.send();
   });
   const keepFresh = (main) => {
+    const handThere = handInList(main);
     const every = 5000, slowest = 60000, forgotten = 2 * 60 * 60 * 1000;
     let wait = every, failed = 0, timer = 0, busy = false, touched = Date.now(), drawnAt = Date.now();
     const sayOff = (off) => { for (const note of main.querySelectorAll('[data-live-off]')) note.hidden = !off; };
@@ -665,7 +784,7 @@
         reloadSafely();
         return;
       }
-      match(main, next);
+      redraw(main, next);
       showDrafts();
       document.title = page.title;
       const links = (doc) => [...doc.querySelectorAll('a[href^="/admin/inbox?"]')].filter((a) => a.querySelector('.nav-label'));
@@ -675,10 +794,11 @@
     };
     // Once a minute anyway, for "2 min" to become "3 min".
     const isOld = (changed) => changed || Date.now() - drawnAt > 60000;
+    const mayDraw = (changed) => isOld(changed) && !handThere();
     const follow = async (changed) => {
       if (inUse(main)) {
         if (changed) sayNews(main);
-      } else if (isOld(changed)) {
+      } else if (mayDraw(changed)) {
         await draw();
       }
     };
@@ -724,7 +844,10 @@
     });
     window.addEventListener('pageshow', (event) => { if (event.persisted) plan(0); });
     main.addEventListener('click', (event) => {
-      if (event.target.closest('[data-news] button')) draw().catch(() => sayOff(true));
+      if (!event.target.closest('[data-news] button')) return;
+      main.querySelector('.inbox-scroll')?.scrollTo(0, 0);
+      event.target.closest('[data-news]').hidden = true;
+      draw().catch(() => sayOff(true));
     });
     plan(every);
   };

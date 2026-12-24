@@ -130,9 +130,15 @@
   .inbox-send .chosen bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 180px; }
   .inbox-send .chosen.bad { color: var(--err-text); }
   .inbox-send .chosen.bad bdi { white-space: normal; max-width: none; }
-  .inbox [aria-busy="true"] button { opacity: .7; cursor: progress; animation: inbox-busy 1s ease-in-out infinite alternate; }
-  @keyframes inbox-busy { to { opacity: .4; } }
-  @media (prefers-reduced-motion: reduce) { .inbox [aria-busy="true"] button { animation: none; } }
+  .inbox [aria-busy="true"] button { opacity: .7; cursor: progress; }
+  /* These buttons say "Sending…"; the ring stands where the picture was. */
+  .inbox button.working { animation: none; }
+  @media (prefers-reduced-motion: no-preference) {
+    .inbox button.working > svg { display: none; }
+    .inbox button.working::after { position: static; order: -1; margin: 0; flex: none; }
+    .inbox-box { transition: box-shadow .18s, border-color .14s; }
+  }
+  @media (min-width: 861px) { .inbox-box:focus-within { box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 14%, transparent); } }
   .inbox-name { padding: 14px; display: block; }
   .inbox-name p { margin: 2px 0 8px; font-size: .85rem; color: var(--muted); }
   .inbox-name > div { display: flex; gap: 8px; }

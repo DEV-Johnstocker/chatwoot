@@ -541,7 +541,7 @@ func TestApp_PageShowsOnlyOwnBusiness(t *testing.T) {
 				}
 			}
 			for _, m := range links.FindAllStringSubmatch(body, -1) {
-				if !slices.Contains(appPaths, m[1]) && m[1] != uiPath("script") && m[1] != uiPath("styles") {
+				if !slices.Contains(appPaths, m[1]) && m[1] != uiPath("script") && m[1] != uiPath("styles") && m[1] != uiPath("motion") {
 					t.Errorf("a link to %s, which this address does not serve", m[1])
 				}
 			}

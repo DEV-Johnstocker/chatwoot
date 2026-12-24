@@ -520,7 +520,7 @@ func TestInbox_HostileText(t *testing.T) {
 		body := e.open(t, e.owner(), page(path)).Body.String()
 
 		// Assert
-		if n := strings.Count(body, "<script"); n != 2 {
+		if n := strings.Count(body, "<script"); n != 3 {
 			t.Errorf("%s: %d script tags, want our two", path, n)
 		}
 		if strings.Contains(body, "<img src=x") || strings.Contains(body, `href="javascript`) || strings.Contains(body, `href="https://evil`) {
