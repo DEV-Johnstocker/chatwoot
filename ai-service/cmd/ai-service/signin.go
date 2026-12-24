@@ -14,10 +14,14 @@ import (
 	"time"
 
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/admin"
+	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/chatwoot"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/config"
+	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/identity"
+	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/inbox"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/mail"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/people"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/profile"
+	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/turns"
 )
 
 // shutdownWait is how long requests, and then queued mail, have to finish.
@@ -46,6 +50,41 @@ func newPeople(cfg config.Config, db *profile.Postgres, logger *slog.Logger) (*p
 		logger.Warn("sign-in mail off: set SMTP_ADDRESS and MAIL_FROM; invitation links are shown to the inviter and password reset emails are not sent")
 	}
 	return s, nil
+}
+
+// newIdentity gives people their own Chatwoot users; nil without a platform
+// token or without sign-in, and the Inbox is then read-only.
+func newIdentity(cfg config.Config, db *profile.Postgres, pool *turns.Pool, logger *slog.Logger) *identity.Service {
+	if cfg.ChatwootPlatformToken == "" {
+		return nil
+	}
+	if !cfg.PeopleSignIn() || db == nil {
+		logger.Warn("chat replies as oneself off: CHATWOOT_PLATFORM_TOKEN needs PRONTO_SECRET_KEY and DATABASE_URL")
+		return nil
+	}
+	s := &identity.Service{Store: &identity.Postgres{Pool: db.Pool},
+		Platform: chatwoot.NewPlatform(cfg.ChatwootBaseURL, cfg.ChatwootPlatformToken).Through(pool.Through),
+		Logger:   logger.With("component", "identity")}
+	if cfg.ChatwootReaderToken != "" {
+		s.Inboxes = readerInboxes(cfg, pool)
+	}
+	return s
+}
+
+// readerInboxes lists a business's inboxes as the Inbox page sees them.
+func readerInboxes(cfg config.Config, pool *turns.Pool) func(context.Context, int64) ([]int64, error) {
+	reader := chatwoot.NewInboxReader(cfg.ChatwootBaseURL, cfg.ChatwootReaderToken, pool)
+	return func(ctx context.Context, account int64) ([]int64, error) {
+		all, err := reader.Inboxes(ctx, account)
+		if errors.Is(err, inbox.ErrNotConnected) {
+			return nil, fmt.Errorf("%w (%w)", identity.ErrNotConnected, err)
+		}
+		ids := make([]int64, 0, len(all))
+		for _, i := range all {
+			ids = append(ids, i.ID)
+		}
+		return ids, err
+	}
 }
 
 // httpServer is one of the service's servers; both take the same time limits.

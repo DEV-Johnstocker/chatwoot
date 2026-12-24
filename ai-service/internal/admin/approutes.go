@@ -21,7 +21,7 @@ import (
 )
 
 // maxAppForm bounds a client's form: a status change of every item of a full
-// list fits. Files are the team's.
+// list fits. Only the Inbox's reply box takes files (scopeUpload).
 const maxAppForm = 64 << 10
 
 // AppRoutes registers the client address on mux. People must be set. A path
@@ -38,6 +38,9 @@ func (h *Handler) AppRoutes(mux *http.ServeMux) {
 	mux.Handle("POST /admin/lang", person(h.scopeAccount(h.setLang)))
 	mux.Handle("GET /admin/inventory", person(h.scopeAccount(h.showInventory)))
 	mux.Handle("POST /admin/inventory", person(h.scopeAccount(h.submitInventory)))
+	scoped := func(pattern string, f http.HandlerFunc) { mux.Handle(pattern, person(h.scopeAccount(f))) }
+	h.inboxRoutes(scoped)
+	h.inboxActRoutes(scoped, func(pattern string, f http.HandlerFunc) { mux.Handle(pattern, person(h.scopeUpload(f))) })
 	h.signInRoutes(mux, people.SideClient)
 }
 
@@ -55,25 +58,23 @@ func clientOf(r *http.Request) (people.Person, bool) {
 // back to the admin_account cookie or to account 1. It reads the form, so it
 // also bounds it and refuses anything but a plain one.
 func (h *Handler) scopeAccount(next http.HandlerFunc) http.Handler {
+	return h.scoped(readAppForm, next)
+}
+
+// scopeUpload is scopeAccount for a form with a file. It looks only at the
+// address and leaves the body to next, which must take no business from it.
+func (h *Handler) scopeUpload(next http.HandlerFunc) http.Handler {
+	return h.scoped(readAddress, next)
+}
+
+func (h *Handler) scoped(read func(http.ResponseWriter, *http.Request) bool, next http.HandlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p, _ := personOf(r)
 		if len(p.Accounts) == 0 {
 			h.renderPage(w, r, http.StatusForbidden, signInTemplate, signInView{Step: "nobusiness", Email: p.Email, Back: invPath})
 			return
 		}
-		if r.Method == http.MethodPost {
-			if !plainForm(w, r) {
-				return
-			}
-			r.Body = http.MaxBytesReader(w, r.Body, maxAppForm)
-		}
-		if err := r.ParseForm(); err != nil {
-			status := http.StatusBadRequest
-			var tooBig *http.MaxBytesError
-			if errors.As(err, &tooBig) {
-				status = http.StatusRequestEntityTooLarge
-			}
-			http.Error(w, "invalid form", status)
+		if !read(w, r) {
 			return
 		}
 		// Form holds the posted values and the address's, posted first.
@@ -91,6 +92,41 @@ func (h *Handler) scopeAccount(next http.HandlerFunc) http.Handler {
 		acct, _ := formAccount(named[0])
 		next(w, withAccount(r, acct))
 	})
+}
+
+// readAppForm fills r.Form with a small plain form and the address.
+func readAppForm(w http.ResponseWriter, r *http.Request) bool {
+	if r.Method == http.MethodPost {
+		if !plainForm(w, r) {
+			return false
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, maxAppForm)
+	}
+	if err := r.ParseForm(); err != nil {
+		badForm(w, err)
+		return false
+	}
+	return true
+}
+
+// readAddress fills r.Form with the address alone.
+func readAddress(w http.ResponseWriter, r *http.Request) bool {
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		badForm(w, err)
+		return false
+	}
+	r.Form, r.PostForm = q, url.Values{}
+	return true
+}
+
+func badForm(w http.ResponseWriter, err error) {
+	status := http.StatusBadRequest
+	var tooBig *http.MaxBytesError
+	if errors.As(err, &tooBig) {
+		status = http.StatusRequestEntityTooLarge
+	}
+	http.Error(w, "invalid form", status)
 }
 
 // plainForm admits only the form a browser sends without files, or answers 415.

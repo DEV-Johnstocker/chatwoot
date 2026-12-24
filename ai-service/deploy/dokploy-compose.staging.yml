@@ -151,6 +151,8 @@ services:
       # Optional: an agent account token ("AI Reader") so the bot can re-read a
       # chat after a restart or when a closed chat reopens. Bot tokens cannot.
       CHATWOOT_READER_TOKEN: ${CHATWOOT_READER_TOKEN:-}
+      # The same number as RAILS_MAX_THREADS above: the Inbox takes a part of it.
+      CHATWOOT_WEB_THREADS: '3'
       BOT_RESOLVE_AFTER: ${BOT_RESOLVE_AFTER:-22h}
       # One follow-up to quiet chats where the bot gave a price (off by default).
       BOT_NUDGE_AFTER: ${BOT_NUDGE_AFTER:-0}
@@ -168,6 +170,9 @@ services:
       # their one-time code again. APP_* is the address clients use: a tunnel
       # hostname of its own, without an Access application, to port 8090.
       PRONTO_SECRET_KEY: ${PRONTO_SECRET_KEY:-}
+      # Optional: a Chatwoot Platform App's token, so people answer chats under
+      # their own names. Empty: the Inbox is read-only.
+      CHATWOOT_PLATFORM_TOKEN: ${CHATWOOT_PLATFORM_TOKEN:-}
       APP_LISTEN_ADDR: ${APP_LISTEN_ADDR:-}
       APP_PUBLIC_URL: ${APP_PUBLIC_URL:-}
       ADMIN_PUBLIC_URL: ${ADMIN_PUBLIC_URL:-}

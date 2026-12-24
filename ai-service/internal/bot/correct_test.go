@@ -51,6 +51,9 @@ func TestCorrect_ProposesAndConfirmsInTheChat(t *testing.T) {
 	if n.AccountID != 1 || n.ConversationID != 7 || n.NoteID != 900 || n.Staff != "Nok" || n.Answer != "3,900 บาท" || len(n.Memory) != 1 {
 		t.Fatalf("note = %+v", n)
 	}
+	if len(cw.answered) != 1 || cw.answered[0] != 900 {
+		t.Errorf("answered the notes %v", cw.answered)
+	}
 	if got := cw.joined(); !strings.HasPrefix(got, "note:✅") || !strings.Contains(got, "#42") || strings.Contains(got, "msg:") {
 		t.Fatalf("calls = %s", got)
 	}

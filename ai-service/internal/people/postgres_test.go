@@ -33,7 +33,7 @@ func openDB(t *testing.T) *Postgres {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	if _, err := pool.Exec(ctx, "DROP TABLE IF EXISTS pronto_backup_codes, pronto_links, pronto_sessions, pronto_user_accounts, pronto_users, conversation_items, inventory_events, inventory_price_proposals, inventory_items, inventory_collections, conversation_plots, plot_events, price_proposals, plots, plot_projects, kb_schema_version"); err != nil {
+	if _, err := pool.Exec(ctx, "DROP TABLE IF EXISTS pronto_chatwoot_members, pronto_chatwoot_users, pronto_backup_codes, pronto_links, pronto_sessions, pronto_user_accounts, pronto_users, conversation_items, inventory_events, inventory_price_proposals, inventory_items, inventory_collections, conversation_plots, plot_events, price_proposals, plots, plot_projects, kb_schema_version"); err != nil {
 		t.Fatal(err)
 	}
 	if err := (&knowledge.Postgres{Pool: pool}).Migrate(ctx); err != nil {
@@ -68,7 +68,7 @@ func activate(t *testing.T, db *Postgres, id int64) {
 	t.Helper()
 	token, _ := NewToken() // a person may be activated twice
 	hash := link(t, db, id, LinkInvite, token)
-	if _, err := db.UseLink(context.Background(), hash, "stored-hash"); err != nil {
+	if _, err := db.UseLink(context.Background(), hash, "Mali", "stored-hash"); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -284,7 +284,7 @@ func TestInvite_DisabledPersonStartsAgain(t *testing.T) {
 	_, _, errTOTP := db.TOTP(ctx, p.ID)
 	usedCode, errCode := db.UseBackupCode(ctx, p.ID, sha256.Sum256([]byte("c")))
 	_, errSession := db.Session(ctx, session, time.Now())
-	_, errLink := db.UseLink(ctx, old, "attacker-hash")
+	_, errLink := db.UseLink(ctx, old, "Mali", "attacker-hash")
 
 	// Assert
 	if back.ID != p.ID || back.Active || back.HasCode || password != "" || err != nil {
@@ -507,6 +507,74 @@ func TestSession_LastSeenMovesOncePerMinute(t *testing.T) {
 	}
 }
 
+func TestPeekSession_IsNoUse(t *testing.T) {
+	db := openDB(t)
+	// Arrange
+	ctx := context.Background()
+	p := invite(t, db, "staff@example.com", RoleStaff, 1)
+	hash := signIn(t, db, p.ID, "s")
+	start := time.Now().Truncate(time.Second)
+	if _, err := db.Pool.Exec(ctx, "UPDATE pronto_sessions SET last_seen_at = $1, expires_at = $2", start, start.Add(ClientMaxAge)); err != nil {
+		t.Fatal(err)
+	}
+
+	// Act: a page that nobody looks at asks for a week.
+	var early error
+	var got Session
+	for at := time.Hour; at <= ClientIdleLimit; at += time.Hour {
+		s, err := db.PeekSession(ctx, hash, start.Add(at))
+		got, early = s, errors.Join(early, err)
+	}
+	_, idle := db.PeekSession(ctx, hash, start.Add(ClientIdleLimit+time.Second))
+	_, used := db.Session(ctx, hash, start.Add(ClientIdleLimit+time.Second))
+	var seen time.Time
+	var person *time.Time
+	if err := db.Pool.QueryRow(ctx, "SELECT s.last_seen_at, u.last_seen_at FROM pronto_sessions s JOIN pronto_users u ON u.id = s.user_id").Scan(&seen, &person); err != nil {
+		t.Fatal(err)
+	}
+
+	// Assert
+	if early != nil || got.Person.ID != p.ID || !got.CodeOK {
+		t.Fatalf("before the limit: %+v %v", got, early)
+	}
+	if !errors.Is(idle, ErrNotFound) || !errors.Is(used, ErrNotFound) || !seen.Equal(start) || person != nil {
+		t.Fatalf("at the limit: peek %v, session %v, last seen %v and %v", idle, used, seen, person)
+	}
+}
+
+func TestPeekSession_RefusesWhatSessionRefuses(t *testing.T) {
+	db := openDB(t)
+	// Arrange
+	ctx := context.Background()
+	p := invite(t, db, "staff@example.com", RoleStaff, 1)
+	hash := signIn(t, db, p.ID, "s")
+
+	// Act
+	_, unknown := db.PeekSession(ctx, HashToken("other"), time.Now())
+	_, old := db.PeekSession(ctx, hash, time.Now().Add(ClientMaxAge+time.Hour))
+	if err := db.Disable(ctx, p.ID); err != nil {
+		t.Fatal(err)
+	}
+	_, disabled := db.PeekSession(ctx, hash, time.Now())
+	other := invite(t, db, "other@example.com", RoleStaff, 1)
+	out := signIn(t, db, other.ID, "o")
+	_, before := db.PeekSession(ctx, out, time.Now())
+	if err := db.EndSession(ctx, out); err != nil {
+		t.Fatal(err)
+	}
+	_, signedOut := db.PeekSession(ctx, out, time.Now())
+
+	// Assert
+	if before != nil {
+		t.Errorf("before signing out: %v", before)
+	}
+	for name, err := range map[string]error{"unknown": unknown, "too old": old, "disabled": disabled, "signed out": signedOut} {
+		if !errors.Is(err, ErrNotFound) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
 func TestList_LastSeen(t *testing.T) {
 	db := openDB(t)
 	// Arrange: one never signed in, one signed in but not yet counted on the
@@ -624,7 +692,7 @@ func TestNewSession_NeedsTheCurrentPassword(t *testing.T) {
 	p := invite(t, db, "owner@example.com", RoleOwner, 1)
 	activate(t, db, p.ID)
 	old := password(t, db, p.ID)
-	if _, err := db.UseLink(ctx, link(t, db, p.ID, LinkReset, "r"), "new-hash"); err != nil {
+	if _, err := db.UseLink(ctx, link(t, db, p.ID, LinkReset, "r"), "Mali", "new-hash"); err != nil {
 		t.Fatal(err)
 	}
 	pending := invite(t, db, "pending@example.com", RoleOwner, 1)
@@ -752,7 +820,7 @@ func TestUpgradeSession_Refused(t *testing.T) {
 	team := invite(t, db, "team@example.com", RoleTeam, 0)
 	reset := invite(t, db, "reset@example.com", RoleOwner, 1)
 	ended := waiting(t, db, reset.ID, "ended")
-	if _, err := db.UseLink(ctx, link(t, db, reset.ID, LinkReset, "r"), "new-hash"); err != nil {
+	if _, err := db.UseLink(ctx, link(t, db, reset.ID, LinkReset, "r"), "Mali", "new-hash"); err != nil {
 		t.Fatal(err)
 	}
 	done := signIn(t, db, team.ID, "done")
@@ -818,7 +886,7 @@ func TestUseLink_Once(t *testing.T) {
 	// Act
 	var people [2]Person
 	errs := both(func(i int) (err error) {
-		people[i], err = db.UseLink(ctx, hash, fmt.Sprint("password-", i))
+		people[i], err = db.UseLink(ctx, hash, "Mali", fmt.Sprint("password-", i))
 		return err
 	})
 	_, password, err := db.ByEmail(ctx, "owner@example.com")
@@ -832,11 +900,39 @@ func TestUseLink_Once(t *testing.T) {
 	if errs[winner] != nil || !errors.Is(errs[1-winner], ErrLinkUsed) {
 		t.Fatal(errs)
 	}
-	if err != nil || password != fmt.Sprint("password-", winner) || !people[winner].Active {
+	if err != nil || password != fmt.Sprint("password-", winner) || !people[winner].Active || people[winner].Name != "Mali" {
 		t.Fatalf("winner %d, password %q, person %+v, %v", winner, password, people[winner], err)
 	}
 	if !errors.Is(readUsed, ErrLinkUsed) {
 		t.Fatalf("reading a used link: %v", readUsed)
+	}
+}
+
+func TestSetName_Stored(t *testing.T) {
+	db := openDB(t)
+	// Arrange
+	ctx := context.Background()
+	p := invite(t, db, "owner@example.com", RoleOwner, 1)
+	other := invite(t, db, "other@example.com", RoleOwner, 1)
+	gone := invite(t, db, "gone@example.com", RoleOwner, 1)
+	if err := db.Disable(ctx, gone.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	// Act
+	err := db.SetName(ctx, p.ID, "มะลิ")
+	before := snapshot(t, db)
+	disabled, unknown := db.SetName(ctx, gone.ID, "Nok"), db.SetName(ctx, 999999, "Nok")
+	after := snapshot(t, db)
+
+	// Assert
+	got, _, _ := db.ByEmail(ctx, "owner@example.com")
+	same, _, _ := db.ByEmail(ctx, other.Email)
+	if err != nil || got.Name != "มะลิ" || same.Name != "" {
+		t.Fatalf("%v, %q, other person %q", err, got.Name, same.Name)
+	}
+	if !errors.Is(disabled, ErrNotFound) || !errors.Is(unknown, ErrNotFound) || before != after {
+		t.Errorf("disabled %v, unknown %v, or a refusal changed something", disabled, unknown)
 	}
 }
 
@@ -870,7 +966,7 @@ func TestUseLink_Refused(t *testing.T) {
 		{"no password", HashToken("second"), "", ErrInvalid},
 	} {
 		// Act
-		_, err := db.UseLink(ctx, c.hash, c.password)
+		_, err := db.UseLink(ctx, c.hash, "Mali", c.password)
 		_, _, readErr := db.Link(ctx, c.hash)
 
 		// Assert
@@ -896,7 +992,7 @@ func TestNewLink(t *testing.T) {
 	// Act: a link of the other kind leaves the invite alone.
 	resetHash := link(t, db, p.ID, LinkReset, "r")
 	_, _, errInvite := db.Link(ctx, inviteHash)
-	_, errUse := db.UseLink(ctx, resetHash, "h")
+	_, errUse := db.UseLink(ctx, resetHash, "Mali", "h")
 	_, _, errAfter := db.Link(ctx, inviteHash)
 	unknown := db.NewLink(ctx, 999, LinkReset, HashToken("x"), by, time.Hour)
 	badKind := db.NewLink(ctx, p.ID, "magic", HashToken("y"), by, time.Hour)
@@ -935,7 +1031,7 @@ func TestUseLink_ResetEndsSessionsAndKeepsTheCode(t *testing.T) {
 	kept := signIn(t, db, other.ID, "kept")
 
 	// Act
-	got, err := db.UseLink(ctx, link(t, db, p.ID, LinkReset, "r"), "new-hash")
+	got, err := db.UseLink(ctx, link(t, db, p.ID, LinkReset, "r"), "Mali", "new-hash")
 	_, err1 := db.Session(ctx, one, time.Now())
 	_, err2 := db.Session(ctx, two, time.Now())
 	_, errKept := db.Session(ctx, kept, time.Now())

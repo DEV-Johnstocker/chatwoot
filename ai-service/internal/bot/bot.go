@@ -32,6 +32,7 @@ import (
 type Chatwoot interface {
 	SendMessage(ctx context.Context, accountID, conversationID int64, content string) error
 	SendPrivateNote(ctx context.Context, accountID, conversationID int64, content string) error
+	AnswerNote(ctx context.Context, accountID, conversationID, noteID int64, content string) error
 	Handoff(ctx context.Context, accountID, conversationID int64) error
 	SetTyping(ctx context.Context, accountID, conversationID int64, on bool) error
 }

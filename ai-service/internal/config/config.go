@@ -28,7 +28,16 @@ type Config struct {
 	// ChatwootReaderToken is an agent account's token, used only to read a
 	// chat's recent messages (bot tokens cannot). Optional (secret).
 	ChatwootReaderToken string
-	WebhookSecret       string // Agent Bot webhook secret used for HMAC (secret)
+	// ChatwootWebThreads is how many requests Chatwoot works on at once: its
+	// RAILS_MAX_THREADS. The Inbox takes a part of them (internal/turns).
+	ChatwootWebThreads int
+	// ChatwootWebThreadsWrong: it was missing or no number we can use, so it is
+	// the smallest one.
+	ChatwootWebThreadsWrong bool
+	// ChatwootPlatformToken is a Platform App's token. With it (and sign-in on)
+	// people answer chats as themselves; empty: the Inbox is read-only (secret).
+	ChatwootPlatformToken string
+	WebhookSecret         string // Agent Bot webhook secret used for HMAC (secret)
 
 	// Initial LLM settings; the admin page can override them at runtime.
 	LLMBaseURL         string
@@ -216,40 +225,41 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	}
 
 	cfg := Config{
-		ListenAddr:           get("LISTEN_ADDR", ":8080"),
-		ChatwootBaseURL:      strings.TrimRight(get("CHATWOOT_BASE_URL", ""), "/"),
-		ChatwootPublicURL:    strings.TrimRight(get("CHATWOOT_PUBLIC_URL", ""), "/"),
-		ChatwootBotToken:     get("CHATWOOT_BOT_TOKEN", ""),
-		ChatwootReaderToken:  get("CHATWOOT_READER_TOKEN", ""),
-		WebhookSecret:        get("CHATWOOT_WEBHOOK_SECRET", ""),
-		LLMBaseURL:           strings.TrimRight(get("LLM_BASE_URL", "https://openrouter.ai/api/v1"), "/"),
-		LLMAPIKey:            get("LLM_API_KEY", ""),
-		LLMModel:             get("LLM_MODEL", ""),
-		LLMFallbackBaseURL:   strings.TrimRight(get("LLM_FALLBACK_BASE_URL", ""), "/"),
-		LLMFallbackAPIKey:    get("LLM_FALLBACK_API_KEY", ""),
-		LLMFallbackModel:     get("LLM_FALLBACK_MODEL", ""),
-		AdminPassword:        get("ADMIN_PASSWORD", ""),
-		SettingsPath:         get("SETTINGS_PATH", "/data/settings.json"),
-		DatabaseURL:          get("DATABASE_URL", ""),
-		EmbedBaseURL:         strings.TrimRight(get("EMBED_BASE_URL", ""), "/"),
-		EmbedAPIKey:          get("EMBED_API_KEY", ""),
-		EmbedModel:           get("EMBED_MODEL", ""),
-		EmbedFallbackBaseURL: strings.TrimRight(get("EMBED_FALLBACK_BASE_URL", ""), "/"),
-		EmbedFallbackAPIKey:  get("EMBED_FALLBACK_API_KEY", ""),
-		EmbedFallbackModel:   get("EMBED_FALLBACK_MODEL", ""),
-		SystemPrompt:         get("SYSTEM_PROMPT", DefaultSystemPrompt),
-		HandoffMessage:       get("HANDOFF_MESSAGE", DefaultHandoffMessage),
-		FailureMessage:       get("FAILURE_MESSAGE", DefaultFailureMessage),
-		AttachmentMessage:    get("ATTACHMENT_MESSAGE", DefaultAttachmentMessage),
-		LangfuseBaseURL:      strings.TrimRight(get("LANGFUSE_BASE_URL", ""), "/"),
-		LangfusePublicKey:    get("LANGFUSE_PUBLIC_KEY", ""),
-		LangfuseSecretKey:    get("LANGFUSE_SECRET_KEY", ""),
-		TraceText:            get("TRACE_TEXT", "redacted"),
-		TraceEnvironment:     get("TRACE_ENVIRONMENT", "production"),
-		RewriteModel:         get("REWRITE_MODEL", ""),
-		TranscribeModel:      get("TRANSCRIBE_MODEL", "gpt-4o-mini-transcribe"),
-		LogLevel:             get("LOG_LEVEL", "info"),
-		HandoffKeywords:      DefaultHandoffKeywords,
+		ListenAddr:            get("LISTEN_ADDR", ":8080"),
+		ChatwootBaseURL:       strings.TrimRight(get("CHATWOOT_BASE_URL", ""), "/"),
+		ChatwootPublicURL:     strings.TrimRight(get("CHATWOOT_PUBLIC_URL", ""), "/"),
+		ChatwootBotToken:      get("CHATWOOT_BOT_TOKEN", ""),
+		ChatwootReaderToken:   get("CHATWOOT_READER_TOKEN", ""),
+		ChatwootPlatformToken: get("CHATWOOT_PLATFORM_TOKEN", ""),
+		WebhookSecret:         get("CHATWOOT_WEBHOOK_SECRET", ""),
+		LLMBaseURL:            strings.TrimRight(get("LLM_BASE_URL", "https://openrouter.ai/api/v1"), "/"),
+		LLMAPIKey:             get("LLM_API_KEY", ""),
+		LLMModel:              get("LLM_MODEL", ""),
+		LLMFallbackBaseURL:    strings.TrimRight(get("LLM_FALLBACK_BASE_URL", ""), "/"),
+		LLMFallbackAPIKey:     get("LLM_FALLBACK_API_KEY", ""),
+		LLMFallbackModel:      get("LLM_FALLBACK_MODEL", ""),
+		AdminPassword:         get("ADMIN_PASSWORD", ""),
+		SettingsPath:          get("SETTINGS_PATH", "/data/settings.json"),
+		DatabaseURL:           get("DATABASE_URL", ""),
+		EmbedBaseURL:          strings.TrimRight(get("EMBED_BASE_URL", ""), "/"),
+		EmbedAPIKey:           get("EMBED_API_KEY", ""),
+		EmbedModel:            get("EMBED_MODEL", ""),
+		EmbedFallbackBaseURL:  strings.TrimRight(get("EMBED_FALLBACK_BASE_URL", ""), "/"),
+		EmbedFallbackAPIKey:   get("EMBED_FALLBACK_API_KEY", ""),
+		EmbedFallbackModel:    get("EMBED_FALLBACK_MODEL", ""),
+		SystemPrompt:          get("SYSTEM_PROMPT", DefaultSystemPrompt),
+		HandoffMessage:        get("HANDOFF_MESSAGE", DefaultHandoffMessage),
+		FailureMessage:        get("FAILURE_MESSAGE", DefaultFailureMessage),
+		AttachmentMessage:     get("ATTACHMENT_MESSAGE", DefaultAttachmentMessage),
+		LangfuseBaseURL:       strings.TrimRight(get("LANGFUSE_BASE_URL", ""), "/"),
+		LangfusePublicKey:     get("LANGFUSE_PUBLIC_KEY", ""),
+		LangfuseSecretKey:     get("LANGFUSE_SECRET_KEY", ""),
+		TraceText:             get("TRACE_TEXT", "redacted"),
+		TraceEnvironment:      get("TRACE_ENVIRONMENT", "production"),
+		RewriteModel:          get("REWRITE_MODEL", ""),
+		TranscribeModel:       get("TRANSCRIBE_MODEL", "gpt-4o-mini-transcribe"),
+		LogLevel:              get("LOG_LEVEL", "info"),
+		HandoffKeywords:       DefaultHandoffKeywords,
 	}
 
 	if raw := get("HANDOFF_KEYWORDS", ""); raw != "" {
@@ -311,6 +321,10 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		errs = append(errs, fmt.Errorf("TIMEZONE: %w", err))
 	}
 	cfg.HistoryLimit, errs = intVar(get("HISTORY_LIMIT", "20"), "HISTORY_LIMIT", errs)
+	// Only the Inbox needs it, so a wrong one must not keep the bot from starting.
+	if cfg.ChatwootWebThreads, err = strconv.Atoi(get("CHATWOOT_WEB_THREADS", "")); err != nil || cfg.ChatwootWebThreads < 3 || cfg.ChatwootWebThreads > 100 {
+		cfg.ChatwootWebThreads, cfg.ChatwootWebThreadsWrong = 3, true
+	}
 	cfg.Workers, errs = intVar(get("WORKERS", "4"), "WORKERS", errs)
 	cfg.QueueSize, errs = intVar(get("QUEUE_SIZE", "256"), "QUEUE_SIZE", errs)
 	cfg.RAGTopK, errs = intVar(get("RAG_TOP_K", "4"), "RAG_TOP_K", errs)

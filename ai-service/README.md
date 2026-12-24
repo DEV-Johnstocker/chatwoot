@@ -135,7 +135,7 @@ Customer ─► Chatwoot ── Agent Bot webhook (HMAC signed) ──► POST /
   `CHATWOOT_READER_TOKEN`, else the bot's memory), shown with the bot's reply.
   The owner can edit the question and answer before approving; links and
   numbers are allowed, unlike AI-app proposals. The bot confirms in a private
-  note. On only with approvals (`MCP_ENABLED`, `DATABASE_URL`, admin password).
+  note, which the Inbox shows to whoever may read the `#fix` note. On only with approvals (`MCP_ENABLED`, `DATABASE_URL`, admin password).
 - **Handoff note**: at every handoff a small vision model writes a private
   Thai note for staff (why, what the customer wants, what the bot said, what a
   photo shows, details given, next step), headed by a fixed warning that it
@@ -155,7 +155,9 @@ Customer ─► Chatwoot ── Agent Bot webhook (HMAC signed) ──► POST /
 | GET/POST | `/webhooks/meta` | Facebook Page feed webhook (requires valid `X-Hub-Signature-256`; only when the `META_*` settings are set) |
 | GET/POST | `/admin/comments` | Comment leads: send one private reply or dismiss |
 | GET/POST | `/admin/signin`, `/admin/welcome`, `/admin/forgot`, `/admin/team` | Each person's own sign-in and the Team page (only with sign-in on) |
-| GET/POST | the sign-in pages and `/admin/inventory` on `APP_LISTEN_ADDR` | The client address; pages outside this list are 404 |
+| GET | `/admin/inbox`, `/admin/inbox/{chat}`, `/admin/inbox/{chat}/customer` | A business's chats, read from Chatwoot; needs `CHATWOOT_READER_TOKEN`. Scope and limits: [`pronto-inbox.contract.md`](pronto-inbox.contract.md) |
+| POST | `/admin/inbox/{chat}/take`, `give`, `close`, `name`, `send` | Take a chat over, give it back to the bot, close it, say one's name, send a reply or note with a file. Needs a person's own sign-in and `CHATWOOT_PLATFORM_TOKEN` |
+| GET/POST | the sign-in pages, `/admin/inventory` and the Inbox on `APP_LISTEN_ADDR` | The client address; pages outside this list are 404 |
 
 ## Configuration
 
@@ -219,10 +221,23 @@ proposals).
   **Team**, and invite them. After that, invite others while signed in as that
   person.
 - Clients use their own address (`APP_LISTEN_ADDR`, `APP_PUBLIC_URL`), which
-  serves only the sign-in pages and Inventory & prices for their businesses.
+  serves only the sign-in pages, Inventory & prices and the Inbox for their
+  businesses.
   Without `APP_PUBLIC_URL` only the team can be invited.
 - Without `SMTP_ADDRESS` the inviter is shown the invitation link. A link that
   ran out shows on **Team** as "Invitation expired"; **Resend** makes a new one.
+
+**Answering chats as oneself** (`CHATWOOT_PLATFORM_TOKEN`, optional, needs
+sign-in): the token of a Chatwoot Platform App. On first use a person gets a
+Chatwoot user of their own, an agent in their businesses only, which nobody can
+sign in with. Removing or disabling them on **Team** takes that user out of the
+business in Chatwoot, and is retried until Chatwoot answers. Each business must
+be given to the Platform App once, on the Chatwoot server. Without the token
+the Inbox is read-only. Treat it as a password: it can act as every person it
+made.
+The name is asked for on the page where a person sets their password: customers
+may see it. One changed later reaches Chatwoot within ten minutes of their next
+use of the Inbox.
 
 Variables are in [`.env.example`](.env.example), the production steps in
 [`deploy/README.md`](deploy/README.md#sign-in), scope and gates in

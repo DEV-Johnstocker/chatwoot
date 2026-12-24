@@ -3,12 +3,14 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -16,6 +18,7 @@ import (
 
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/admin"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/config"
+	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/identity"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/mail"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/people"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/people/peopletest"
@@ -86,6 +89,71 @@ func TestPeople_Mailer(t *testing.T) {
 	want := mail.SMTP{Addr: "smtp.example.com:587", Username: "pronto", Password: "word", From: "no-reply@example.com"}
 	if err != nil || service.Mail != people.Mailer(want) {
 		t.Fatalf("%v", err)
+	}
+}
+
+func TestIdentity_OnlyWithTokenAndSignIn(t *testing.T) {
+	// Arrange
+	on := signInConfig()
+	on.ChatwootBaseURL, on.ChatwootPlatformToken = "http://chatwoot.example.com", "platform-secret"
+	noToken, noSignIn := on, on
+	noToken.ChatwootPlatformToken, noSignIn.SecretKey = "", nil
+	withReader := on
+	withReader.ChatwootReaderToken = "reader-secret"
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&logs, nil))
+
+	// Act
+	service := newIdentity(on, &profile.Postgres{}, nil, logger)
+	offs := []any{newIdentity(noToken, &profile.Postgres{}, nil, logger) == nil, newIdentity(noSignIn, &profile.Postgres{}, nil, logger) == nil, newIdentity(on, nil, nil, logger) == nil}
+
+	reading := newIdentity(withReader, &profile.Postgres{}, nil, logger)
+
+	// Assert
+	if reading.Inboxes == nil || service.Inboxes != nil {
+		t.Error("the list of inboxes comes from the reader, when there is one")
+	}
+	if service == nil || service.Store == nil || service.Platform == nil || service.Logger == nil {
+		t.Fatalf("%+v", service)
+	}
+	for i, off := range offs {
+		if off != true {
+			t.Errorf("case %d is on", i)
+		}
+	}
+	if strings.Count(logs.String(), `"level":"WARN"`) != 2 || strings.Contains(logs.String(), "platform-secret") {
+		t.Errorf("log %s", logs.String())
+	}
+}
+
+func TestReaderInboxes(t *testing.T) {
+	// Arrange
+	code, body := http.StatusOK, `{"payload":[{"id":31},{"id":32}]}`
+	cw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/accounts/3/inboxes" {
+			t.Errorf("asked %s", r.URL.Path)
+		}
+		w.WriteHeader(code)
+		_, _ = w.Write([]byte(body))
+	}))
+	defer cw.Close()
+	list := readerInboxes(config.Config{ChatwootBaseURL: cw.URL, ChatwootReaderToken: "reader-secret"}, nil)
+
+	// Act
+	ids, err := list(context.Background(), 3)
+	code, body = http.StatusUnauthorized, `{"error":"You are not authorized to access this account"}`
+	_, refused := list(context.Background(), 3)
+	body = `{"error":"Invalid Access Token"}`
+	_, noToken := list(context.Background(), 3)
+	code = http.StatusBadGateway
+	_, down := list(context.Background(), 3)
+
+	// Assert
+	if err != nil || !slices.Equal(ids, []int64{31, 32}) {
+		t.Errorf("%v %v", ids, err)
+	}
+	if !errors.Is(refused, identity.ErrNotConnected) || down == nil || errors.Is(down, identity.ErrNotConnected) || noToken == nil || errors.Is(noToken, identity.ErrNotConnected) {
+		t.Errorf("refused %v, down %v, without the reader's token %v", refused, down, noToken)
 	}
 }
 

@@ -526,13 +526,18 @@ func (p *Postgres) RecordQuote(ctx context.Context, acct, conversationID, itemID
 // Quotes lists the items a conversation was given, newest first.
 func (p *Postgres) Quotes(ctx context.Context, acct, conversationID int64) ([]Quote, error) {
 	rows, _ := p.Pool.Query(ctx, `
-		SELECT cp.item_id, it.code, it.group_name, cp.price_baht, cp.quoted_by, cp.quoted_at
+		SELECT cp.item_id, it.code, it.group_name, cp.price_baht, cp.quoted_by, cp.quoted_at,
+			COALESCE(it.size, 0), it.status, c.id, c.kind, c.item_label, c.group_label, c.size_unit
 		FROM conversation_items cp JOIN inventory_items it ON it.account_id = cp.account_id AND it.id = cp.item_id
+		JOIN inventory_collections c ON c.account_id = it.account_id AND c.id = it.collection_id
 		WHERE cp.account_id = $1 AND cp.conversation_id = $2
 		ORDER BY cp.quoted_at DESC LIMIT $3`, acct, conversationID, listLimit)
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Quote, error) {
 		var q Quote
-		err := r.Scan(&q.ItemID, &q.Code, &q.Group, &q.PriceBaht, &q.QuotedBy, &q.QuotedAt)
+		c := &q.Collection
+		c.AccountID = acct
+		err := r.Scan(&q.ItemID, &q.Code, &q.Group, &q.PriceBaht, &q.QuotedBy, &q.QuotedAt,
+			&q.Size, &q.Status, &c.ID, &c.Kind, &c.ItemLabel, &c.GroupLabel, &c.SizeUnit)
 		return q, err
 	})
 }

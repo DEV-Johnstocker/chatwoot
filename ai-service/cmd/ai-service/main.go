@@ -26,10 +26,12 @@ import (
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/comments"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/config"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/corrections"
+	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/desk"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/embed"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/gaps"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/handoff"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/images"
+	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/inbox"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/inventory"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/knowledge"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/leads"
@@ -52,6 +54,7 @@ import (
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/settings"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/spend"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/trace"
+	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/turns"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/webfetch"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/websync"
 )
@@ -280,6 +283,11 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	pool := inboxTurns(cfg, logger)
+	chatUsers := newIdentity(cfg, profiles, pool, logger)
+	if chatUsers != nil {
+		go chatUsers.Run(context.Background())
+	}
 	var adminPage *admin.Handler // nil while /admin is off
 	if cfg.AdminPassword != "" {
 		adminPage = &admin.Handler{
@@ -302,6 +310,10 @@ func run() error {
 			Ads:       adminAds(adStore),
 			Nudge:     nudgeSettings, NudgeReady: reader != nil,
 			People: signIn,
+			Inbox:  adminInbox(cfg, profiles, leadStore, pool, logger.With("component", "inbox")),
+		}
+		if chatUsers != nil { // a nil pointer in the interface would not be nil
+			adminPage.ChatUsers = chatUsers
 		}
 		adminPage.Routes(mux)
 	} else {
@@ -853,6 +865,43 @@ func adminInventory(profiles *profile.Postgres) admin.InventoryBook {
 		return nil
 	}
 	return &inventory.Postgres{Pool: profiles.Pool}
+}
+
+// maxInboxFile is the largest file the Inbox passes on. Chatwoot takes files
+// of up to 40 MB, more than the bot reads (attachmentFetcher).
+const maxInboxFile = 40 << 20
+
+// inboxTurns shares Chatwoot's threads between everything the Inbox does.
+func inboxTurns(cfg config.Config, logger *slog.Logger) *turns.Pool {
+	if cfg.ChatwootWebThreadsWrong && cfg.ChatwootReaderToken != "" {
+		logger.Error("CHATWOOT_WEB_THREADS is missing or not 3 to 100; the Inbox takes it as the smallest. Set it to Chatwoot's RAILS_MAX_THREADS", "used", cfg.ChatwootWebThreads)
+	}
+	return turns.New(cfg.ChatwootWebThreads)
+}
+
+// adminInbox shows the chats; nil without the reader's token, which is what
+// sees them. Without a database the customer column has fewer facts and nobody
+// has chats of their own.
+func adminInbox(cfg config.Config, profiles *profile.Postgres, stages *leads.Postgres, pool *turns.Pool, logger *slog.Logger) *admin.InboxPage {
+	if cfg.ChatwootReaderToken == "" {
+		return nil
+	}
+	files := attachmentFetcher(cfg)
+	files.MaxBytes = maxInboxFile
+	files.Through = pool.Through
+	chats := inbox.NewService(chatwoot.NewInboxReader(cfg.ChatwootBaseURL, cfg.ChatwootReaderToken, pool))
+	chats.Logger = logger
+	page := &admin.InboxPage{Chats: chats, Files: files, Turns: pool}
+	if stages != nil {
+		page.Stages = stages
+	}
+	if profiles != nil {
+		page.Users = &inbox.Postgres{Pool: profiles.Pool}
+		page.Quotes = &inventory.Postgres{Pool: profiles.Pool}
+		// Without a database nothing could tell a message that was sent already.
+		page.Desk = &desk.Desk{Sends: &inbox.Postgres{Pool: profiles.Pool, Logger: logger}, Turns: pool, Logger: logger}
+	}
+	return page
 }
 
 func adminLeads(s *leads.Postgres) admin.LeadList {

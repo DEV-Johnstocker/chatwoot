@@ -2,6 +2,7 @@ package leads
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -89,6 +90,16 @@ func (p *Postgres) List(ctx context.Context, accountID int64, f Filter) ([]Lead,
 		l.Source, l.Stage, l.FirstAt, l.LastAt = Source(source), Stage(stage), first, last
 		return l, err
 	})
+}
+
+// StageOf is how far one chat has come, "" when it is not a lead.
+func (p *Postgres) StageOf(ctx context.Context, accountID, conversationID int64) (Stage, error) {
+	var stage string
+	err := p.Pool.QueryRow(ctx, `SELECT stage FROM (`+leadRows+`) x WHERE source = 'chat' AND conversation_id = $2`, accountID, conversationID).Scan(&stage)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return Stage(stage), err
 }
 
 // Counts implements Store.

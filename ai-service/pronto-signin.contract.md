@@ -27,7 +27,7 @@ behaves as before, and `/admin/team` and the sign-in pages do not exist.
 
 ## Exclusions
 
-- The Inbox: clients do not get chats.
+- The Inbox: it came later (`docs/decisions.md`, "Inbox").
 - Google or any other third-party sign-in.
 - Self sign-up: people are invited.
 - Retiring the shared password: it stays active. It can create only the first

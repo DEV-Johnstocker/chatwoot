@@ -373,6 +373,9 @@ func (h *Handler) teamRowAction(w http.ResponseWriter, r *http.Request, acct int
 		h.teamFailed(w, r, acct, err)
 		return
 	}
+	if h.ChatUsers != nil && (action == "remove" || action == "disable") {
+		h.ChatUsers.Removed(p.ID)
+	}
 	h.teamRecord(r, acct, event, p.ID, p.Role)
 	teamDone(w, r, acct, done)
 }

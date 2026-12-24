@@ -29,6 +29,7 @@ import (
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/brand"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/cfaccess"
 	embedclient "github.com/DEV-Johnstocker/chatwoot/ai-service/internal/embed"
+	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/identity"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/images"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/knowledge"
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/llm"
@@ -63,10 +64,16 @@ var pages = template.Must(template.New("pages").Funcs(template.FuncMap{
 	"lang": func() string { return langEN },
 	// person names who is signed in as themselves, for the menu; replaced per request.
 	"person": func() string { return "" },
+	// draftsOf is whose unsent texts the browser may keep; replaced per request.
+	"draftsOf": func() string { return "" },
 	// client is a page for a client's own staff: their menu, no team links
 	// (approutes.go). canSwitch offers the business picker. Replaced per request.
 	"client":    func() bool { return false },
 	"canSwitch": func() bool { return true },
+	// staff is a page for client staff, who start with the chats; hasInbox
+	// offers the Inbox in the menu. Replaced per request.
+	"staff":    func() bool { return false },
+	"hasInbox": func() bool { return false },
 	// pageAccount is the ?account= of the page, carried by the theme and
 	// language switches; replaced per request.
 	"pageAccount": func() string { return "" },
@@ -128,6 +135,10 @@ type Handler struct {
 	Inventory InventoryBook
 	onceMu    sync.Mutex
 	once      map[string]time.Time
+
+	// Inbox shows a business's chats (inbox.go); nil turns that page off (no
+	// reader token).
+	Inbox *InboxPage
 
 	// Places lists known accounts and inboxes for the dropdowns; nil shows
 	// only the current value.
@@ -205,6 +216,14 @@ type Handler struct {
 	// People keeps each person's own sign-in (signin.go). Nil: /admin is
 	// opened by Cloudflare Access or the shared password only.
 	People *people.Service
+	// ChatUsers gives a person their own Chatwoot user (internal/identity). It
+	// is told when they were disabled or lost a business, so that they leave
+	// Chatwoot too. Nil: nobody has a user there, and the Inbox is read only.
+	ChatUsers interface {
+		Removed(person int64)
+		Agent(ctx context.Context, p people.Person, account int64) (identity.Agent, error)
+		Drop(person, account int64)
+	}
 	// firstTeam lets the shared password make only one team person (team.go).
 	firstTeam sync.Mutex
 
@@ -315,6 +334,9 @@ func (h *Handler) Routes(mux *http.ServeMux) {
 	mux.Handle("GET /admin/promotions", wrap(h.keepAccount(h.showPromos)))
 	mux.Handle("GET /admin/inventory", wrap(h.keepAccount(h.showInventory)))
 	mux.Handle("POST /admin/inventory", wrap(h.submitInventory))
+	h.inboxRoutes(func(pattern string, f http.HandlerFunc) { mux.Handle(pattern, wrap(h.keepAccount(f))) })
+	direct := func(pattern string, f http.HandlerFunc) { mux.Handle(pattern, wrap(f)) } // they read the business from the address only
+	h.inboxActRoutes(direct, direct)
 	if h.People != nil {
 		mux.Handle("GET /admin/team", wrap(h.keepAccount(h.showTeam)))
 		mux.Handle("POST /admin/team", wrap(h.submitTeam))
@@ -555,6 +577,16 @@ func (h *Handler) render(w http.ResponseWriter, r *http.Request, status int, dat
 	h.renderPage(w, r, status, "page.html", data)
 }
 
+// draftsOf is the person's number, 0 for a signed-in page without a person, and
+// "" while signing in, when nobody knows yet who it will be.
+func draftsOf(r *http.Request, page string) string {
+	p, ok := personOf(r)
+	if !ok && page == signInTemplate {
+		return ""
+	}
+	return strconv.FormatInt(p.ID, 10)
+}
+
 // renderPage executes a clone of the page set with this request's theme, so
 // the shared set itself is never executed (html/template cannot clone a set
 // after it has run).
@@ -566,7 +598,7 @@ func (h *Handler) renderPage(w http.ResponseWriter, r *http.Request, status int,
 	if err == nil {
 		pk := h.newPickers(r)
 		t.Funcs(template.FuncMap{"theme": func() string { return theme }, "accounts": pk.accountOptions, "inboxes": pk.inboxOptions,
-			"lang": func() string { return lang }, "person": func() string { return personName(r) }, "T": func(s string, args ...any) string { return tr(lang, s, args...) },
+			"lang": func() string { return lang }, "person": func() string { return personName(r) }, "draftsOf": func() string { return draftsOf(r, name) }, "T": func(s string, args ...any) string { return tr(lang, s, args...) },
 			"th": func(s string) template.HTML { return markThai(lang, s) }, "thaiAttr": func(s string) template.HTMLAttr { return thaiAttr(lang, s) },
 			"pageAccount": func() string { return pageAcct }, "spendWarnings": func() []capView {
 				if isClient { // caps are Pronto's, and name other businesses
@@ -581,14 +613,19 @@ func (h *Handler) renderPage(w http.ResponseWriter, r *http.Request, status int,
 				}
 				return h.menuCounts(r.Context(), acct)
 			}),
-			"hasTeam": func() bool { return h.People != nil },
-			"client":  func() bool { return isClient }, "canSwitch": func() bool { return !isClient || len(client.Accounts) > 1 },
+			"hasTeam": func() bool { return h.People != nil }, "hasInbox": func() bool { return h.Inbox != nil },
+			"staff":  func() bool { return isClient && client.Role == people.RoleStaff },
+			"client": func() bool { return isClient }, "canSwitch": func() bool { return !isClient || len(client.Accounts) > 1 },
 			"navAccount": func() int64 { return acct }, "navHref": navHrefFunc(acct),
 			"navOpen": navOpenFunc(foldedGroups(r))})
 		var buf bytes.Buffer
 		if err = t.ExecuteTemplate(&buf, name, data); err == nil {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			if name != signInTemplate {
+			switch name {
+			case signInTemplate:
+			case inboxTemplate:
+				w.Header().Set("Content-Security-Policy", inboxCSP)
+			default:
 				w.Header().Set("Content-Security-Policy", partsCSP)
 			}
 			w.WriteHeader(status)
@@ -693,11 +730,11 @@ func (h *Handler) requireAuth(next http.Handler) http.Handler {
 				http.Redirect(w, r, signInPath, http.StatusSeeOther)
 				return
 			case !asksPassword && (opensPage(r) || postsWithoutPassword(r)):
-				to := signInPath
 				if signedIn {
-					to = codeStepPath(sess.Person)
+					http.Redirect(w, r, codeStepPath(sess.Person), http.StatusSeeOther)
+				} else {
+					signInAgain(w, r)
 				}
-				http.Redirect(w, r, to, http.StatusSeeOther)
 				return
 			}
 		}

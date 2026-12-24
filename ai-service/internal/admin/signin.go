@@ -67,7 +67,11 @@ func (h *Handler) sessionFor(r *http.Request, side people.Side) (people.Session,
 	if err != nil {
 		return people.Session{}, false, nil
 	}
-	sess, err := h.People.Store.Session(r.Context(), people.HashToken(c.Value), time.Now())
+	read := h.People.Store.Session
+	if refreshes(r) {
+		read = h.People.Store.PeekSession
+	}
+	sess, err := read(r.Context(), people.HashToken(c.Value), time.Now())
 	switch {
 	case errors.Is(err, people.ErrNotFound):
 		return people.Session{}, false, nil
@@ -93,7 +97,7 @@ func (h *Handler) requirePerson(side people.Side, next http.Handler) http.Handle
 		case err != nil:
 			unreadable(w)
 		case !ok:
-			http.Redirect(w, r, signInPath, http.StatusSeeOther)
+			signInAgain(w, r)
 		case !sess.CodeOK:
 			http.Redirect(w, r, codeStepPath(sess.Person), http.StatusSeeOther)
 		default:
@@ -139,6 +143,7 @@ type signInView struct {
 	Wait          int  // minutes until the limiter lets this address try again
 	Mail          bool // a reset link can be sent
 	Email         string
+	Name          string // the welcome page: what customers may see
 	Token         string // the welcome link's
 	Backup        bool   // the code page asks for a backup code
 	Invite        *inviteView
@@ -459,7 +464,7 @@ func (s *signInPages) link(w http.ResponseWriter, r *http.Request, token string)
 	case !s.side.Admits(p.Role):
 		s.gone(w, r, token)
 	default:
-		v.Email = p.Email
+		v.Email, v.Name = p.Email, p.Name
 		if kind == people.LinkInvite {
 			v.Invite = s.invitation(r.Context(), p)
 		}
@@ -513,8 +518,15 @@ func (s *signInPages) welcome(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	err := s.h.People.SetPassword(r.Context(), token, r.PostForm.Get("password"))
+	v.Name = r.PostForm.Get("name")
+	err := s.h.People.SetPassword(r.Context(), token, v.Name, r.PostForm.Get("password"))
 	switch {
+	case errors.Is(err, people.ErrName):
+		v.Error = "name"
+		s.render(w, r, http.StatusUnprocessableEntity, v)
+	case errors.Is(err, people.ErrNameReserved):
+		v.Error = "reserved"
+		s.render(w, r, http.StatusUnprocessableEntity, v)
 	case errors.Is(err, people.ErrPasswordLength):
 		v.Error = "password"
 		s.render(w, r, http.StatusUnprocessableEntity, v)

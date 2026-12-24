@@ -54,7 +54,7 @@ func (b *Bot) correct(ctx context.Context, log *slog.Logger, ev webhook.Event) {
 			log.Error("staff correction not saved", "error", err)
 		}
 	}
-	if err := b.opts.Chatwoot.SendPrivateNote(ctx, acct, conv, note); err != nil {
+	if err := b.opts.Chatwoot.AnswerNote(ctx, acct, conv, ev.ID, note); err != nil {
 		log.Error("correction note not sent", "error", err)
 	}
 }

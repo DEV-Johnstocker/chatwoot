@@ -528,17 +528,32 @@ func (s *Service) sendReset(ctx context.Context, email string, side Side) {
 	}
 }
 
-// SetPassword spends an invitation or reset link on a new password. The link is
-// read first, so a made-up token costs no hashing.
-func (s *Service) SetPassword(ctx context.Context, linkToken, password string) error {
+// SetPassword spends an invitation or reset link on a name and a new password.
+// The link is read first, so a made-up token costs no hashing.
+func (s *Service) SetPassword(ctx context.Context, linkToken, name, password string) error {
 	link := HashToken(linkToken)
-	if _, _, err := s.Store.Link(ctx, link); err != nil {
+	p, _, err := s.Store.Link(ctx, link)
+	if err != nil {
+		return err
+	}
+	name, err = cleanName(name, p.Role)
+	if err != nil {
 		return err
 	}
 	hashed, err := s.hash(ctx, password)
 	if err != nil {
 		return err
 	}
-	_, err = s.Store.UseLink(ctx, link, hashed)
+	_, err = s.Store.UseLink(ctx, link, name, hashed)
 	return err
+}
+
+// SetName stores what a signed-in person wants to be called. Customers may see
+// it, so someone whose Name is still empty is asked before their first reply.
+func (s *Service) SetName(ctx context.Context, p Person, name string) error {
+	name, err := cleanName(name, p.Role)
+	if err != nil {
+		return err
+	}
+	return s.Store.SetName(ctx, p.ID, name)
 }

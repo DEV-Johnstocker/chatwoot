@@ -1,7 +1,8 @@
 // fallow-ignore-file unused-file -- loaded by layout.html, embedded with go:embed
 // Small enhancements for the ai-service admin pages. Every page works
 // without this file; it only adds Copy and Show password buttons, "are you sure?" checks, text previews,
-// Enter-to-send, a "bot is replying" state in the test chat and folding menu groups.
+// Enter-to-send, a "bot is replying" state in the test chat, folding menu groups, new messages
+// in the Inbox and unsent text there.
 // Rules: never build HTML from strings, no eval, no inline handlers (the CSP allows
 // only our own files and enforces Trusted Types).
 'use strict';
@@ -434,4 +435,298 @@
     window.addEventListener('load', floatIfOutOfSight);
   };
   showSavedOnce();
+
+  // The Inbox's forms (<form data-sends="Sending…">) are sent once: the button
+  // says that it works and takes no second click. Back brings it to life again.
+  const lockFields = (form, on) => {
+    for (const box of form.querySelectorAll('textarea')) box.readOnly = on; // a disabled one would not be sent
+    for (const button of form.querySelectorAll('button')) button.disabled = on;
+  };
+  const relabel = (form, on) => {
+    const label = form.querySelector('button[type=submit] > span');
+    if (on) form.dataset.label = label.textContent;
+    label.textContent = on ? form.dataset.sends : form.dataset.label;
+  };
+  const setSending = (form, on) => {
+    form.toggleAttribute('data-sending', on);
+    form.setAttribute('aria-busy', String(on));
+    lockFields(form, on);
+    relabel(form, on);
+  };
+  document.addEventListener('submit', (event) => {
+    const form = event.target;
+    if (!form.matches('[data-sends]')) return;
+    if (form.matches('[data-sending]')) {
+      event.preventDefault();
+      return;
+    }
+    setSending(form, true);
+    status.textContent = form.dataset.sends;
+  });
+  window.addEventListener('pageshow', () => {
+    for (const form of document.querySelectorAll('form[data-sending]')) setSending(form, false);
+  });
+
+  // What somebody writes in the Inbox is kept in this tab until it is sent:
+  // through a reload, and through signing in again. A draft is named after the
+  // person, the business, the chat and what it is (<form data-draft="7.3.41.reply">),
+  // so it comes back in no other box. Signing out removes them all, and so does
+  // any page of another person: <meta name="pronto-person" content="7">.
+  const draftKey = 'pronto-draft.';
+  const inStorage = (work) => {
+    try { return work(sessionStorage); } catch { return null; /* storage blocked or full */ }
+  };
+  const draftOf = (name) => inStorage((s) => s.getItem(draftKey + name)) || '';
+  const keepDraft = (name, text) => inStorage((s) => (text ? s.setItem(draftKey + name, text) : s.removeItem(draftKey + name)));
+  const draftNames = () => (inStorage(Object.keys) || []).filter((key) => key.startsWith(draftKey)).map((key) => key.slice(draftKey.length));
+  const forgetDrafts = (which) => draftNames().filter(which).forEach((name) => keepDraft(name, ''));
+  const draftForms = () => [...document.querySelectorAll('form[data-draft]')];
+  const fillDraft = (form) => {
+    const box = form.elements.text;
+    const text = box.value || draftOf(form.dataset.draft);
+    if (box.value !== text) box.value = text;
+    keepDraft(form.dataset.draft, text); // also what came back from the server
+  };
+  // <span data-draft-kept="NAME" hidden> shows while that draft waits, and
+  // without a name while any does.
+  const showDrafts = () => {
+    draftForms().forEach(fillDraft);
+    for (const note of document.querySelectorAll('[data-draft-kept]')) {
+      const name = note.dataset.draftKept;
+      note.hidden = !draftNames().some((kept) => !name || kept === name);
+    }
+  };
+  // After a reload the box with the text is the one that is open.
+  const openDraftsTab = () => {
+    const kinds = draftForms().filter((form) => form.elements.text.value).map((form) => form.dataset.kind);
+    const tab = kinds.length === 1 && document.getElementById('tab-' + kinds[0]);
+    if (tab) tab.checked = true;
+  };
+  const setUpDrafts = (main) => {
+    const sent = main.querySelector('[data-sent]');
+    if (sent) keepDraft(sent.dataset.sent, '');
+    showDrafts();
+    openDraftsTab();
+    document.addEventListener('input', (event) => {
+      const form = event.target.form;
+      if (form && form.dataset.draft) keepDraft(form.dataset.draft, form.elements.text.value);
+    });
+  };
+  for (const { content } of document.querySelectorAll('meta[name="pronto-person"]')) {
+    forgetDrafts((name) => !name.startsWith(content + '.'));
+  }
+  // A page that answers a form lies at the form's address. Reloading it, or
+  // coming back to it, should open the chat and send nothing.
+  const settleAddress = (main) => { if (main.dataset.self) history.replaceState(history.state, '', main.dataset.self); };
+  for (const main of document.querySelectorAll('main.inbox')) {
+    document.documentElement.classList.add('scripted');
+    settleAddress(main);
+    setUpDrafts(main);
+  }
+  showDrafts();
+  document.addEventListener('submit', (event) => {
+    if (event.target.matches('form[action="/admin/signout"]')) forgetDrafts(() => true);
+  });
+
+  // The file somebody chose for the Inbox's reply box: its name, a button to
+  // take it back, and a word at once when it is too big.
+  const showChosen = (form, text, bad) => {
+    const chosen = form.querySelector('[data-chosen]');
+    chosen.hidden = !text;
+    chosen.classList.toggle('bad', bad);
+    chosen.querySelector('bdi').textContent = text;
+    status.textContent = text;
+  };
+  const isTooBig = (picker) => picker.files.length > 0 && picker.files[0].size > Number(picker.dataset.max);
+  const onFile = (picker) => {
+    const tooBig = isTooBig(picker);
+    if (tooBig) picker.value = '';
+    const name = picker.files.length ? picker.files[0].name : '';
+    showChosen(picker.form, tooBig ? picker.dataset.tooBig : name, tooBig);
+  };
+  document.addEventListener('change', (event) => {
+    if (event.target.matches('.inbox-send input[type=file]')) onFile(event.target);
+  });
+  document.addEventListener('click', (event) => {
+    const chosen = event.target.closest('[data-chosen] button')?.closest('form');
+    if (!chosen) return;
+    chosen.elements.file.value = '';
+    showChosen(chosen, '', false);
+    chosen.elements.file.focus();
+  });
+
+  // While somebody writes, or reads what went wrong, the Inbox does not redraw
+  // itself: it says that there is something new.
+  const written = (form) => form.elements.text.value !== '' || form.elements.file.files.length > 0;
+  const inUse = (main) => main.querySelector('.inbox-wrong, form[data-sending]') !== null || draftForms().some(written);
+  const sayNews = (main) => {
+    const bar = main.querySelector('[data-news][hidden]');
+    if (!bar) return;
+    bar.hidden = false;
+    status.textContent = bar.textContent;
+  };
+  // Leaving the page is safe when every text is in the tab's storage.
+  const reloadSafely = () => {
+    if (draftForms().some((form) => form.elements.text.value !== draftOf(form.dataset.draft))) throw new Error('unsent text');
+    location.reload();
+  };
+
+  // <main data-changed="ADDRESS"> (the Inbox) keeps itself fresh. It asks that
+  // address whether anything is new, and only then fetches the page again and
+  // changes what differs, so the place in the list, the keyboard's place and a
+  // half-typed search stay. It asks nothing while the tab is hidden, less often
+  // while the server fails, and stops when nobody has touched the page for two
+  // hours. What it asks is marked (X-Pronto-Refresh): nobody is there, so it does
+  // not count as use of the sign-in and searches nothing again. The part with
+  // data-held stays as it is on the open page.
+  const keyOf = (node) => (node && node.dataset ? node.dataset.key : undefined);
+  const dropOldAttributes = (now, next) => {
+    for (const { name } of [...now.attributes]) if (!next.hasAttribute(name)) now.removeAttribute(name);
+  };
+  const matchAttributes = (now, next) => {
+    dropOldAttributes(now, next);
+    for (const { name, value } of next.attributes) if (now.getAttribute(name) !== value) now.setAttribute(name, value);
+  };
+  const staysAsItIs = (now, next) => now.isEqualNode(next) || next instanceof Element && next.hasAttribute('data-held');
+  const match = (now, next) => {
+    if (staysAsItIs(now, next)) return;
+    if (now.nodeName !== next.nodeName) {
+      now.replaceWith(document.importNode(next, true));
+    } else if (now instanceof Element) {
+      matchAttributes(now, next);
+      matchChildren(now, next);
+    } else {
+      now.nodeValue = next.nodeValue;
+    }
+  };
+  // Children with a data-key are the same row or message wherever they are now.
+  // rowsThatStay removes those that are gone and returns the others by key.
+  const rowsThatStay = (now, next) => {
+    const wanted = new Set([...next.children].map(keyOf));
+    const rows = new Map();
+    for (const child of [...now.children]) {
+      const key = keyOf(child);
+      if (key === undefined) continue;
+      if (wanted.has(key)) rows.set(key, child); else child.remove();
+    }
+    return rows;
+  };
+  // What child is on the open page: its row, or whatever without a key is at.
+  const counterpart = (child, at, rows) => {
+    const key = keyOf(child);
+    if (key !== undefined) return rows.get(key);
+    return keyOf(at) === undefined ? at : null;
+  };
+  // Puts child before at, and returns where the next one goes.
+  const place = (now, child, at, rows) => {
+    const same = counterpart(child, at, rows);
+    if (!same) {
+      now.insertBefore(document.importNode(child, true), at);
+      return at;
+    }
+    const after = same === at ? at.nextSibling : at;
+    if (same !== at) now.insertBefore(same, at);
+    match(same, child);
+    return after;
+  };
+  const removeFrom = (at) => {
+    while (at) {
+      const rest = at.nextSibling;
+      at.remove();
+      at = rest;
+    }
+  };
+  const matchChildren = (now, next) => {
+    const rows = rowsThatStay(now, next);
+    let at = now.firstChild;
+    for (const child of [...next.childNodes]) at = place(now, child, at, rows);
+    removeFrom(at);
+  };
+  const fetchPage = () => new Promise((resolve, reject) => {
+    const ask = new XMLHttpRequest(); // gives a document without making HTML from text here
+    ask.responseType = 'document';
+    ask.timeout = 20000;
+    // "Too many pages" is no page to draw over an open chat either.
+    ask.onload = () => (ask.status < 500 && ask.status !== 429 && ask.response ? resolve(ask.response) : reject(new Error('no page')));
+    ask.onerror = ask.ontimeout = reject;
+    ask.open('GET', location.href);
+    ask.setRequestHeader('X-Pronto-Refresh', '1');
+    ask.send();
+  });
+  const keepFresh = (main) => {
+    const every = 5000, slowest = 60000, forgotten = 2 * 60 * 60 * 1000;
+    let wait = every, failed = 0, timer = 0, busy = false, touched = Date.now(), drawnAt = Date.now();
+    const sayOff = (off) => { for (const note of main.querySelectorAll('[data-live-off]')) note.hidden = !off; };
+    const draw = async () => {
+      const page = await fetchPage();
+      if (main.querySelector('form[data-sending]')) return; // its answer is a new page
+      const next = page.querySelector('main[data-changed]');
+      if (!next) { // signed out, or no longer allowed: let the browser show what is there
+        reloadSafely();
+        return;
+      }
+      match(main, next);
+      showDrafts();
+      document.title = page.title;
+      const links = (doc) => [...doc.querySelectorAll('a[href^="/admin/inbox?"]')].filter((a) => a.querySelector('.nav-label'));
+      const nextLinks = links(page);
+      links(document).forEach((link, i) => { if (nextLinks[i]) match(link, nextLinks[i]); });
+      drawnAt = Date.now();
+    };
+    // Once a minute anyway, for "2 min" to become "3 min".
+    const isOld = (changed) => changed || Date.now() - drawnAt > 60000;
+    const follow = async (changed) => {
+      if (inUse(main)) {
+        if (changed) sayNews(main);
+      } else if (isOld(changed)) {
+        await draw();
+      }
+    };
+    const check = async () => {
+      const answer = await fetch(main.dataset.changed, { redirect: 'manual', cache: 'no-store', signal: AbortSignal.timeout(20000) });
+      if (answer.type === 'opaqueredirect') {
+        reloadSafely();
+        return;
+      }
+      if (!answer.ok) throw new Error('not now');
+      await follow((await answer.json()).changed);
+    };
+    const resting = () => document.hidden || Date.now() - touched > forgotten;
+    const plan = (ms) => {
+      clearTimeout(timer);
+      timer = setTimeout(turn, ms);
+    };
+    const turn = async () => {
+      if (busy || resting()) return;
+      busy = true;
+      try {
+        await check();
+        failed = 0;
+        wait = every;
+      } catch {
+        failed += 1;
+        wait = Math.min(wait * 2, slowest);
+      }
+      busy = false;
+      sayOff(failed > 1);
+      plan(wait);
+    };
+    const touch = () => {
+      const slept = Date.now() - touched > forgotten;
+      touched = Date.now();
+      if (slept) plan(0);
+    };
+    for (const kind of ['pointerdown', 'keydown', 'wheel']) document.addEventListener(kind, touch, { passive: true });
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) return;
+      touched = Date.now();
+      plan(0);
+    });
+    window.addEventListener('pageshow', (event) => { if (event.persisted) plan(0); });
+    main.addEventListener('click', (event) => {
+      if (event.target.closest('[data-news] button')) draw().catch(() => sayOff(true));
+    });
+    plan(every);
+  };
+  document.querySelectorAll('main[data-changed]').forEach(keepFresh);
 })();

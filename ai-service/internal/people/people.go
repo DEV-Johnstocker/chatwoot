@@ -8,7 +8,14 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"golang.org/x/text/unicode/norm"
+
+	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/liquid"
 )
 
 // Role says what a person may do. A person has exactly one.
@@ -60,6 +67,50 @@ func (p Person) MayUse(account int64) bool {
 	return p.Role == RoleTeam || slices.Contains(p.Accounts, account)
 }
 
+const maxName = 100 // characters, as in schema v30
+
+// cleanName is ErrName for a name that is missing, too long, or holds signs
+// that show nothing or change the order of the text around it. The two joiners
+// (U+200C, U+200D) stay: Persian and several Indian scripts need them. A template
+// is refused too: Chatwoot writes the name into a message when somebody starts a
+// video call there, and runs it (lib/integrations/dyte/processor_service.rb).
+func cleanName(name string, role Role) (string, error) {
+	name = strings.TrimSpace(name)
+	hidden := func(r rune) bool { // the two joiners are part of how some scripts are written
+		return r != '\u200c' && r != '\u200d' && unicode.In(r, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp,
+			unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector)
+	}
+	if !utf8.ValidString(name) || utf8.RuneCountInString(name) > maxName ||
+		!strings.ContainsFunc(name, unicode.IsLetter) || strings.ContainsFunc(name, hidden) || liquid.Has(name) {
+		return "", ErrName
+	}
+	if role != RoleTeam && saysPronto(name) {
+		return "", ErrNameReserved
+	}
+	return name, nil
+}
+
+// lookalikes are the Cyrillic and Greek letters that pass for those of Pronto
+// in one of their two cases. There is no full table of such letters here: the
+// Team page shows the email beside the name.
+var lookalikes = strings.NewReplacer(
+	"\u0440", "p", "\u0433", "r", "\u043e", "o", "\u043f", "n", "\u0442", "t", // Cyrillic
+	"\u03c1", "p", "\u03bf", "o", "\u03bd", "n", "\u03b7", "n", "\u03c4", "t") // Greek
+
+// saysPronto reports whether Pronto is a word of the name, however it is
+// written: a client's person must not pass for the Pronto team. Its two Thai
+// spellings count anywhere, because Thai has no spaces between words.
+func saysPronto(name string) bool {
+	plain := strings.Map(func(r rune) rune {
+		if unicode.IsMark(r) || r == '\u200c' || r == '\u200d' {
+			return -1
+		}
+		return unicode.ToLower(r)
+	}, norm.NFKD.String(name))
+	words := strings.FieldsFunc(lookalikes.Replace(plain), func(r rune) bool { return !unicode.IsLetter(r) })
+	return slices.Contains(words, "pronto") || strings.Contains(plain, "พรอนโต") || strings.Contains(plain, "โปรนโต")
+}
+
 // Session is a signed-in browser.
 type Session struct {
 	Person Person
@@ -75,6 +126,8 @@ var (
 	ErrLastTeam       = errors.New("the last team person cannot be disabled")
 	ErrCodeAlreadySet = errors.New("a one-time code is already set up")
 	ErrHasPassword    = errors.New("this person already has a password")
+	ErrName           = errors.New("the name is missing, too long or not plain text")
+	ErrNameReserved   = errors.New("only the Pronto team may be called Pronto")
 )
 
 // Store keeps people, sessions and links.
@@ -105,6 +158,9 @@ type Store interface {
 	// once, and its lifetime starts again at now.
 	UpgradeSession(ctx context.Context, old, new [32]byte, now time.Time) error
 	Session(ctx context.Context, hash [32]byte, now time.Time) (Session, error)
+	// PeekSession is Session without counting as use: for what an open page
+	// asks by itself, which must not keep a forgotten sign-in alive.
+	PeekSession(ctx context.Context, hash [32]byte, now time.Time) (Session, error)
 	EndSession(ctx context.Context, hash [32]byte) error
 	CountCodeTry(ctx context.Context, hash [32]byte) (tries int, err error)
 
@@ -115,9 +171,12 @@ type Store interface {
 	// password ErrHasPassword. It enables nobody.
 	NewInviteLink(ctx context.Context, userID int64, hash [32]byte, by string, ttl time.Duration) (Person, error)
 	Link(ctx context.Context, hash [32]byte) (p Person, kind string, err error) // reads only
-	// UseLink sets the password, ends every session of the person and voids
+	// UseLink sets the name and the password, ends every session of the person and voids
 	// their other links.
-	UseLink(ctx context.Context, hash [32]byte, passwordHash string) (Person, error)
+	UseLink(ctx context.Context, hash [32]byte, name, passwordHash string) (Person, error)
+	// SetName changes what customers and colleagues see. Someone disabled is
+	// ErrNotFound.
+	SetName(ctx context.Context, id int64, name string) error
 
 	// SaveTOTP stores a code secret that is not confirmed yet. It never
 	// replaces a confirmed one: a stolen password alone must not.

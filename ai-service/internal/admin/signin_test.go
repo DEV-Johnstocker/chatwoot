@@ -690,10 +690,10 @@ func TestWelcome_GetDoesNotUseLink(t *testing.T) {
 	// Act: a mail scanner opens it, then the person, who then uses it.
 	first := c.do(page("/admin/welcome?t=" + token))
 	second := c.do(page("/admin/welcome?t=" + token))
-	short := c.do(submit("/admin/welcome", "t", token, "password", "short"))
-	set := c.do(submit("/admin/welcome", "t", token, "password", personPW))
+	short := c.do(submit("/admin/welcome", "t", token, "name", "Mali", "password", "short"))
+	set := c.do(submit("/admin/welcome", "t", token, "name", "Mali", "password", personPW))
 	again := c.do(page("/admin/welcome?t=" + token))
-	reused := c.do(submit("/admin/welcome", "t", token, "password", "another long password"))
+	reused := c.do(submit("/admin/welcome", "t", token, "name", "Mali", "password", "another long password"))
 	unknown := c.do(page("/admin/welcome?t=made-up"))
 
 	// Assert
@@ -711,6 +711,57 @@ func TestWelcome_GetDoesNotUseLink(t *testing.T) {
 	wantText(t, c.do(page("/admin/signin?why=password")), http.StatusOK, "Password saved. Sign in with your new password.")
 }
 
+func TestWelcome_AsksForAName(t *testing.T) {
+	// Arrange
+	e := newSignInEnv(t)
+	c := e.client()
+	p := e.db.Add("owner@example.com", people.RoleOwner, "")
+	token := e.link(t, p)
+
+	// Act
+	open := c.do(page("/admin/welcome?t=" + token))
+	thai := c.do(inThai(page("/admin/welcome?t=" + token)))
+	without := c.do(submit("/admin/welcome", "t", token, "password", personPW))
+	broken := c.do(submit("/admin/welcome", "t", token, "name", "<b>Mali\x07", "password", personPW))
+	short := c.do(submit("/admin/welcome", "t", token, "name", "มะลิ <b>", "password", "short"))
+	ours := c.do(submit("/admin/welcome", "t", token, "name", "Pronto Support", "password", personPW))
+	unchanged := p.Name == "" && p.Password == "" && !e.db.Links[people.HashToken(token)].Used
+	set := c.do(submit("/admin/welcome", "t", token, "name", " มะลิ ", "password", personPW))
+
+	// Assert
+	wantText(t, open, http.StatusOK, `name="name" type="text" autocomplete="name" required value=""`, "Customers may see this name.", `aria-describedby="name-hint"`)
+	wantText(t, thai, http.StatusOK, "ลูกค้าอาจเห็นชื่อนี้")
+	for _, rec := range []*httptest.ResponseRecorder{without, broken} {
+		wantText(t, rec, http.StatusUnprocessableEntity, "Enter your name, up to 100 characters.", `aria-invalid="true" aria-describedby="name-hint error"`, `aria-describedby="password-hint"`)
+	}
+	wantText(t, ours, http.StatusUnprocessableEntity, "Only the Pronto team can use the name Pronto.", `aria-invalid="true" aria-describedby="name-hint error"`, `[aria-invalid="true"] {`)
+	wantText(t, short, http.StatusUnprocessableEntity, `value="มะลิ <b>"`, `aria-describedby="name-hint"`, `aria-describedby="password-hint error"`)
+	if !unchanged || strings.Contains(short.Body.String(), "<b>") {
+		t.Error("a refused form changed something, or the name is not escaped")
+	}
+	wantRedirect(t, set, "/admin/signin?why=password")
+	if p.Name != "มะลิ" {
+		t.Errorf("name %q", p.Name)
+	}
+}
+
+func TestWelcome_ResetShowsTheNameTheyHave(t *testing.T) {
+	// Arrange
+	e := newSignInEnv(t)
+	p := e.db.Add("owner@example.com", people.RoleOwner, personHash())
+	p.Name = "Mali"
+	token, hash := people.NewToken()
+	if err := e.db.NewLink(context.Background(), p.ID, people.LinkReset, hash, p.Email, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+
+	// Act
+	rec := e.client().do(page("/admin/welcome?t=" + token))
+
+	// Assert
+	wantText(t, rec, http.StatusOK, `autocomplete="name" required value="Mali"`)
+}
+
 // A link made for one address does nothing on the other.
 func TestWelcome_OtherSideRefused(t *testing.T) {
 	// Arrange
@@ -720,7 +771,7 @@ func TestWelcome_OtherSideRefused(t *testing.T) {
 
 	// Act
 	open := e.do(page("/admin/welcome?t=" + token))
-	set := e.do(submit("/admin/welcome", "t", token, "password", personPW))
+	set := e.do(submit("/admin/welcome", "t", token, "name", "Mali", "password", personPW))
 
 	// Assert
 	if open.Code != http.StatusGone || set.Code != http.StatusGone || p.Password != "" || e.db.Links[people.HashToken(token)].Used {
@@ -1305,7 +1356,7 @@ func TestWelcome_SaysWhatTheInvitationIsTo(t *testing.T) {
 
 			// Act
 			open := mux.do(page("/admin/welcome?t=" + token))
-			short := mux.do(submit("/admin/welcome", "t", token, "password", "short"))
+			short := mux.do(submit("/admin/welcome", "t", token, "name", "Mali", "password", "short"))
 
 			// Assert
 			wantText(t, open, http.StatusOK, c.want)

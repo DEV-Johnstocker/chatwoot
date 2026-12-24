@@ -207,7 +207,7 @@ func TestWelcome_InvitationOnTheOtherAddress(t *testing.T) {
 
 			// Act
 			open := wrong.do(page("/admin/welcome?t=" + token))
-			set := wrong.do(submit("/admin/welcome", "t", token, "password", personPW))
+			set := wrong.do(submit("/admin/welcome", "t", token, "name", "Mali", "password", personPW))
 			invented := wrong.do(page("/admin/welcome?t=made-up"))
 			unchanged := p.Password == "" && !e.db.Links[people.HashToken(token)].Used
 			works := right.do(page("/admin/welcome?t=" + token))
@@ -425,7 +425,7 @@ func TestSkipLink_OnEveryPageWithAMenu(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if strings.Contains(string(b), `{{template "nav" "`) && !strings.Contains(string(b), `<main id="main">`) {
+		if strings.Contains(string(b), `{{template "nav" "`) && !strings.Contains(string(b), `<main id="main"`) {
 			t.Errorf("%s: the link leads nowhere", f.Name())
 		}
 	}

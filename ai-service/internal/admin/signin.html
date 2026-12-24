@@ -51,6 +51,8 @@
     {{if .Error}}<div class="alert err" role="alert" id="error" data-focus>{{template "signin-error" .}}</div>{{end}}
     {{if eq .Notice "codes"}}<div class="alert err" role="alert" data-focus>{{T "Too many wrong codes. Sign in again."}}</div>{{end}}
     {{if eq .Notice "hour"}}<div class="alert err" role="alert" data-focus>{{T "Too many wrong codes. Try again in an hour."}}</div>{{end}}
+    {{if eq .Notice "unsent"}}<div class="alert warn" role="alert" data-focus>{{T "Nothing was sent, because your sign-in had ended. Sign in and open the chat again."}}</div>{{end}}
+    <p class="hint" data-draft-kept hidden>{{T "Your text is kept in this tab."}}</p>
     {{if eq .Notice "password"}}<div class="alert ok" role="status">{{T "Password saved. Sign in with your new password."}}</div>{{end}}
 
     {{if eq .Step "signin"}}
@@ -135,9 +137,12 @@
       <input type="hidden" name="t" value="{{.Token}}">
       <label for="email">{{T "Email"}}</label>
       <input id="email" type="email" autocomplete="username" readonly value="{{.Email}}">
+      <label for="name">{{T "Your name"}}</label>
+      <p class="field-hint" id="name-hint">{{T "Customers may see this name."}}</p>
+      <input id="name" name="name" type="text" autocomplete="name" required value="{{.Name}}"{{if eq .Error "name" "reserved"}} aria-invalid="true"{{end}} aria-describedby="name-hint{{if eq .Error "name" "reserved"}} error{{end}}">
       <label for="password">{{T "New password"}}</label>
       <p class="field-hint" id="password-hint">{{T "At least 12 characters. A few words together are easy to remember."}}</p>
-      <div class="pw"><input id="password" name="password" type="password" autocomplete="new-password" autocapitalize="off" spellcheck="false" required{{if eq .Error "password"}} aria-invalid="true"{{end}} aria-describedby="password-hint{{if .Error}} error{{end}}">{{template "show-password"}}</div>
+      <div class="pw"><input id="password" name="password" type="password" autocomplete="new-password" autocapitalize="off" spellcheck="false" required{{if eq .Error "password"}} aria-invalid="true"{{end}} aria-describedby="password-hint{{if and .Error (not (eq .Error "name" "reserved"))}} error{{end}}">{{template "show-password"}}</div>
       <button type="submit" class="primary">{{T "Save password"}}</button>
     </form>
     {{end}}
@@ -191,7 +196,7 @@
 
 {{define "signin-title"}}{{if eq .Step "signin"}}{{T "Sign in"}}{{else if eq .Step "code"}}{{T "Enter your code"}}{{else if eq .Step "setup"}}{{T "Set up your one-time code"}}{{else if eq .Step "codes"}}{{T "Save your backup codes"}}{{else if eq .Step "forgot"}}{{T "Reset your password"}}{{else if eq .Step "sent"}}{{T "Check your email"}}{{else if eq .Step "signout"}}{{T "Sign out"}}{{else if eq .Step "nobusiness"}}{{T "No business yet"}}{{else if and (eq .Step "gone") (not .Error)}}{{T "This link no longer works"}}{{else}}{{T "Set your password"}}{{end}}{{end}}
 
-{{define "signin-error"}}{{if eq .Error "bad"}}{{T "Email or password is wrong."}}{{else if eq .Error "code"}}{{T "That code is not right."}}{{if not .Backup}} {{T "Wait for the next code and try again."}}{{end}}{{else if eq .Error "password"}}{{T "Use 12 to 128 characters."}}{{else if eq .Error "limit"}}{{if eq .Wait 1}}{{T "Too many tries. Wait 1 minute, then try again."}}{{else}}{{T "Too many tries. Wait %d minutes, then try again." .Wait}}{{end}}{{if ne .Step "forgot"}} {{T "Even the right password will not work until then."}}{{end}}{{else if eq .Error "busy"}}{{T "Busy right now. Try again in a moment."}}{{else}}{{T "Something went wrong. Try again in a moment."}}{{end}}{{end}}
+{{define "signin-error"}}{{if eq .Error "bad"}}{{T "Email or password is wrong."}}{{else if eq .Error "code"}}{{T "That code is not right."}}{{if not .Backup}} {{T "Wait for the next code and try again."}}{{end}}{{else if eq .Error "password"}}{{T "Use 12 to 128 characters."}}{{else if eq .Error "name"}}{{T "Enter your name, up to 100 characters."}}{{else if eq .Error "reserved"}}{{T "Only the Pronto team can use the name Pronto."}}{{else if eq .Error "limit"}}{{if eq .Wait 1}}{{T "Too many tries. Wait 1 minute, then try again."}}{{else}}{{T "Too many tries. Wait %d minutes, then try again." .Wait}}{{end}}{{if ne .Step "forgot"}} {{T "Even the right password will not work until then."}}{{end}}{{else if eq .Error "busy"}}{{T "Busy right now. Try again in a moment."}}{{else}}{{T "Something went wrong. Try again in a moment."}}{{end}}{{end}}
 
 {{/* Shown by admin.js, which also words it: without script it could do nothing. */}}
 {{define "show-password"}}<button type="button" data-show-password="password" hidden>{{T "Show password"}}</button>{{end}}

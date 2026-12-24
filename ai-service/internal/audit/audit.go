@@ -83,12 +83,17 @@ func (p *Postgres) Record(ctx context.Context, e Event) error {
 	return err
 }
 
+// notChats leaves out what people do with single chats in the Inbox ("chat reply
+// sent"): it is kept to be looked up, and there are far more of those than of
+// changes to the bot, which the lists are for.
+const notChats = `action NOT LIKE 'chat %'`
+
 // Recent implements Store.
 func (p *Postgres) Recent(ctx context.Context, accountID int64, limit int) ([]Event, error) {
 	// Each branch reads its index in order and stops at the limit.
 	rows, err := p.Pool.Query(ctx, `
 		SELECT at, src, actor, action, summary FROM (
-			(SELECT at, id, 1 AS src, actor, action, summary FROM admin_events WHERE account_id = $1 ORDER BY at DESC, id DESC LIMIT $2)
+			(SELECT at, id, 1 AS src, actor, action, summary FROM admin_events WHERE account_id = $1 AND `+notChats+` ORDER BY at DESC, id DESC LIMIT $2)
 			UNION ALL
 			(SELECT at, id, 2, actor, action, summary FROM admin_events WHERE account_id IS NULL ORDER BY at DESC, id DESC LIMIT $2)
 			UNION ALL
@@ -155,7 +160,7 @@ func scanEntry(r pgx.CollectableRow) (Entry, error) {
 // the copies kept before each (service-wide settings are left out).
 func (p *Postgres) History(ctx context.Context, accountID int64, limit int) ([]Entry, error) {
 	rows, err := p.Pool.Query(ctx, `SELECT src, id, actor, action, summary, document_id, source_key, before, at FROM (
-		(SELECT `+adminCols+` FROM admin_events WHERE account_id = $1 ORDER BY at DESC, id DESC LIMIT $2)
+		(SELECT `+adminCols+` FROM admin_events WHERE account_id = $1 AND `+notChats+` ORDER BY at DESC, id DESC LIMIT $2)
 		UNION ALL
 		(SELECT `+aiCols+` FROM kb_audit WHERE account_id = $1 ORDER BY at DESC, id DESC LIMIT $2)
 	) e ORDER BY at DESC, src, id DESC LIMIT $2`, accountID, max(limit, 1))

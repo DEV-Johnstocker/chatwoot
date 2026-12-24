@@ -21,7 +21,8 @@ confirmations. The menu and the dialog send those same forms.
 
 - Pro parts, Font Awesome icons, anything from another host.
 - The sign-in pages: they load none of it and keep the stricter header.
-- A `default` Trusted Types policy and `connect-src`.
+- A `default` Trusted Types policy, and `connect-src` on any page but the
+  Inbox, which asks its own server for new messages (`connect-src 'self'`).
 - Server routes, role checks and form fields: unchanged.
 - Other pages' own controls; each moves in its own change.
 
@@ -40,7 +41,7 @@ gofmt -l . && go vet ./... && go test -race ./...
 | No address of another host, no Font Awesome | `TestUI_PackedFilesNameNoOtherHost` |
 | `NOTICE` names every packed library with its version | `TestUI_NoticeNamesWhatIsPacked` |
 | Every text the parts can show has Thai; every icon exists and the menu's are the same drawings | `TestUI_ThaiForEveryText`, `TestUI_IconsForEveryPart` |
-| Both headers word for word; sign-in pages and refusals keep the strict one and load no packed file | `TestUI_HeaderOfEachKindOfPage`, `TestSignIn_ScriptIsServedToAnyone` |
+| Every header word for word, the Inbox's own included; sign-in pages and refusals keep the strict one and load no packed file | `TestUI_HeaderOfEachKindOfPage`, `TestSignIn_ScriptIsServedToAnyone` |
 | Files are named after their content, kept for good, compressed, on both addresses; other addresses are not | `TestUI_FilesServedOnBothAddresses` |
 | Without personal sign-ins the files need the password, and a refusal is not kept | `TestUI_FilesNeedThePasswordWithoutSignIn` |
 | Each menu item sends one of the forms that work without script; it asks first, by name, escaped; Resend is a button beside it | `TestTeam_OneMenuPerPerson` |

@@ -441,3 +441,25 @@ func TestWomanMessagesSpeakAsAWoman(t *testing.T) {
 		}
 	}
 }
+
+// A wrong number may cost the Inbox some speed, never the bot its start.
+func TestLoad_ChatwootWebThreads(t *testing.T) {
+	for set, want := range map[string]struct {
+		threads int
+		wrong   bool
+	}{"": {3, true}, "3": {3, false}, "5": {5, false}, "100": {100, false}, "2": {3, true}, "0": {3, true}, "-5": {3, true}, "x": {3, true}, "5000": {3, true}} {
+		// Arrange
+		env := map[string]string{"CHATWOOT_BASE_URL": "http://x", "CHATWOOT_BOT_TOKEN": "t", "CHATWOOT_WEBHOOK_SECRET": "s"}
+		if set != "" {
+			env["CHATWOOT_WEB_THREADS"] = set
+		}
+
+		// Act
+		cfg, err := Load(func(k string) (string, bool) { v, ok := env[k]; return v, ok })
+
+		// Assert
+		if err != nil && strings.Contains(err.Error(), "CHATWOOT_WEB_THREADS") || cfg.ChatwootWebThreads != want.threads || cfg.ChatwootWebThreadsWrong != want.wrong {
+			t.Errorf("%q: %d, wrong %v, %v", set, cfg.ChatwootWebThreads, cfg.ChatwootWebThreadsWrong, err)
+		}
+	}
+}
