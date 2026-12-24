@@ -157,6 +157,7 @@ type fakeFiles struct {
 	mu     sync.Mutex
 	opened []string
 	err    error
+	slow   string // this one does not come in time
 }
 
 func (f *fakeFiles) Stored(raw string) bool { _, ok := f.files[raw]; return ok }
@@ -170,6 +171,9 @@ func (f *fakeFiles) Open(_ context.Context, raw string) (io.ReadCloser, error) {
 	}
 	if f.err != nil {
 		return nil, f.err
+	}
+	if raw == f.slow {
+		return nil, context.DeadlineExceeded
 	}
 	return io.NopCloser(strings.NewReader(f.files[raw])), nil
 }

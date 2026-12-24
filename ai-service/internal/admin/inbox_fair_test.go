@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/DEV-Johnstocker/chatwoot/ai-service/internal/inbox"
@@ -316,6 +317,40 @@ func TestInbox_SlowPhonesDoNotFillTheMemory(t *testing.T) {
 		if p.Code != 200 || p.Body.Len() != len(whole) {
 			t.Fatalf("phone %d: %d, %d bytes", i, p.Code, p.Body.Len())
 		}
+	}
+}
+
+// A place in memory that does not come free ends it: the original would only
+// wait a second time. A small picture that Chatwoot is slow with is different.
+func TestInbox_NoPlaceForASmallPicture(t *testing.T) {
+	for name, c := range map[string]struct {
+		prepare func(*inboxEnv)
+		code    int
+		waits   time.Duration
+		opened  []string
+	}{
+		"no place": {func(e *inboxEnv) { e.h.Inbox.held.taken = map[string]int{"all": maxHeld} },
+			http.StatusServiceUnavailable, fileWait, nil},
+		"slow in Chatwoot": {func(e *inboxEnv) { e.files.slow = store + "map-small" },
+			http.StatusOK, 0, []string{store + "map-small", store + "map"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				// Arrange
+				e := newInboxEnv(t)
+				in := e.session(t, e.owner(), true)
+				c.prepare(e)
+				begun := time.Now()
+
+				// Act
+				rec := serve(e.app, signed(page(smallPicture), in))
+
+				// Assert
+				if took := time.Since(begun); rec.Code != c.code || took != c.waits || !slices.Equal(e.files.opened, c.opened) {
+					t.Fatalf("%d after %v, opened %q", rec.Code, took, e.files.opened)
+				}
+			})
+		})
 	}
 }
 

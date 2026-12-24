@@ -160,7 +160,7 @@ page's own word:
 | The note box says that a note stops the reply the bot is writing, only while the bot has the chat | `TestInbox_ANoteStopsTheBotsAnswerAndSaysSo` |
 | Too long, too late, empty: said before Chatwoot is asked | `TestSend_Limits` |
 | Refused actions count as pages, and what went wrong is said also without the chat | `TestAct_RefusedOnesCountAsPages`, `TestSend_SaysHowItWentWithoutTheChat` |
-| Slow phones do not fill the memory the bot needs | `TestInbox_SlowPhonesDoNotFillTheMemory` |
+| Slow phones do not fill the memory the bot needs; a picture without a place there is refused after one wait | `TestInbox_SlowPhonesDoNotFillTheMemory`, `TestInbox_NoPlaceForASmallPicture` |
 | Nobody holds a turn while they wait to be set up in Chatwoot | `TestHands_AreWaitedForWithoutATurn` |
 | A wrong `CHATWOOT_WEB_THREADS` does not keep the service from starting | `TestLoad_ChatwootWebThreads`, `TestInboxTurns_AWrongNumberIsLogged` |
 | Refused messages are read in 8 places, 2 for one person, for 10 seconds at most; without a place nothing is read, and a normal message still goes out | `TestSend_RefusedOnesAreReadInFewPlaces`, `TestSend_RefusedOnesDoNotFillTheMemory`, `TestSend_AnUnreadFormIsAnsweredAtOnce` |

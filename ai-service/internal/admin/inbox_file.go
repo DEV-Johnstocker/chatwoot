@@ -64,6 +64,10 @@ const (
 // errLarger is a file that is more than readAhead and has no place on disk yet.
 var errLarger = errors.New("a larger file than expected")
 
+// errNoPlace is a file that waited fileWait and found the places still taken.
+// Asking for the original instead of a small picture would only wait again.
+var errNoPlace = errors.New("no place for a file")
+
 func keptLimits(who string, acct int64) []limit {
 	return shares(who, acct, maxKept, maxBusinessKept, maxOwnKept)
 }
@@ -96,7 +100,7 @@ func (h *Handler) inboxFile(w http.ResponseWriter, r *http.Request) {
 	patient(w)
 	got, err := h.fetchFile(h.asking(r.Context(), r, a), a.acct, asker(r), r.URL.Query().Get("size"), f)
 	switch {
-	case errors.Is(err, turns.ErrBusy), errors.Is(err, context.DeadlineExceeded):
+	case errors.Is(err, errNoPlace), errors.Is(err, turns.ErrBusy), errors.Is(err, context.DeadlineExceeded):
 		h.filesBusy(w, a, err)
 		return
 	case err != nil:
@@ -183,7 +187,7 @@ type fetched struct {
 func (h *Handler) fetchFile(ctx context.Context, acct int64, who, size string, f inbox.File) (fetched, error) {
 	if size == "small" && h.Inbox.Files.Stored(f.Small) {
 		got, err := h.fetch(ctx, acct, who, f.Small, turns.Read)
-		if err == nil || errors.Is(err, turns.ErrBusy) || ctx.Err() != nil {
+		if err == nil || errors.Is(err, errNoPlace) || errors.Is(err, turns.ErrBusy) || ctx.Err() != nil {
 			return got, err
 		}
 	}
@@ -203,6 +207,9 @@ func (h *Handler) fetch(ctx context.Context, acct int64, who, address string, cl
 	waiting, cancel := context.WithTimeout(ctx, fileWait)
 	defer cancel()
 	if got.done, err = room.enter(waiting, limits...); err != nil {
+		if ctx.Err() == nil {
+			err = errNoPlace
+		}
 		return fetched{}, err
 	}
 	defer func() {
