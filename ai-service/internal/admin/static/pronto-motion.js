@@ -98,27 +98,4 @@
     const said = Object.fromEntries(marked().map((node) => [node.dataset.mark, saying(node)]));
     inTab((tab) => tab.setItem(key, JSON.stringify({ path: location.pathname, said })));
   });
-
-  // The moving colour behind the sign-in card, and the button that stops it.
-  // The choice is kept on this device.
-  const still = 'pronto-still';
-  const onDevice = (work) => {
-    try { return work(localStorage); } catch { return null; /* storage blocked */ }
-  };
-  const setUpAura = (stop) => {
-    const root = document.documentElement.classList, pause = stop.textContent;
-    const draw = (stopped) => {
-      root.toggle('aura-still', stopped); // stays where it is, and goes on from there
-      stop.textContent = stopped ? stop.dataset.play : pause;
-    };
-    root.add('aura-moves');
-    draw(onDevice((device) => device.getItem(still)) === '1');
-    stop.hidden = false;
-    stop.addEventListener('click', () => {
-      const stopped = !root.contains('aura-still');
-      draw(stopped);
-      onDevice((device) => (stopped ? device.setItem(still, '1') : device.removeItem(still)));
-    });
-  };
-  document.querySelectorAll('.aura-stop').forEach(setUpAura);
 })();

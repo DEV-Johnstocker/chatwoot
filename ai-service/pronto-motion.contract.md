@@ -1,7 +1,7 @@
 # Pronto movement: shared rules — contract
 
-One set of movement rules for every `/admin` page, and moving colour behind the
-sign-in card. Issue: DEV-Johnstocker/chatwoot#1. Decisions: `docs/decisions.md`
+One set of movement rules for every `/admin` page, and colour that glides
+in behind the sign-in card. Issue: DEV-Johnstocker/chatwoot#1. Decisions: `docs/decisions.md`
 ("Movement on the pages").
 
 ## Scope
@@ -9,7 +9,7 @@ sign-in card. Issue: DEV-Johnstocker/chatwoot#1. Decisions: `docs/decisions.md`
 | Part | Where |
 |---|---|
 | Styles: buttons, cards, menu mark, what opens or arrives, page to page | `internal/admin/motion.html` |
-| Rows that slide, colour on what changed, a pressed button that works, the background's stop button | `internal/admin/static/pronto-motion.js` |
+| Rows that slide, colour on what changed, a pressed button that works | `internal/admin/static/pronto-motion.js` |
 | The Inbox: sliding rows, the dot, new messages, a reader who scrolled up, a hand in the list | `redraw` and around it in `internal/admin/static/admin.js` |
 | What a form of the page may change (`data-mark`) | `internal/admin/inventory.html` |
 
@@ -26,11 +26,11 @@ the element `data-mark="NAME"`, a name that stays the same from page to page.
 
 1. `go test ./internal/admin -run TestMotion`: loaded on every page and on both
    addresses, nothing moves outside the one block for devices that allow it, no
-   unsafe sinks, the background can be stopped.
+   unsafe sinks, the background rests within five seconds.
 2. The whole suite, `go vet` and `gofmt` as in `AGENTS.md`.
 3. In a browser at 1280 px light, 390 px dark in Thai, and 1280 px with reduced
-   motion: no errors and no sideways scroll; the background moves, stops and
-   stays stopped; a chat that comes to need a person is coloured and keeps its
+   motion: no errors and no sideways scroll; the background glides
+   in and rests; a chat that comes to need a person is coloured and keeps its
    dot over a reload until opened; a bot's chat gets none; a reader who scrolled
    up stays there and is told; the list waits for a hand in it; a pressed button
    works until the next page; only the changed row is coloured. With reduced
@@ -49,3 +49,7 @@ waiting customer writes again, a jump when the background stops, and three
 small ones), with 20 checks. Left: after a change to a plot far down, the page
 opens at the top; the message names the plot. Not tried:
 Safari, Firefox, a real phone, a screen reader, a real Chatwoot.
+
+2026-12-25: the owner found the button that stopped the background needless, so
+the colour now glides in for 4.5 seconds and rests. Gates 1 and 2 pass again
+(615 and 57). Gate 3: 88 checks in Chrome in the three settings.

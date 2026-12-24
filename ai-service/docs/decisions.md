@@ -119,10 +119,10 @@ Code: `internal/admin/motion.html`, `static/pronto-motion.js`. Gates: `../pronto
 
 | Topic | Decision | Why |
 |---|---|---|
-| Amount | The owner chose the middle one of three playable versions for the work screens, and the moving colour of the strongest one behind sign-in only | Staff look at the work screens all day |
+| Amount | The owner chose the middle one of three playable versions for the work screens, and the colour of the strongest one behind sign-in only | Staff look at the work screens all day |
 | Rule | Movement shows what changed; nothing waits for it, and numbers are the true ones at once | A price must not be read while it counts up |
 | Less motion | A device that asks for it gets no movement, but the same colours and marks | The information must not depend on movement |
-| Moving background | Has a button that stops it, remembered on the device | WCAG 2.2.2 |
+| Colour behind sign-in | Glides in for 4.5 seconds, then rests. It first moved all the time and had a button to stop it; the owner found the button needless (2026-12-25) | Movement of more than five seconds needs such a button (WCAG 2.2.2) |
 | Library | None: styles, the browser's page transitions and one small file | Strict content policy, and pages that work without script |
 | Dot at a chat | Set when a chat comes to need a person, kept in the tab until it is opened there | Chatwoot's unread count does not change when somebody reads in Pronto |
 | Left out | "The bot is writing" in the Inbox | Nothing records it for the page; it needs state on the server |

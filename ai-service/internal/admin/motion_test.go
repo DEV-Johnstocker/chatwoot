@@ -85,24 +85,24 @@ func TestMotion_ScriptHasNoUnsafeSinks(t *testing.T) {
 	}
 }
 
-// The moving colour behind the sign-in card goes on for longer than five
-// seconds, so a person must be able to stop it (WCAG 2.2.2).
-func TestMotion_SignInBackgroundCanBeStopped(t *testing.T) {
+// The colour behind the sign-in card comes to rest by itself. Movement that
+// goes on for longer than five seconds would need a button to stop it
+// (WCAG 2.2.2).
+func TestMotion_SignInBackgroundComesToRest(t *testing.T) {
 	// Arrange
 	e := newAppEnv(t)
-	thai := page("/admin/signin")
-	thai.AddCookie(&http.Cookie{Name: "admin_lang", Value: "th"})
-	plays := map[string]string{"Pause background": "Play background", "หยุดพื้นหลัง": "เล่นพื้นหลัง"}
+	moves := regexp.MustCompile(`\.aura[^{]*\{[^}]*animation[^}]*\}`)
 
-	for want, r := range map[string]*http.Request{"Pause background": page("/admin/signin"), "หยุดพื้นหลัง": thai} {
-		// Act
-		body := serve(e.app, r).Body.String()
+	// Act
+	body := serve(e.app, page("/admin/signin")).Body.String()
+	rules := moves.FindAllString(readFile(t, "motion.html"), -1)
 
-		// Assert
-		if !strings.Contains(body, `<div class="aura" aria-hidden="true">`) ||
-			!strings.Contains(body, `<button type="button" class="small aura-stop" data-play="`+plays[want]+`" hidden>`+want+`</button>`) {
-			t.Errorf("no background or no way to stop it: %s", want)
-		}
+	// Assert
+	if !strings.Contains(body, `<div class="aura" aria-hidden="true">`) || strings.Contains(body, "aura-stop") {
+		t.Error("no background, or a button for a background that rests by itself")
+	}
+	if len(rules) != 1 || !strings.Contains(rules[0], "animation: settle 4.5s ") || strings.Contains(rules[0], "infinite") {
+		t.Errorf("the background must move once, for less than five seconds: %q", rules)
 	}
 }
 
