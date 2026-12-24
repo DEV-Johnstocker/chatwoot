@@ -250,9 +250,15 @@ var messageEvents = map[desk.Kind]string{desk.Reply: "chat reply sent", desk.Not
 
 // maySend is what can be said before the message is read, so that nobody sends a
 // large file for nothing. done ends the place that a message on its way takes.
+//
+// A refusal at a limit speaks of this try only, here and in readFile: an earlier
+// copy of the same form may still be on its way.
 func (h *Handler) maySend(r *http.Request) (say inboxSay, done func()) {
 	none := func() {}
 	if say, ok := h.allowed(r); !ok {
+		if say.Status == http.StatusTooManyRequests {
+			say.Error = tr(langOf(r), "You did very much in a short while. This try was not sent. Wait a minute, and look in the chat before you send it again.")
+		}
 		return say, none
 	}
 	if p, _ := personOf(r); p.Name == "" {
@@ -260,7 +266,7 @@ func (h *Handler) maySend(r *http.Request) (say inboxSay, done func()) {
 	}
 	done, ok := h.Inbox.sending.start(sendLimit(asker(r)))
 	if !ok {
-		return inboxSay{Status: http.StatusTooManyRequests, Error: tr(langOf(r), "You are sending several messages at once. This one was not sent. Wait a moment and try again.")}, none
+		return inboxSay{Status: http.StatusTooManyRequests, Error: tr(langOf(r), "You are sending several messages at once. This try was not sent. Look in the chat before you send it again.")}, none
 	}
 	return inboxSay{}, done
 }

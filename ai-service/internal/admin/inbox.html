@@ -382,7 +382,7 @@
           <span><input class="visually-hidden" type="radio" name="inbox-tab" id="tab-note" value="note" data-held{{if .NoteFirst}} checked{{end}}><label for="tab-note">{{template "inbox-icon" "note"}}<span>{{T "Private note"}}</span></label></span>
         </fieldset>
         <div class="inbox-panel reply">
-          {{if .Reply}}{{template "inbox-form" .Reply}}{{else}}<p class="inbox-why{{if .BotIcon}} bot{{end}}">{{if .BotIcon}}{{template "inbox-icon" "bot"}}{{end}}<span>{{th .NoReply}} <span data-draft-kept="{{.NoReplyDraft}}" hidden>{{T "Your unsent reply is kept in this tab."}}</span></span></p>{{end}}
+          {{if .Reply}}{{template "inbox-form" .Reply}}{{else}}<p class="inbox-why{{if .BotIcon}} bot{{end}}">{{if .BotIcon}}{{template "inbox-icon" "bot"}}{{end}}<span>{{th .NoReply}} <span data-draft-kept="{{.NoReplyDraft}}" hidden>{{T "Your text is kept in this tab."}}</span></span></p>{{end}}
         </div>
         <div class="inbox-panel note">{{if .BotIcon}}<p class="inbox-bot-waits" id="note-bot">{{T "After a note the bot does not send the reply it is still writing. It answers the customer's next message."}}</p>{{end}}{{template "inbox-form" .Note}}</div>
       </div>

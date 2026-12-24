@@ -288,7 +288,7 @@ func (h *Handler) readFile(f *posted, part *multipart.Part, who string, acct int
 	}
 	done, ok := h.Inbox.uploads.start(uploadLimits(who, acct)...)
 	if !ok {
-		f.refuse(http.StatusServiceUnavailable, "Other files are being sent right now. Nothing was sent. Try again in a moment.")
+		f.refuse(http.StatusServiceUnavailable, "Other files are being sent right now. This try was not sent. Look in the chat before you send it again.")
 		return
 	}
 	f.closers = append(f.closers, done)

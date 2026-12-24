@@ -896,6 +896,25 @@ func TestSignIn_SaysThatTheMessageWasNotSent(t *testing.T) {
 	wantWords(t, rec, "Nothing was sent, because your sign-in had ended. Sign in and open the chat again.")
 }
 
+// The browser also keeps the text of a message that may have been sent, so the
+// notice must not say that it was not.
+func TestDrafts_TheNoticeDoesNotSayUnsent(t *testing.T) {
+	// Arrange
+	e := newActEnv(t)
+	owner := e.session(t, e.writer(people.RoleOwner), true)
+
+	for name, rec := range map[string]*httptest.ResponseRecorder{
+		// Act
+		"sign-in":        serve(e.app, page(signInPath)),
+		"the bot's chat": serve(e.app, signed(page("/admin/inbox/42?account=3"), owner)),
+	} {
+		// Assert
+		if notice := section(t, text(rec), "data-draft-kept", "</"); !strings.HasSuffix(strings.TrimSuffix(notice, "</"), ">Your text is kept in this tab.") {
+			t.Errorf("%s: %q", name, notice)
+		}
+	}
+}
+
 func TestSend_ASlowUploadOutlivesTheServersLimits(t *testing.T) {
 	// Arrange: the server gives a page 200 ms; the phone needs about half a second.
 	t.Setenv("TMPDIR", t.TempDir())
@@ -1013,14 +1032,14 @@ func TestSend_ARefusedUploadIsNotReadToItsEnd(t *testing.T) {
 			for range maxActs {
 				e.h.Inbox.acts.Allow(whoIs(p), maxActs)
 			}
-		}, "", 429, "You did very much in a short while."},
+		}, "", 429, "You did very much in a short while. This try was not sent. Wait a minute, and look in the chat before you send it again."},
 		"many at once": {func(e *actEnv, p *peopletest.Person) {
 			hold(&e.h.Inbox.sending, maxOwnSends, sendLimit(whoIs(p)))
-		}, "", 429, "You are sending several messages at once. This one was not sent. Wait a moment and try again."},
+		}, "", 429, "You are sending several messages at once. This try was not sent. Look in the chat before you send it again."},
 		"no name": {func(_ *actEnv, p *peopletest.Person) { p.Name = "" }, "", 422, "Say who you are first. Nothing was sent."},
 		"no place for a file": {func(e *actEnv, p *peopletest.Person) {
 			hold(&e.h.Inbox.uploads, maxOwnUploads, uploadLimits(whoIs(p), 3)...)
-		}, "", 503, "Other files are being sent right now."},
+		}, "", 503, "Other files are being sent right now. This try was not sent. Look in the chat before you send it again."},
 		"no writing here":  {func(e *actEnv, _ *peopletest.Person) { e.h.ChatUsers = nil }, "", 403, "Writing in chats is not set up yet."},
 		"a book as a text": {func(*actEnv, *peopletest.Person) {}, strings.Repeat("a", 20<<20), 413, "This message is much too long."},
 	} {
@@ -1150,8 +1169,11 @@ func TestAct_RefusedOnesCountAsPages(t *testing.T) {
 		if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") == "" || strings.Contains(rec.Body.String(), "คุณธีร์") {
 			t.Errorf("%s: %d", name, rec.Code)
 		}
+	}
+	for _, rec := range []*httptest.ResponseRecorder{unread, button} {
 		wantWords(t, rec, "Nothing was sent. Wait a minute and try again.")
 	}
+	wantWords(t, text, "This try was not sent. Wait a minute, and look in the chat before you send it again.")
 	if after != asked || !strings.Contains(text.Body.String(), "my long answer</textarea>") || other.Code != 200 {
 		t.Errorf("chatwoot was asked %d times more, a colleague got %d, page: %s", after-asked, other.Code, words(text.Body.String()))
 	}

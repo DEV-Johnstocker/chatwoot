@@ -52,7 +52,7 @@
     {{if eq .Notice "codes"}}<div class="alert err" role="alert" data-focus>{{T "Too many wrong codes. Sign in again."}}</div>{{end}}
     {{if eq .Notice "hour"}}<div class="alert err" role="alert" data-focus>{{T "Too many wrong codes. Try again in an hour."}}</div>{{end}}
     {{if eq .Notice "unsent"}}<div class="alert warn" role="alert" data-focus>{{T "Nothing was sent, because your sign-in had ended. Sign in and open the chat again."}}</div>{{end}}
-    <p class="hint" data-draft-kept hidden>{{T "A message you had not sent is kept in this tab."}}</p>
+    <p class="hint" data-draft-kept hidden>{{T "Your text is kept in this tab."}}</p>
     {{if eq .Notice "password"}}<div class="alert ok" role="status">{{T "Password saved. Sign in with your new password."}}</div>{{end}}
 
     {{if eq .Step "signin"}}

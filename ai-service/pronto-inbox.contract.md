@@ -156,6 +156,7 @@ page's own word:
 | A note says that it is one; a form that is unclear is refused | `TestSend_AKindMustBeSaid` |
 | One form sends one message; a message that may have arrived is not sent again | `TestSend_TheSameFormOnce`, `TestSend_FailedKeepsTheText`, `internal/desk`, `internal/inbox` |
 | What was not sent stays in the box, also without the chat | `TestSend_FailedKeepsTheText`, `TestSend_KeepsTheTextWithoutTheChat` |
+| A refusal at a limit speaks of this try and sends the person to the chat; the notice of a kept text does not call it unsent | `TestSend_ARefusedUploadIsNotReadToItsEnd`, `TestAct_RefusedOnesCountAsPages`, `TestDrafts_TheNoticeDoesNotSayUnsent` |
 | After a refusal the page says that the file has to be chosen again, only when there was one | `TestSend_SaysThatTheFileIsGone` |
 | The note box says that a note stops the reply the bot is writing, only while the bot has the chat | `TestInbox_ANoteStopsTheBotsAnswerAndSaysSo` |
 | Too long, too late, empty: said before Chatwoot is asked | `TestSend_Limits` |
