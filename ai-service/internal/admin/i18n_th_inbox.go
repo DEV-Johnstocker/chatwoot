@@ -187,6 +187,7 @@ func init() {
 		noTemplates: `ข้อความมี "{{" หรือ "{" ที่ติดกับเครื่องหมายเปอร์เซ็นต์ไม่ได้ เว้นวรรคระหว่างสองเครื่องหมายแล้วส่งใหม่ ยังไม่ได้ส่งอะไร`,
 		"This message is much too long. It was not sent.":                                                           "ข้อความนี้ยาวเกินไปมาก จึงยังไม่ได้ส่ง",
 		"Files can have up to %s. Nothing was sent.":                                                                "ไฟล์มีขนาดได้ไม่เกิน %s ยังไม่ได้ส่งอะไร",
+		"Too much is being sent right now. This try was not sent. Look in the chat before you send it again.":       "ตอนนี้มีการส่งเข้ามามากเกินไป ครั้งนี้ยังไม่ได้ส่ง ดูในแชทก่อนส่งอีกครั้ง",
 		"Other files are being sent right now. Nothing was sent. Try again in a moment.":                            "ตอนนี้กำลังส่งไฟล์อื่นอยู่ ยังไม่ได้ส่งอะไร ลองใหม่อีกสักครู่",
 		"The file is not kept here. Choose it again before you send.":                                               "ไฟล์ไม่ได้ถูกเก็บไว้ เลือกไฟล์อีกครั้งก่อนส่ง",
 		"After a note the bot does not send the reply it is still writing. It answers the customer's next message.": "เมื่อเพิ่มโน้ต บอตจะไม่ส่งคำตอบที่กำลังเขียนอยู่ แต่จะตอบข้อความถัดไปของลูกค้า",

@@ -95,6 +95,7 @@ type InboxPage struct {
 	held    slots // in memory, the same
 	uploads slots // on disk, on their way to Chatwoot
 	sending slots // messages
+	refused slots // messages that are refused, while their text is read
 	// By person.
 	views, searches, acts ratelimit.Limiter
 }

@@ -50,6 +50,14 @@ const (
 	maxOwnUploads      = 2
 	// maxOwnSends is how many messages one person may have on their way.
 	maxOwnSends = 3
+	// Refused messages whose text is still read, to show it again. Each may
+	// hold maxTextPart in memory.
+	maxRefused    = 8
+	maxOwnRefused = 2
+	// refusedTime is how long a phone may take for one, and maxRefusedBody how
+	// much of it is taken in.
+	refusedTime    = 10 * time.Second
+	maxRefusedBody = maxTextPart + maxDrain
 
 	emptyFile = "This file is empty. Nothing was sent."
 )
@@ -132,6 +140,11 @@ func uploadLimits(who string, acct int64) []limit {
 	return shares(who, acct, maxUploads, maxBusinessUploads, maxOwnUploads)
 }
 
+// refusedLimits has none for a business: with no place the refusal is still said.
+func refusedLimits(who string) []limit {
+	return []limit{{"all", maxRefused}, {"person " + who, maxOwnRefused}}
+}
+
 func sendLimit(who string) limit { return limit{who, maxOwnSends} }
 
 // posted is what was sent. problem is why it cannot be, in words for T.
@@ -144,6 +157,7 @@ type posted struct {
 	// aboutFile: problem already says what to do about it.
 	aboutFile bool
 	over      bool // the rest is not read
+	late      bool // the time was up before all of it came
 	seen      []string
 	closers   []func()
 }
@@ -168,14 +182,18 @@ var formIDRE = regexp.MustCompile(`^[A-Z2-7]{26}$`) // rand.Text
 // again. Nothing is read after a refusal, so the form's text comes before its file.
 func (h *Handler) readSendForm(w http.ResponseWriter, r *http.Request, acct int64, keep bool) (f *posted, status int) {
 	f = &posted{}
-	r.Body = http.MaxBytesReader(w, r.Body, maxSendBody)
+	most, given, answer := int64(maxSendBody), uploadTime, uploadTime+2*fileActTime
+	if !keep {
+		most, given, answer = maxRefusedBody, refusedTime, refusedTime+2*inboxTimeout
+	}
+	r.Body = http.MaxBytesReader(w, timedBody{r.Body, &f.late}, most)
 	parts, err := r.MultipartReader()
 	if err != nil {
 		return f, http.StatusUnsupportedMediaType
 	}
 	until := http.NewResponseController(w) // not every writer has deadlines; the server's own hold then
-	_ = until.SetReadDeadline(time.Now().Add(uploadTime))
-	_ = until.SetWriteDeadline(time.Now().Add(uploadTime + 2*fileActTime))
+	_ = until.SetReadDeadline(time.Now().Add(given))
+	_ = until.SetWriteDeadline(time.Now().Add(answer))
 	for f.problem == "" && !f.over {
 		part, err := parts.NextRawPart()
 		if errors.Is(err, io.EOF) {
@@ -189,6 +207,18 @@ func (h *Handler) readSendForm(w http.ResponseWriter, r *http.Request, acct int6
 		return f, http.StatusBadRequest
 	}
 	return f, 0
+}
+
+// timedBody notes when a body did not come in time.
+type timedBody struct {
+	io.ReadCloser
+	late *bool
+}
+
+func (b timedBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	*b.late = *b.late || errors.Is(err, os.ErrDeadlineExceeded)
+	return n, err
 }
 
 func (h *Handler) readPart(f *posted, part *multipart.Part, who string, acct int64, keep bool) bool {

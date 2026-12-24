@@ -272,17 +272,20 @@ func (h *Handler) sendMessage(w http.ResponseWriter, r *http.Request) {
 	}
 	say, done := h.maySend(r)
 	defer done()
-	form, status := h.readSendForm(w, r, a.acct, say.Error == "")
+	if say.Error != "" {
+		h.sayRefused(w, r, a, say)
+		return
+	}
+	form, status := h.readSendForm(w, r, a.acct, true)
 	defer form.close()
 	if status != 0 {
 		http.Error(w, "invalid form", status)
 		return
 	}
-	if say.Error == "" && form.problem != "" {
+	if form.problem != "" {
 		say = inboxSay{Status: form.status, Error: tr(langOf(r), form.problem, form.args...)}
 	}
-	say.Kind, say.Text = form.Kind, form.Text
-	say.FileGone = form.hadFile && !form.aboutFile
+	say.keep(form)
 	if say.Error != "" {
 		h.showInboxSaying(w, r, say)
 		return
@@ -306,6 +309,36 @@ func (h *Handler) sendMessage(w http.ResponseWriter, r *http.Request) {
 		h.record(r, a.acct, messageEvents[form.Kind], chatName(a), nil)
 	}
 	http.Redirect(w, r, a.link(a.chatPath(a.chat), "done", how), http.StatusSeeOther)
+}
+
+// sayRefused answers a message that is refused already. Its text is read to show
+// it again, if one of the few places for that is free; the place is held until
+// the page has gone out, because the page holds the text too. Without the text
+// the draft in the browser still has it.
+func (h *Handler) sayRefused(w http.ResponseWriter, r *http.Request, a inboxAsk, say inboxSay) {
+	leave, ok := h.Inbox.refused.start(refusedLimits(asker(r))...)
+	if !ok {
+		// Go's server would wait for the rest of the form before it answers.
+		_ = http.NewResponseController(w).SetReadDeadline(time.Now())
+		h.showInboxSaying(w, r, inboxSay{Status: http.StatusTooManyRequests,
+			Error: tr(langOf(r), "Too much is being sent right now. This try was not sent. Look in the chat before you send it again.")})
+		return
+	}
+	defer leave()
+	form, status := h.readSendForm(w, r, a.acct, false)
+	switch {
+	case status == 0:
+		say.keep(form)
+	case !form.late:
+		http.Error(w, "invalid form", status)
+		return
+	}
+	h.showInboxSaying(w, r, say)
+}
+
+// keep takes over what the page must not lose of the form.
+func (s *inboxSay) keep(f *posted) {
+	s.Kind, s.Text, s.FileGone = f.Kind, f.Text, f.hadFile && !f.aboutFile
 }
 
 // notDone shows the chat as it is now with what went wrong.

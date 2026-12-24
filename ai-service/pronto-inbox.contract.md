@@ -163,6 +163,7 @@ page's own word:
 | Slow phones do not fill the memory the bot needs | `TestInbox_SlowPhonesDoNotFillTheMemory` |
 | Nobody holds a turn while they wait to be set up in Chatwoot | `TestHands_AreWaitedForWithoutATurn` |
 | A wrong `CHATWOOT_WEB_THREADS` does not keep the service from starting | `TestLoad_ChatwootWebThreads`, `TestInboxTurns_AWrongNumberIsLogged` |
+| Refused messages are read in 8 places, 2 for one person, for 10 seconds at most; without a place nothing is read, and a normal message still goes out | `TestSend_RefusedOnesAreReadInFewPlaces`, `TestSend_RefusedOnesDoNotFillTheMemory`, `TestSend_AnUnreadFormIsAnsweredAtOnce` |
 | A refused upload is not read to its end; one business leaves places for the others | `TestSend_ARefusedUploadIsNotReadToItsEnd`, `TestSend_TheWholeBodyHasAnEnd`, `TestSignInAgain_ReadsLittleOfAStranger`, `TestSlots` |
 | The bot's answer to a `#fix` note is for whoever may read that note, and leaves no trace for others | `TestInbox_TheAnswerToANote`, `TestInbox_AHiddenNoteChangesNothing` |
 | Every signed-in page says whose drafts may stay | `TestPages_SayWhoseDraftsMayStay` |
