@@ -1,7 +1,8 @@
 // The packed part of Web Awesome (menus, dialogs) that the signed-in pages use:
 // a script, its styles and an icon file, made in web/ and committed here, so
 // the service is built without Node. The sign-in pages load none of it, and
-// every other page still works when it does not load.
+// every other page still works when it does not load. Our own movement rules
+// (pronto-motion.js, not packed from web/) are served the same way, to all pages.
 //
 // Each file's address holds a hash of its content, so a browser may keep it
 // for good and a new release is a new address. They hold nothing private.
@@ -19,7 +20,7 @@ import (
 	"strings"
 )
 
-//go:embed static/pronto-ui.js static/pronto-ui.css static/pronto-icons.svg
+//go:embed static/pronto-motion.js static/pronto-ui.js static/pronto-ui.css static/pronto-icons.svg
 var uiFS embed.FS
 
 // uiAsset is one packed file, as it is and compressed.
@@ -32,6 +33,7 @@ type uiAsset struct {
 var uiAssets = map[string]uiAsset{
 	"script": newUIAsset("pronto-ui", ".js", "text/javascript; charset=utf-8"),
 	"styles": newUIAsset("pronto-ui", ".css", "text/css; charset=utf-8"),
+	"motion": newUIAsset("pronto-motion", ".js", "text/javascript; charset=utf-8"),
 	"icons":  newUIAsset("pronto-icons", ".svg", "image/svg+xml"),
 }
 

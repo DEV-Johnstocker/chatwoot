@@ -2,7 +2,7 @@
 // Small enhancements for the ai-service admin pages. Every page works
 // without this file; it only adds Copy and Show password buttons, "are you sure?" checks, text previews,
 // Enter-to-send, a "bot is replying" state in the test chat, folding menu groups, new messages
-// in the Inbox and unsent text there.
+// in the Inbox and unsent text there. How changes move is in pronto-motion.js.
 // Rules: never build HTML from strings, no eval, no inline handlers (the CSP allows
 // only our own files and enforces Trusted Types).
 'use strict';
@@ -20,6 +20,8 @@
     'Hide': 'ซ่อน',
     'Show password': 'แสดงรหัสผ่าน',
     'Hide password': 'ซ่อนรหัสผ่าน',
+    'New message': 'ข้อความใหม่',
+    'A customer needs a person': 'มีลูกค้ารอคุยกับเจ้าหน้าที่',
   };
   const t = (text) => (document.documentElement.lang === 'th' && thai[text]) || text;
   const status = document.createElement('p');
@@ -417,6 +419,13 @@
   // to an item (a knowledge edit jumps to its row), the message is out of
   // sight, so it floats at the bottom for six seconds.
   const flash = document.querySelector('[data-flash]');
+  const answersForm = new URL(location.href).searchParams.has('done'); // looked at before it leaves
+  // Who works with the keyboard goes on from the message, not from the top.
+  const focusFlash = () => {
+    if (document.activeElement !== document.body || location.hash) return;
+    flash.tabIndex = -1;
+    flash.focus({ preventScroll: true });
+  };
   const dropDoneFromAddress = () => {
     const address = new URL(location.href);
     if (!address.searchParams.has('done') && !address.searchParams.has('saved')) return;
@@ -430,8 +439,9 @@
     setTimeout(() => flash.classList.remove('toast'), 6000);
   };
   const showSavedOnce = () => {
-    if (!flash) return;
     dropDoneFromAddress();
+    if (!flash) return;
+    focusFlash();
     window.addEventListener('load', floatIfOutOfSight);
   };
   showSavedOnce();
@@ -480,6 +490,16 @@
   const keepDraft = (name, text) => inStorage((s) => (text ? s.setItem(draftKey + name, text) : s.removeItem(draftKey + name)));
   const draftNames = () => (inStorage(Object.keys) || []).filter((key) => key.startsWith(draftKey)).map((key) => key.slice(draftKey.length));
   const forgetDrafts = (which) => draftNames().filter(which).forEach((name) => keepDraft(name, ''));
+  // The dots of the Inbox are kept the same way (further down).
+  const dotsKey = 'pronto-new.';
+  const personHere = () => {
+    const meta = document.querySelector('meta[name="pronto-person"]');
+    return meta ? meta.content : '0';
+  };
+  // Chat numbers repeat from one business to the next.
+  const dotsName = (main) => `${dotsKey}${personHere()}.${main.dataset.account}`;
+  const forgetDots = (which) => (inStorage(Object.keys) || []).filter((name) => name.startsWith(dotsKey) && which(name))
+    .forEach((name) => inStorage((s) => s.removeItem(name)));
   const draftForms = () => [...document.querySelectorAll('form[data-draft]')];
   const fillDraft = (form) => {
     const box = form.elements.text;
@@ -514,18 +534,29 @@
   };
   for (const { content } of document.querySelectorAll('meta[name="pronto-person"]')) {
     forgetDrafts((name) => !name.startsWith(content + '.'));
+    forgetDots((name) => !name.startsWith(`${dotsKey}${content}.`));
   }
   // A page that answers a form lies at the form's address. Reloading it, or
   // coming back to it, should open the chat and send nothing.
   const settleAddress = (main) => { if (main.dataset.self) history.replaceState(history.state, '', main.dataset.self); };
+  // After the answer to a form the next words are typed at once. With a finger the
+  // keyboard would cover the chat, so there it opens when somebody asks for it.
+  const writeOn = (main) => {
+    const mayWrite = (answersForm || main.dataset.self) && matchMedia('(pointer: fine)').matches;
+    const boxes = [...main.querySelectorAll('form[data-draft] textarea')].filter((box) => mayWrite && box.checkVisibility());
+    boxes.slice(0, 1).forEach((box) => box.focus({ preventScroll: true }));
+  };
   for (const main of document.querySelectorAll('main.inbox')) {
     document.documentElement.classList.add('scripted');
     settleAddress(main);
     setUpDrafts(main);
+    writeOn(main);
   }
   showDrafts();
   document.addEventListener('submit', (event) => {
-    if (event.target.matches('form[action="/admin/signout"]')) forgetDrafts(() => true);
+    if (!event.target.matches('form[action="/admin/signout"]')) return;
+    forgetDrafts(() => true);
+    forgetDots(() => true);
   });
 
   // The file somebody chose for the Inbox's reply box: its name, a button to
@@ -642,6 +673,138 @@
     for (const child of [...next.childNodes]) at = place(now, child, at, rows);
     removeFrom(at);
   };
+  // What a redraw of the Inbox changed is shown with the shared movement rules
+  // (pronto-motion.js; without that file it is only drawn).
+  const motion = { enter() {}, pop() {}, tint() {}, move: (_, change) => change(), ...window.prontoMotion };
+  const rowsOf = (main) => [...main.querySelectorAll('.inbox-rows > li')];
+  const keysOf = (nodes) => new Set(nodes.map(keyOf));
+  const linesOf = (main) => [...main.querySelectorAll('.inbox-lines > li:not(.day)')];
+  const countsOf = (main) => new Map([...main.querySelectorAll('.inbox-views a, .inbox-chips a')]
+    .map((link, i) => [i + link.getAttribute('href'), link.querySelector('.n')]));
+  const textsOf = (counts) => new Map([...counts].map(([name, node]) => [name, node.textContent]));
+
+  // A chat that came to need a person, or whose customer wrote again since,
+  // keeps a dot until somebody opens it in
+  // this tab. Chatwoot's own unread count is no help: reading here does not
+  // change it. The tab keeps chat numbers only, for one person and one view.
+  const readDots = (main) => {
+    const kept = inStorage((s) => JSON.parse(s.getItem(dotsName(main)))) || {};
+    return { view: kept.view, more: kept.more, seen: kept.seen || {}, dots: new Set(kept.dots) };
+  };
+  const writeDots = (main, kept) => inStorage((s) => s.setItem(dotsName(main), JSON.stringify({ ...kept, dots: [...kept.dots] })));
+  // Grows when the customer writes again; 0 while nobody is needed.
+  const callsOf = (row) => Number(row.dataset.calls || 0);
+  // A chat that was not here before may only have moved in from another page:
+  // up from the next one, below all that were here, or down from the one before.
+  const isNew = (main, rows, { seen, more }) => {
+    if (main.querySelector('[data-pages="before"]')) return () => false;
+    const last = rows.findLastIndex((row) => keyOf(row) in seen);
+    return (row, i) => !more || i < last;
+  };
+  const newlyNeeds = (main, rows, kept) => {
+    const came = isNew(main, rows, kept);
+    return rows.filter((row, i) => (keyOf(row) in kept.seen ? callsOf(row) > kept.seen[keyOf(row)] : came(row, i))).filter(callsOf);
+  };
+  // The found chats of a search stay as they are in a redraw, with their dots.
+  const clearDot = (row) => {
+    row.classList.remove('unread');
+    row.querySelectorAll('.new-dot').forEach((dot) => dot.remove());
+  };
+  const drawDot = (row) => {
+    clearDot(row);
+    row.classList.add('unread');
+    const dot = el('span', 'new-dot', '');
+    dot.title = t('New message');
+    dot.append(el('span', 'visually-hidden', dot.title));
+    row.querySelector('.top').append(dot);
+    return dot;
+  };
+  const isOpen = (row) => row.querySelector('a[aria-current]') !== null;
+  // Draws the dots and returns the rows that just got one.
+  const updateDots = (main) => {
+    const rows = rowsOf(main), kept = readDots(main);
+    kept.dots.delete(location.pathname.split('/').pop()); // the open chat
+    const fresh = kept.view === location.search ? newlyNeeds(main, rows, kept).filter((row) => !isOpen(row)) : [];
+    fresh.forEach((row) => kept.dots.add(keyOf(row)));
+    rows.filter((row) => isOpen(row) || !callsOf(row)).forEach((row) => kept.dots.delete(keyOf(row)));
+    rows.forEach((row) => (kept.dots.has(keyOf(row)) ? drawDot : clearDot)(row));
+    // A list that could not be read says nothing about who was there.
+    if (!main.querySelector('[data-list-off], [data-part="problem"]')) {
+      Object.assign(kept, { view: location.search, more: main.querySelector('[data-pages="next"]') !== null,
+        seen: Object.fromEntries(rows.map((row) => [keyOf(row), callsOf(row)])) });
+    }
+    writeDots(main, kept);
+    return fresh;
+  };
+  const callForPerson = (row) => {
+    motion.tint(row);
+    motion.pop(row.querySelector('.new-dot'));
+    status.textContent = t('A customer needs a person');
+  };
+  // Who reads older messages stays there and is told of the new one.
+  const readsOlder = (scroll) => scroll !== null && scroll.scrollTop < -80;
+  const keepReading = (main, scroll, line, top) => {
+    if (line.isConnected) scroll.scrollTop += line.getBoundingClientRect().top - top;
+    const bar = main.querySelector('[data-news]');
+    if (bar) bar.hidden = false;
+  };
+  const newLines = (main, before) => {
+    const keys = keysOf(before);
+    return linesOf(main).filter((line) => !keys.has(keyOf(line)));
+  };
+  const drawBelow = (main, scroll, before, change) => {
+    const last = before[before.length - 1], top = last.getBoundingClientRect().top;
+    const told = main.querySelector('[data-news]:not([hidden])') !== null;
+    change();
+    if (told || newLines(main, before).length) keepReading(main, scroll, last, top);
+  };
+  const drawLines = (main, change) => {
+    const scroll = main.querySelector('.inbox-scroll'), before = linesOf(main);
+    if (before.length && readsOlder(scroll)) {
+      drawBelow(main, scroll, before, change);
+      return;
+    }
+    change();
+    newLines(main, before).slice(-5).forEach(motion.enter);
+  };
+  const keepFocus = (change) => {
+    const had = document.activeElement;
+    change();
+    if (had !== document.activeElement && had.isConnected) had.focus({ preventScroll: true });
+  };
+  const redraw = (main, next) => {
+    const keys = keysOf(rowsOf(main)), texts = textsOf(countsOf(main));
+    let fresh = [];
+    const change = () => {
+      match(main, next);
+      fresh = updateDots(main);
+    };
+    keepFocus(() => drawLines(main, () => motion.move(() => main.querySelector('.inbox-rows') || el('ul', '', ''), change)));
+    rowsOf(main).filter((row) => !keys.has(keyOf(row))).forEach(motion.enter);
+    fresh.forEach(callForPerson);
+    const another = ([name, node]) => texts.has(name) && texts.get(name) !== node.textContent;
+    [...countsOf(main)].filter(another).forEach(([, node]) => motion.pop(node));
+  };
+  // The list does not change under a hand that is about to click in it; the
+  // news waits for the next look, at most three times.
+  const handInList = (main) => {
+    let last = 0, waited = 0;
+    const note = (event) => { if (event.target.closest('.inbox-rows')) last = Date.now(); };
+    for (const kind of ['pointermove', 'pointerdown']) main.addEventListener(kind, note, { passive: true });
+    const isThere = () => Date.now() - last < 1500;
+    return {
+      isThere,
+      holds: () => {
+        waited = isThere() && waited < 3 ? waited + 1 : 0;
+        return waited > 0;
+      },
+    };
+  };
+  const showArrived = (main) => {
+    updateDots(main).forEach(callForPerson);
+    if (main.querySelector('[data-sent]')) linesOf(main).slice(-1).forEach(motion.enter);
+  };
+  document.querySelectorAll('main.inbox').forEach(showArrived);
   const fetchPage = () => new Promise((resolve, reject) => {
     const ask = new XMLHttpRequest(); // gives a document without making HTML from text here
     ask.responseType = 'document';
@@ -654,18 +817,22 @@
     ask.send();
   });
   const keepFresh = (main) => {
+    const hand = handInList(main);
     const every = 5000, slowest = 60000, forgotten = 2 * 60 * 60 * 1000;
     let wait = every, failed = 0, timer = 0, busy = false, touched = Date.now(), drawnAt = Date.now();
     const sayOff = (off) => { for (const note of main.querySelectorAll('[data-live-off]')) note.hidden = !off; };
+    // No drawing over a form on its way (its answer is a new page), nor under
+    // a hand that came while the page was on its way.
+    const inTheWay = (wasThere) => main.querySelector('form[data-sending]') !== null || (!wasThere && hand.isThere());
     const draw = async () => {
-      const page = await fetchPage();
-      if (main.querySelector('form[data-sending]')) return; // its answer is a new page
+      const wasThere = hand.isThere(), page = await fetchPage();
+      if (inTheWay(wasThere)) return;
       const next = page.querySelector('main[data-changed]');
       if (!next) { // signed out, or no longer allowed: let the browser show what is there
         reloadSafely();
         return;
       }
-      match(main, next);
+      redraw(main, next);
       showDrafts();
       document.title = page.title;
       const links = (doc) => [...doc.querySelectorAll('a[href^="/admin/inbox?"]')].filter((a) => a.querySelector('.nav-label'));
@@ -675,10 +842,11 @@
     };
     // Once a minute anyway, for "2 min" to become "3 min".
     const isOld = (changed) => changed || Date.now() - drawnAt > 60000;
+    const mayDraw = (changed) => isOld(changed) && !hand.holds();
     const follow = async (changed) => {
       if (inUse(main)) {
         if (changed) sayNews(main);
-      } else if (isOld(changed)) {
+      } else if (mayDraw(changed)) {
         await draw();
       }
     };
@@ -724,7 +892,10 @@
     });
     window.addEventListener('pageshow', (event) => { if (event.persisted) plan(0); });
     main.addEventListener('click', (event) => {
-      if (event.target.closest('[data-news] button')) draw().catch(() => sayOff(true));
+      if (!event.target.closest('[data-news] button')) return;
+      main.querySelector('.inbox-scroll')?.scrollTo(0, 0);
+      event.target.closest('[data-news]').hidden = true;
+      draw().catch(() => sayOff(true));
     });
     plan(every);
   };

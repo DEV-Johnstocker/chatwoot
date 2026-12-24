@@ -1,0 +1,75 @@
+{{/* The shared movement rules, for every page (static/pronto-motion.js has the
+part that needs script). A new page gets them by its class names alone.
+Whatever moves stands in the one block at the end, so that a device which asks
+for less motion gets none; what comes before it only colours. */}}
+{{define "head-motion"}}
+<style>
+  /* Quiet depth. */
+  .card { box-shadow: 0 1px 2px rgb(20 10 60 / .04), 0 10px 28px -12px rgb(51 0 170 / .12); }
+  /* On the row, not its cells: on a phone these stand apart. The line at the
+     side tells it from the chat that is open, which has a like colour. */
+  .changed { background-color: color-mix(in srgb, var(--accent) 10%, var(--card)) !important; box-shadow: inset 3px 0 var(--accent); }
+  [data-flash]:focus { outline: none; } /* gets the focus after a save, and is nothing to press */
+  .rising { position: relative; z-index: 2; background: var(--card); }
+  .new-dot { flex: none; align-self: center; width: 9px; height: 9px; border-radius: 50%; background: var(--accent); }
+  .unread .last { font-weight: 600; color: var(--text) !important; }
+  .stat-num, .inbox-views .n, .inbox-chips .n { display: inline-block; }
+  @media (forced-colors: active) { .changed { outline: 2px solid Highlight; outline-offset: -2px; } .new-dot { forced-color-adjust: none; background: Highlight; } }
+
+  /* The line at the chosen page of the menu. It has a name, so it slides there from the page before. */
+  .sidebar nav a[aria-current="page"] { position: relative; box-shadow: none; }
+  .sidebar nav a[aria-current="page"]::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; border-radius: 3px; background: var(--accent); view-transition-name: menu-mark; }
+
+  /* Colour behind the sign-in card. Without script it stands still. */
+  .auth { position: relative; isolation: isolate; overflow: clip; }
+  .auth .note { color: var(--text); }
+  .aura { position: absolute; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
+  .aura i { position: absolute; width: 70vmax; height: 70vmax; border-radius: 50%; }
+  .aura i:nth-child(1) { left: -18vmax; top: -30vmax; background: radial-gradient(closest-side, rgb(120 50 255 / .5), transparent); }
+  .aura i:nth-child(2) { right: -22vmax; bottom: -30vmax; background: radial-gradient(closest-side, rgb(30 130 255 / .42), transparent); }
+  .aura i:nth-child(3) { left: 30vw; bottom: -46vmax; background: radial-gradient(closest-side, rgb(230 60 190 / .34), transparent); }
+  @media (forced-colors: active) { .aura { display: none; } }
+
+  @media (prefers-reduced-motion: no-preference) {
+    /* From one page to the next. Short: until it ends, clicks do not count. */
+    @view-transition { navigation: auto; }
+    ::view-transition-new(root) { animation-duration: .12s; }
+    ::view-transition-old(root) { animation-duration: .05s; } /* gone before the other is there */
+    ::view-transition-group(menu-mark) { animation-duration: .2s; animation-timing-function: cubic-bezier(.2, .8, .2, 1); }
+
+    /* Answers to the hand. */
+    button, a.btn, input, textarea, select, .stats a, .sidebar nav a { transition: background-color .14s, border-color .14s, box-shadow .18s, transform .18s cubic-bezier(.2, .8, .2, 1); }
+    .nav-ico, .face { transition: transform .18s cubic-bezier(.2, .8, .2, 1); }
+    :is(button, a.btn):not(:disabled):active { transform: scale(.97); }
+    @media (hover: hover) {
+      :is(button, a.btn).primary:not(:disabled):hover { box-shadow: 0 6px 18px -6px rgb(51 0 170 / .55); }
+      .stats a:hover { transform: translateY(-2px); box-shadow: 0 10px 22px -12px rgb(51 0 170 / .35); }
+      .sidebar nav a:hover .nav-ico { transform: translateX(2px); }
+      .inbox-rows a:hover .face { transform: scale(1.06); }
+    }
+
+    /* A pressed button works. The ring waits a moment, so a quick answer shows none. */
+    button.working { position: relative; animation: working 0s .15s forwards; }
+    button.working::after { content: ""; position: absolute; inset: 0; margin: auto; width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--text); border-right-color: transparent; opacity: 0; animation: ring .8s .15s linear infinite; }
+    button.primary.working::after { border-color: var(--accent-text) transparent var(--accent-text) var(--accent-text); }
+    @keyframes working { to { color: transparent; } }
+    @keyframes ring { from { opacity: 1; } to { opacity: 1; transform: rotate(1turn); } }
+
+    /* What opens or arrives. */
+    .alert[data-flash], .inbox-done, .menu-panel, details.price-form[open] form { animation: rise .24s cubic-bezier(.2, .8, .2, 1); }
+    .alert.ok[data-flash]::before { animation: pop .42s .1s cubic-bezier(.2, .8, .2, 1) backwards; }
+    .auth > .card:not(:has(.alert.err)) { animation: rise .32s cubic-bezier(.2, .8, .2, 1); }
+    .auth .alert.err { animation: nudge .32s ease-out; }
+    @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
+    @keyframes pop { from { transform: scale(.4); } 60% { transform: scale(1.2); } }
+    @keyframes nudge { 20% { transform: translateX(-6px); } 50% { transform: translateX(5px); } 80% { transform: translateX(-2px); } }
+
+    /* Glides in and rests within five seconds, so it needs no button to stop it (WCAG 2.2.2). */
+    .aura i { animation: settle 4.5s cubic-bezier(.2, .7, .2, 1); }
+    .aura i:nth-child(1) { --from: translate3d(-14vw, -10vh, 0) scale(.8); }
+    .aura i:nth-child(2) { --from: translate3d(14vw, 12vh, 0) scale(.8); }
+    .aura i:nth-child(3) { --from: translate3d(-16vw, 14vh, 0) scale(.85); }
+    @keyframes settle { from { transform: var(--from); } }
+  }
+</style>
+{{end}}

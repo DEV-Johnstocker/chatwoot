@@ -214,8 +214,8 @@
   </div>
 
   <ul class="stats item-stats" aria-label="{{.W.ByStatus}}">
-    <li><a href="{{.AllURL}}" aria-current="{{if not .Filtered}}true{{else}}false{{end}}"><span class="stat-num">{{.Total}}</span> <span class="stat-label">{{th .W.All}}</span></a></li>
-    {{range .Stats}}<li><a href="{{.URL}}" aria-current="{{if .Current}}true{{else}}false{{end}}"><span class="stat-num">{{.N}}</span> <span class="stat-label"><span class="dot {{.Status}}" aria-hidden="true"></span>{{.Label}}</span></a></li>{{end}}
+    <li data-mark="count-all"><a href="{{.AllURL}}" aria-current="{{if not .Filtered}}true{{else}}false{{end}}"><span class="stat-num">{{.Total}}</span> <span class="stat-label">{{th .W.All}}</span></a></li>
+    {{range .Stats}}<li data-mark="count-{{.Status}}"><a href="{{.URL}}" aria-current="{{if .Current}}true{{else}}false{{end}}"><span class="stat-num">{{.N}}</span> <span class="stat-label"><span class="dot {{.Status}}" aria-hidden="true"></span>{{.Label}}</span></a></li>{{end}}
   </ul>
 
   {{if .Groups}}
@@ -273,7 +273,7 @@
       </tr></thead>
       <tbody>
       {{range .Rows}}{{$id := .ID}}
-        <tr>
+        <tr data-mark="item-{{.ID}}">
           {{if $.May "status"}}<td class="pick"><label class="pick-hit"><input type="checkbox" form="bulk" name="item" value="{{.ID}}"{{if .Picked}} checked{{end}}><span class="visually-hidden">{{T "Select"}}: {{th $.W.Item}} {{th .Code}}</span></label></td>{{end}}
           <td class="item-code"><strong>{{th .Code}}</strong>{{with .Details}}<span class="item-details">{{th .}}</span>{{end}}</td>
           {{if $.HasGroups}}<td data-label="{{$.W.Group}}">{{th .Group}}</td>{{end}}

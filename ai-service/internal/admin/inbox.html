@@ -130,9 +130,15 @@
   .inbox-send .chosen bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 180px; }
   .inbox-send .chosen.bad { color: var(--err-text); }
   .inbox-send .chosen.bad bdi { white-space: normal; max-width: none; }
-  .inbox [aria-busy="true"] button { opacity: .7; cursor: progress; animation: inbox-busy 1s ease-in-out infinite alternate; }
-  @keyframes inbox-busy { to { opacity: .4; } }
-  @media (prefers-reduced-motion: reduce) { .inbox [aria-busy="true"] button { animation: none; } }
+  .inbox [aria-busy="true"] button { opacity: .7; cursor: progress; }
+  /* These buttons say "Sending…"; the ring stands where the picture was. */
+  .inbox button.working { animation: none; }
+  @media (prefers-reduced-motion: no-preference) {
+    .inbox button.working > svg { display: none; }
+    .inbox button.working::after { position: static; order: -1; margin: 0; flex: none; }
+    .inbox-box { transition: box-shadow .18s, border-color .14s; }
+  }
+  @media (min-width: 861px) { .inbox-box:focus-within { box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 14%, transparent); } }
   .inbox-name { padding: 14px; display: block; }
   .inbox-name p { margin: 2px 0 8px; font-size: .85rem; color: var(--muted); }
   .inbox-name > div { display: flex; gap: 8px; }
@@ -223,7 +229,7 @@
 <body{{if client}} class="client"{{end}}>
 <div class="shell">
 {{template "nav" "inbox"}}
-<main id="main" class="inbox{{if .AllQuiet}} none{{end}}" data-page="{{.Page}}"{{with .ChangedURL}} data-changed="{{.}}"{{end}}{{with .Self}} data-self="{{.}}"{{end}}>
+<main id="main" class="inbox{{if .AllQuiet}} none{{end}}" data-page="{{.Page}}" data-account="{{.AccountID}}"{{with .ChangedURL}} data-changed="{{.}}"{{end}}{{with .Self}} data-self="{{.}}"{{end}}>
 {{if .Problem}}
   <section class="all" aria-label="{{T "Inbox"}}" data-part="problem">
     <div class="inbox-quiet"><h1>{{T "Inbox"}}</h1>{{template "inbox-said" .Said}}<p role="alert">{{.Problem}}</p>{{with .RetryURL}}<a class="btn" href="{{.}}">{{T "Try again"}}</a>{{end}}{{template "inbox-kept" .Kept}}</div>
@@ -251,11 +257,11 @@
     {{if not .AllQuiet}}
     <div data-part="rows"{{if .Held}} data-held{{end}}>
       {{if .Search}}<p class="inbox-note"><a href="{{.ClearURL}}">{{T "Clear the search"}}</a></p>{{end}}
-      {{with .ListProblem}}<p class="inbox-note" role="alert">{{.}}</p>{{end}}
+      {{with .ListProblem}}<p class="inbox-note" role="alert" data-list-off>{{.}}</p>{{end}}
       {{if and .Search .NamesOnly}}<p class="inbox-note">{{T "Only names, phone numbers and chat numbers are searched, not messages."}}</p>{{end}}
       {{with .Partial}}<p class="inbox-note">{{.}}</p>{{end}}
       {{if .Rows}}<ul class="inbox-rows">
-        {{range .Rows}}<li data-key="{{.Key}}"><a href="{{.URL}}"{{if .Current}} aria-current="page"{{end}}>
+        {{range .Rows}}<li data-key="{{.Key}}"{{with .Calls}} data-calls="{{.}}"{{end}}><a href="{{.URL}}"{{if .Current}} aria-current="page"{{end}}>
           <span class="face" aria-hidden="true">{{th .Initial}}</span>
           <span class="body">
             <span class="top"><bdi class="name">{{th .Name}}</bdi><span class="when"{{with .WhenFull}} title="{{.}}"{{end}}>{{.When}}</span></span>
@@ -265,7 +271,7 @@
         {{end}}</ul>{{end}}
       {{with .ListEmpty}}<p class="inbox-note">{{th .}}</p>{{end}}
       {{with .Limit}}<p class="inbox-note">{{.}}</p>{{end}}
-      {{if or .PrevURL .NextURL}}<nav class="inbox-pages" aria-label="{{T "Pages of the list"}}">{{with .PrevURL}}<a href="{{.}}">{{T "Previous chats"}}</a>{{else}}<span></span>{{end}}{{with .NextURL}}<a href="{{.}}">{{T "More chats"}}</a>{{end}}</nav>{{end}}
+      {{if or .PrevURL .NextURL}}<nav class="inbox-pages" aria-label="{{T "Pages of the list"}}">{{with .PrevURL}}<a href="{{.}}" data-pages="before">{{T "Previous chats"}}</a>{{else}}<span></span>{{end}}{{with .NextURL}}<a href="{{.}}" data-pages="next">{{T "More chats"}}</a>{{end}}</nav>{{end}}
     </div>
     {{end}}
   </section>
@@ -376,7 +382,7 @@
         {{with .NameError}}<p class="error" id="my-name-error" role="alert">{{.}}</p>{{end}}
       </form>
       {{else}}
-      <div class="inbox-box">
+      <div class="inbox-box" data-key="box">
         <fieldset class="inbox-tabs"><legend class="visually-hidden">{{T "What do you want to write?"}}</legend>
           <span><input class="visually-hidden" type="radio" name="inbox-tab" id="tab-reply" value="reply" data-held{{if not .NoteFirst}} checked{{end}}><label for="tab-reply">{{template "inbox-icon" "back"}}<span>{{T "Reply"}}</span></label></span>
           <span><input class="visually-hidden" type="radio" name="inbox-tab" id="tab-note" value="note" data-held{{if .NoteFirst}} checked{{end}}><label for="tab-note">{{template "inbox-icon" "note"}}<span>{{T "Private note"}}</span></label></span>

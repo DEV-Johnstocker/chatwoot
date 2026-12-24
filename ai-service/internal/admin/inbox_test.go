@@ -520,7 +520,7 @@ func TestInbox_HostileText(t *testing.T) {
 		body := e.open(t, e.owner(), page(path)).Body.String()
 
 		// Assert
-		if n := strings.Count(body, "<script"); n != 2 {
+		if n := strings.Count(body, "<script"); n != 3 {
 			t.Errorf("%s: %d script tags, want our two", path, n)
 		}
 		if strings.Contains(body, "<img src=x") || strings.Contains(body, `href="javascript`) || strings.Contains(body, `href="https://evil`) {
@@ -874,4 +874,27 @@ func botSources(t *testing.T) string {
 		all += readFile(t, f)
 	}
 	return all
+}
+
+func TestCalls_GrowOnlyWhenTheCustomerWritesAgain(t *testing.T) {
+	// Arrange
+	at := time.Unix(1_800_000_000, 0)
+	for name, c := range map[string]struct {
+		chat inbox.Chat
+		want int64
+	}{
+		"bot has it":          {inbox.Chat{Status: inbox.Pending, LastIncoming: true, LastActivity: at}, 0},
+		"answered":            {inbox.Chat{Status: inbox.Open, LastActivity: at}, 0},
+		"handed over":         {inbox.Chat{Status: inbox.Open, WaitingSince: at, LastActivity: at}, 1},
+		"customer wrote":      {inbox.Chat{Status: inbox.Open, WaitingSince: at, LastIncoming: true, LastActivity: at}, at.Unix()},
+		"customer wrote more": {inbox.Chat{Status: inbox.Open, WaitingSince: at, LastIncoming: true, LastActivity: at.Add(time.Second)}, at.Unix() + 1},
+	} {
+		// Act
+		got := calls(c.chat)
+
+		// Assert
+		if got != c.want {
+			t.Errorf("%s: calls %d, want %d", name, got, c.want)
+		}
+	}
 }

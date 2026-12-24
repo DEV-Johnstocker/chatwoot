@@ -63,7 +63,7 @@ func TestConfirm_HostileTitleIsEscaped(t *testing.T) {
 	body := kget(mux, "/admin/knowledge?account=1")
 
 	// Assert
-	if strings.Count(body, "<script") != 2 { // our two files
+	if strings.Count(body, "<script") != 3 { // our three files
 		t.Errorf("hostile title produced a script tag: %d tags", strings.Count(body, "<script"))
 	}
 	if strings.Contains(body, `" onclick="`) || !strings.Contains(body, `data-confirm="Delete “x&#34; onclick=&#34;alert(1)&#34;&gt;&lt;script`) {
@@ -102,7 +102,7 @@ func TestTemplates_NoInlineScriptsOrHandlers(t *testing.T) {
 
 		// Assert
 		for _, m := range scriptTag.FindAllStringSubmatch(page, -1) {
-			if !strings.Contains(m[1], `src="/admin/static/`) && !strings.Contains(m[1], `src="{{uiPath "script"}}"`) || strings.TrimSpace(m[2]) != "" {
+			if !strings.Contains(m[1], `src="/admin/static/`) && !strings.Contains(m[1], `src="{{uiPath "script"}}"`) && !strings.Contains(m[1], `src="{{uiPath "motion"}}"`) || strings.TrimSpace(m[2]) != "" {
 				t.Errorf("%s has an inline script: %q", f, m[0])
 			}
 		}
