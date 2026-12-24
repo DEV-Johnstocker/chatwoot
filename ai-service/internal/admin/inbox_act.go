@@ -196,7 +196,7 @@ func (h *Handler) readForm(w http.ResponseWriter, r *http.Request) bool {
 var holderRE = regexp.MustCompile(`^(bot|closed|hold|nobody|[0-9]{1,18})$`)
 
 func (h *Handler) takeChat(w http.ResponseWriter, r *http.Request) {
-	h.act(w, r, plainAct{event: "chat taken over", do: func(ctx context.Context, who desk.Who, chat int64) error {
+	h.act(w, r, plainAct{done: "take", event: "chat taken over", do: func(ctx context.Context, who desk.Who, chat int64) error {
 		from := r.PostForm.Get("from")
 		if !holderRE.MatchString(from) {
 			from = "" // agrees with nobody: only a chat without a person is taken
@@ -233,7 +233,7 @@ func (h *Handler) nameSelf(w http.ResponseWriter, r *http.Request) {
 	switch err := h.People.SetName(r.Context(), p, name); {
 	case err == nil:
 		h.ChatUsers.Drop(p.ID, a.acct) // it is told the new name the next time
-		http.Redirect(w, r, a.link(a.chatPath(a.chat)), http.StatusSeeOther)
+		http.Redirect(w, r, a.link(a.chatPath(a.chat), "done", "name"), http.StatusSeeOther)
 		return
 	case errors.Is(err, people.ErrName):
 		say.NameError = tr(langOf(r), "Enter your name, up to 100 characters.")
@@ -489,7 +489,8 @@ func takeIn(r *http.Request) {
 	_, _ = io.Copy(io.Discard, io.LimitReader(r.Body, most))
 }
 
-// inboxDone are the words for ?done=, after an action.
+// inboxDone are the words for ?done=, after an action. "take" and "name" have
+// none, as the page shows it: they only tell the script to go on to the box.
 var inboxDone = map[string]string{
 	"give":        "The bot has this chat again. It answers from the customer's next message.",
 	"close":       "The chat was closed.",

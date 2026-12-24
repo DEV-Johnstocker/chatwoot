@@ -20,7 +20,7 @@
     'Hide': 'ซ่อน',
     'Show password': 'แสดงรหัสผ่าน',
     'Hide password': 'ซ่อนรหัสผ่าน',
-    'New': 'ใหม่',
+    'New message': 'ข้อความใหม่',
     'A customer needs a person': 'มีลูกค้ารอคุยกับเจ้าหน้าที่',
   };
   const t = (text) => (document.documentElement.lang === 'th' && thai[text]) || text;
@@ -419,6 +419,13 @@
   // to an item (a knowledge edit jumps to its row), the message is out of
   // sight, so it floats at the bottom for six seconds.
   const flash = document.querySelector('[data-flash]');
+  const answersForm = new URL(location.href).searchParams.has('done'); // looked at before it leaves
+  // Who works with the keyboard goes on from the message, not from the top.
+  const focusFlash = () => {
+    if (document.activeElement !== document.body || location.hash) return;
+    flash.tabIndex = -1;
+    flash.focus({ preventScroll: true });
+  };
   const dropDoneFromAddress = () => {
     const address = new URL(location.href);
     if (!address.searchParams.has('done') && !address.searchParams.has('saved')) return;
@@ -432,8 +439,9 @@
     setTimeout(() => flash.classList.remove('toast'), 6000);
   };
   const showSavedOnce = () => {
-    if (!flash) return;
     dropDoneFromAddress();
+    if (!flash) return;
+    focusFlash();
     window.addEventListener('load', floatIfOutOfSight);
   };
   showSavedOnce();
@@ -531,10 +539,18 @@
   // A page that answers a form lies at the form's address. Reloading it, or
   // coming back to it, should open the chat and send nothing.
   const settleAddress = (main) => { if (main.dataset.self) history.replaceState(history.state, '', main.dataset.self); };
+  // After the answer to a form the next words are typed at once. With a finger the
+  // keyboard would cover the chat, so there it opens when somebody asks for it.
+  const writeOn = (main) => {
+    const mayWrite = (answersForm || main.dataset.self) && matchMedia('(pointer: fine)').matches;
+    const boxes = [...main.querySelectorAll('form[data-draft] textarea')].filter((box) => mayWrite && box.checkVisibility());
+    boxes.slice(0, 1).forEach((box) => box.focus({ preventScroll: true }));
+  };
   for (const main of document.querySelectorAll('main.inbox')) {
     document.documentElement.classList.add('scripted');
     settleAddress(main);
     setUpDrafts(main);
+    writeOn(main);
   }
   showDrafts();
   document.addEventListener('submit', (event) => {
@@ -667,7 +683,8 @@
     .map((link, i) => [i + link.getAttribute('href'), link.querySelector('.n')]));
   const textsOf = (counts) => new Map([...counts].map(([name, node]) => [name, node.textContent]));
 
-  // A chat that came to need a person keeps a dot until somebody opens it in
+  // A chat that came to need a person, or whose customer wrote again since,
+  // keeps a dot until somebody opens it in
   // this tab. Chatwoot's own unread count is no help: reading here does not
   // change it. The tab keeps chat numbers only, for one person and one view.
   const readDots = (main) => {
@@ -675,7 +692,8 @@
     return { view: kept.view, more: kept.more, seen: kept.seen || {}, dots: new Set(kept.dots) };
   };
   const writeDots = (main, kept) => inStorage((s) => s.setItem(dotsName(main), JSON.stringify({ ...kept, dots: [...kept.dots] })));
-  const needsPerson = (row) => row.querySelector('.pill.needs') !== null;
+  // Grows when the customer writes again; 0 while nobody is needed.
+  const callsOf = (row) => Number(row.dataset.calls || 0);
   // A chat that was not here before may only have moved in from another page:
   // up from the next one, below all that were here, or down from the one before.
   const isNew = (main, rows, { seen, more }) => {
@@ -685,7 +703,7 @@
   };
   const newlyNeeds = (main, rows, kept) => {
     const came = isNew(main, rows, kept);
-    return rows.filter((row, i) => (keyOf(row) in kept.seen ? !kept.seen[keyOf(row)] : came(row, i))).filter(needsPerson);
+    return rows.filter((row, i) => (keyOf(row) in kept.seen ? callsOf(row) > kept.seen[keyOf(row)] : came(row, i))).filter(callsOf);
   };
   // The found chats of a search stay as they are in a redraw, with their dots.
   const clearDot = (row) => {
@@ -696,7 +714,8 @@
     clearDot(row);
     row.classList.add('unread');
     const dot = el('span', 'new-dot', '');
-    dot.append(el('span', 'visually-hidden', t('New')));
+    dot.title = t('New message');
+    dot.append(el('span', 'visually-hidden', dot.title));
     row.querySelector('.top').append(dot);
     return dot;
   };
@@ -707,12 +726,12 @@
     kept.dots.delete(location.pathname.split('/').pop()); // the open chat
     const fresh = kept.view === location.search ? newlyNeeds(main, rows, kept).filter((row) => !isOpen(row)) : [];
     fresh.forEach((row) => kept.dots.add(keyOf(row)));
-    rows.filter((row) => isOpen(row) || !needsPerson(row)).forEach((row) => kept.dots.delete(keyOf(row)));
+    rows.filter((row) => isOpen(row) || !callsOf(row)).forEach((row) => kept.dots.delete(keyOf(row)));
     rows.forEach((row) => (kept.dots.has(keyOf(row)) ? drawDot : clearDot)(row));
     // A list that could not be read says nothing about who was there.
     if (!main.querySelector('[data-list-off], [data-part="problem"]')) {
       Object.assign(kept, { view: location.search, more: main.querySelector('[data-pages="next"]') !== null,
-        seen: Object.fromEntries(rows.map((row) => [keyOf(row), needsPerson(row)])) });
+        seen: Object.fromEntries(rows.map((row) => [keyOf(row), callsOf(row)])) });
     }
     writeDots(main, kept);
     return fresh;

@@ -22,7 +22,11 @@
   // A row to look at. The colour stays a moment, also without movement.
   const tint = (node) => {
     node.classList.add('changed');
-    setTimeout(() => node.classList.remove('changed'), 1800);
+    setTimeout(() => {
+      const { backgroundColor, boxShadow } = getComputedStyle(node);
+      node.classList.remove('changed');
+      play(node, [{ backgroundColor, boxShadow, offset: 0 }], 320);
+    }, 1800);
   };
   // Runs change() and lets each row slide from where it was to where it is.
   const move = (list, change) => {
@@ -102,14 +106,16 @@
     try { return work(localStorage); } catch { return null; /* storage blocked */ }
   };
   const setUpAura = (stop) => {
+    const root = document.documentElement.classList, pause = stop.textContent;
     const draw = (stopped) => {
-      stop.setAttribute('aria-pressed', String(stopped));
-      document.documentElement.classList.toggle('aura-moves', !stopped);
+      root.toggle('aura-still', stopped); // stays where it is, and goes on from there
+      stop.textContent = stopped ? stop.dataset.play : pause;
     };
+    root.add('aura-moves');
     draw(onDevice((device) => device.getItem(still)) === '1');
     stop.hidden = false;
     stop.addEventListener('click', () => {
-      const stopped = stop.getAttribute('aria-pressed') !== 'true';
+      const stopped = !root.contains('aura-still');
       draw(stopped);
       onDevice((device) => (stopped ? device.setItem(still, '1') : device.removeItem(still)));
     });

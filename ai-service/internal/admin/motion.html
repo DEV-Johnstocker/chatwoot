@@ -6,7 +6,10 @@ for less motion gets none; what comes before it only colours. */}}
 <style>
   /* Quiet depth. */
   .card { box-shadow: 0 1px 2px rgb(20 10 60 / .04), 0 10px 28px -12px rgb(51 0 170 / .12); }
-  .changed > * { background-color: color-mix(in srgb, var(--accent) 10%, transparent) !important; }
+  /* On the row, not its cells: on a phone these stand apart. The line at the
+     side tells it from the chat that is open, which has a like colour. */
+  .changed { background-color: color-mix(in srgb, var(--accent) 10%, var(--card)) !important; box-shadow: inset 3px 0 var(--accent); }
+  [data-flash]:focus { outline: none; } /* gets the focus after a save, and is nothing to press */
   .rising { position: relative; z-index: 2; background: var(--card); }
   .new-dot { flex: none; align-self: center; width: 9px; height: 9px; border-radius: 50%; background: var(--accent); }
   .unread .last { font-weight: 600; color: var(--text) !important; }
@@ -31,7 +34,8 @@ for less motion gets none; what comes before it only colours. */}}
   @media (prefers-reduced-motion: no-preference) {
     /* From one page to the next. Short: until it ends, clicks do not count. */
     @view-transition { navigation: auto; }
-    ::view-transition-old(root), ::view-transition-new(root) { animation-duration: .12s; }
+    ::view-transition-new(root) { animation-duration: .12s; }
+    ::view-transition-old(root) { animation-duration: .05s; } /* gone before the other is there */
     ::view-transition-group(menu-mark) { animation-duration: .2s; animation-timing-function: cubic-bezier(.2, .8, .2, 1); }
 
     /* Answers to the hand. */
@@ -64,6 +68,7 @@ for less motion gets none; what comes before it only colours. */}}
     .aura-moves .aura i { animation: drift 16s ease-in-out infinite alternate; }
     .aura-moves .aura i:nth-child(2) { animation-duration: 21s; animation-direction: alternate-reverse; }
     .aura-moves .aura i:nth-child(3) { animation-duration: 18s; }
+    .aura-still .aura i { animation-play-state: paused; }
     @keyframes drift { from { transform: translate3d(-6vw, -4vh, 0); } to { transform: translate3d(9vw, 8vh, 0) scale(1.18); } }
   }
 </style>

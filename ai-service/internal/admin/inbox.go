@@ -605,6 +605,7 @@ type inboxView struct {
 
 type inboxRow struct {
 	Key                          int64
+	Calls                        int64 // see calls
 	URL                          string
 	Current                      bool
 	Initial, Name, Text          string
@@ -770,6 +771,7 @@ func (h *Handler) fillList(lang string, a inboxAsk, d inboxRead, data *inboxData
 			row.WhenFull = h.whenIn(lang, at)
 		}
 		row.Tag, row.TagKind = chatTag(lang, c)
+		row.Calls = calls(c)
 		data.Rows = append(data.Rows, row)
 	}
 	step := func(page int) string {
@@ -813,6 +815,19 @@ func emptyList(lang string, a inboxAsk) string {
 		return tr(lang, "No customer is waiting")
 	}
 	return tr(lang, "No open chats.")
+}
+
+// calls grows each time the customer writes while a person is needed, so the
+// page can mark the chat again; 0 when nobody is needed. After the bot's own
+// words, as it hands over, it is 1.
+func calls(c inbox.Chat) int64 {
+	switch {
+	case !c.NeedsPerson():
+		return 0
+	case c.LastIncoming:
+		return c.LastActivity.Unix()
+	}
+	return 1
 }
 
 // chatTag says who has to act next.

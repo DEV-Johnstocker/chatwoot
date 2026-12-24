@@ -73,6 +73,7 @@ var thai = map[string]string{
 	"Copy all":                              "คัดลอกทั้งหมด",
 	"I saved these codes":                   "ฉันบันทึกรหัสเหล่านี้แล้ว",
 	"Pause background":                      "หยุดพื้นหลัง",
+	"Play background":                       "เล่นพื้นหลัง",
 	"Show password":                         "แสดงรหัสผ่าน",
 	"You are invited to the Pronto team.":   "คุณได้รับเชิญให้เข้าร่วมทีม Pronto",
 	"You are invited to %s as staff.":       "คุณได้รับเชิญให้เข้าใช้ %s ในฐานะพนักงาน",

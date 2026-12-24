@@ -261,7 +261,7 @@
       {{if and .Search .NamesOnly}}<p class="inbox-note">{{T "Only names, phone numbers and chat numbers are searched, not messages."}}</p>{{end}}
       {{with .Partial}}<p class="inbox-note">{{.}}</p>{{end}}
       {{if .Rows}}<ul class="inbox-rows">
-        {{range .Rows}}<li data-key="{{.Key}}"><a href="{{.URL}}"{{if .Current}} aria-current="page"{{end}}>
+        {{range .Rows}}<li data-key="{{.Key}}"{{with .Calls}} data-calls="{{.}}"{{end}}><a href="{{.URL}}"{{if .Current}} aria-current="page"{{end}}>
           <span class="face" aria-hidden="true">{{th .Initial}}</span>
           <span class="body">
             <span class="top"><bdi class="name">{{th .Name}}</bdi><span class="when"{{with .WhenFull}} title="{{.}}"{{end}}>{{.When}}</span></span>
@@ -382,7 +382,7 @@
         {{with .NameError}}<p class="error" id="my-name-error" role="alert">{{.}}</p>{{end}}
       </form>
       {{else}}
-      <div class="inbox-box">
+      <div class="inbox-box" data-key="box">
         <fieldset class="inbox-tabs"><legend class="visually-hidden">{{T "What do you want to write?"}}</legend>
           <span><input class="visually-hidden" type="radio" name="inbox-tab" id="tab-reply" value="reply" data-held{{if not .NoteFirst}} checked{{end}}><label for="tab-reply">{{template "inbox-icon" "back"}}<span>{{T "Reply"}}</span></label></span>
           <span><input class="visually-hidden" type="radio" name="inbox-tab" id="tab-note" value="note" data-held{{if .NoteFirst}} checked{{end}}><label for="tab-note">{{template "inbox-icon" "note"}}<span>{{T "Private note"}}</span></label></span>

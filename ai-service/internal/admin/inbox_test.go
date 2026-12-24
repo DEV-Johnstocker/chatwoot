@@ -875,3 +875,26 @@ func botSources(t *testing.T) string {
 	}
 	return all
 }
+
+func TestCalls_GrowOnlyWhenTheCustomerWritesAgain(t *testing.T) {
+	// Arrange
+	at := time.Unix(1_800_000_000, 0)
+	for name, c := range map[string]struct {
+		chat inbox.Chat
+		want int64
+	}{
+		"bot has it":          {inbox.Chat{Status: inbox.Pending, LastIncoming: true, LastActivity: at}, 0},
+		"answered":            {inbox.Chat{Status: inbox.Open, LastActivity: at}, 0},
+		"handed over":         {inbox.Chat{Status: inbox.Open, WaitingSince: at, LastActivity: at}, 1},
+		"customer wrote":      {inbox.Chat{Status: inbox.Open, WaitingSince: at, LastIncoming: true, LastActivity: at}, at.Unix()},
+		"customer wrote more": {inbox.Chat{Status: inbox.Open, WaitingSince: at, LastIncoming: true, LastActivity: at.Add(time.Second)}, at.Unix() + 1},
+	} {
+		// Act
+		got := calls(c.chat)
+
+		// Assert
+		if got != c.want {
+			t.Errorf("%s: calls %d, want %d", name, got, c.want)
+		}
+	}
+}

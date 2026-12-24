@@ -92,6 +92,7 @@ func TestMotion_SignInBackgroundCanBeStopped(t *testing.T) {
 	e := newAppEnv(t)
 	thai := page("/admin/signin")
 	thai.AddCookie(&http.Cookie{Name: "admin_lang", Value: "th"})
+	plays := map[string]string{"Pause background": "Play background", "หยุดพื้นหลัง": "เล่นพื้นหลัง"}
 
 	for want, r := range map[string]*http.Request{"Pause background": page("/admin/signin"), "หยุดพื้นหลัง": thai} {
 		// Act
@@ -99,7 +100,7 @@ func TestMotion_SignInBackgroundCanBeStopped(t *testing.T) {
 
 		// Assert
 		if !strings.Contains(body, `<div class="aura" aria-hidden="true">`) ||
-			!strings.Contains(body, `<button type="button" class="small aura-stop" aria-pressed="false" hidden>`+want+`</button>`) {
+			!strings.Contains(body, `<button type="button" class="small aura-stop" data-play="`+plays[want]+`" hidden>`+want+`</button>`) {
 			t.Errorf("no background or no way to stop it: %s", want)
 		}
 	}
@@ -125,6 +126,7 @@ func TestMotion_InboxHasTheMarksTheDotsNeed(t *testing.T) {
 
 	for mark, use := range map[string]string{
 		`data-account="{{.AccountID}}"`: `main.dataset.account`,
+		`data-calls="{{.}}"`:            `row.dataset.calls`,
 		`data-list-off`:                 `[data-list-off]`,
 		`data-part="problem"`:           `[data-part="problem"]`,
 		`data-pages="before"`:           `[data-pages="before"]`,
